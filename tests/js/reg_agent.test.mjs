@@ -1582,3 +1582,29 @@ test('특례 내규 열기: 목록을 아직 안 받았으면 받아서 찾고, 
   assert.equal(c.raRefFull('「감사규정 시행세칙」 제38조·제39조'), '「감사규정 시행세칙」 제38조·제39조');
   assert.equal(c.raRefFull(''), '');
 });
+
+test('raPlanIcsText: 절차 일정 캘린더 파일(.ics) — 종일 일정·75바이트 줄 접기·목표 시행일', () => {
+  const c = load(); const RA = c.__RA();
+  RA.proc.ans = { level: 'rule', minor: 'n', public: 'y', multi: 'n', impact: 'n', burden: 'n' };
+  RA.proc.plan = { start: '2026-10-05', target: '2026-12-01' };
+  const r = c.raPlanIcsText();
+  const t = r.text;
+  assert.ok(t.startsWith('BEGIN:VCALENDAR\r\n') && t.endsWith('END:VCALENDAR\r\n'));
+  const evs = t.split('BEGIN:VEVENT').length - 1;
+  assert.equal(evs, r.n);
+  assert.ok(evs >= 4, `일정 ${evs}건`);
+  assert.match(t, /DTSTART;VALUE=DATE:20261005/);
+  assert.match(t, /목표 시행일/);
+  assert.match(t, /DTSTART;VALUE=DATE:20261201\r\nDTEND;VALUE=DATE:20261202/);
+  for (const ln of t.split('\r\n')) assert.ok(Buffer.byteLength(ln) <= 75, `75바이트 초과: ${ln}`);
+  // 접힌 줄을 펴면 사전예고 단계가 온전히 보인다
+  assert.match(t.replace(/\r\n /g, ''), /사전예고/);
+  // 기간 단계: 끝(다음 국면 시작일)은 포함하지 않는다 → DTEND > DTSTART
+  const pairs = [...t.matchAll(/DTSTART;VALUE=DATE:(\d+)\r\nDTEND;VALUE=DATE:(\d+)/g)];
+  assert.ok(pairs.every(([, a, b]) => b > a));
+});
+
+test('_icsEsc: 쉼표·세미콜론·줄바꿈 이스케이프', () => {
+  const c = load();
+  assert.equal(c._icsEsc('가,나;다\n라'), '가\\,나\\;다\\n라');
+});
