@@ -1608,3 +1608,34 @@ test('_icsEsc: 쉼표·세미콜론·줄바꿈 이스케이프', () => {
   const c = load();
   assert.equal(c._icsEsc('가,나;다\n라'), '가\\,나\\;다\\n라');
 });
+
+test('심의 요청 공문: 심의 방식(내규심의·상급위원회·전문 위원회·예규)·희망 심의일·붙임', () => {
+  const c = load();
+  vm.runInContext(`_raArts={articles:[{no:'15',title:'일비',body:'일비는 2만5천원으로 한다.'}]};
+    RA.amend.title='여비업무 처리지침'; RA.amend.purpose='일비를 현실화하려는 것임.';
+    RA.amend.changes=[{type:'modify',no:'15',title:'일비',body:'일비는 3만원으로 한다.'}];
+    RA.proc.ans={level:'rule',minor:'n',public:'n',multi:'n',impact:'n',burden:'n'};
+    Object.assign(raSub_('amend'),{dept:'경영지원팀',proposer:'대리 ○○○',meet:'2026-12-10'});`, c);
+  const t = c.raBlocksText(c.raRequestBlocks(c.raDocCtx('amend'), 'amend', ['request', 'agenda', 'law', 'cmp']));
+  assert.match(t, /^수신  내규관리부서장/);
+  assert.match(t, /제목  「여비업무 처리지침」 일부개정\(안\) 내규심의위원회 심의 요청/);
+  assert.match(t, /내규심의위원회에 상정하여 주시기 바랍니다\./);
+  assert.match(t, /심의 희망일: 2026\. 12\. 10\.\(제출 기한 2026\. 12\. 3\.\(목\)/);
+  assert.match(t, /붙임  1\. 개정안 1부\./);
+  assert.ok(!/심의안건서|심의 요청 공문/.test(t.split('붙임')[1]));          // 공문 자신·안건서는 붙임에 넣지 않는다
+  assert.match(t, /경영지원팀\n기안자 대리 ○○○/);
+  // 이사회 의결 대상(상급위원회)
+  vm.runInContext(`RA.amend.title='직제규정';`, c);
+  assert.match(c.raBlocksText(c.raRequestBlocks(c.raDocCtx('amend'), 'amend')), /상급위원회 심의\(이사회 의결\) 요청/);
+  // 전문 위원회 심의로 갈음
+  vm.runInContext(`RA.amend.title='인사규정 시행세칙';`, c);
+  assert.match(c.raBlocksText(c.raRequestBlocks(c.raDocCtx('amend'), 'amend')), /인사위원회 심의\(내규심의 갈음\) 요청/);
+  // 예규: 기관장 결재, 희망 심의일 없음
+  vm.runInContext(`RA.amend.title='여비업무 처리지침'; RA.proc.ans.level='ye';`, c);
+  const y = c.raBlocksText(c.raRequestBlocks(c.raDocCtx('amend'), 'amend'));
+  assert.match(y, /결재 요청/);
+  assert.ok(!/심의 희망일/.test(y));
+  // 문서 묶음·제출 패키지 순서에 들어간다
+  assert.ok(c.raDocsBuild('amend').request.includes('수신'));
+  assert.equal(c.raSubmitDefaults('amend')[0], 'request');
+});

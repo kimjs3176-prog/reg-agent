@@ -2029,10 +2029,10 @@ function raDocReview(c, mode){
 // 문서 세트
 // ══════════════════════════════════════════════════════════════════════════
 const RA_DOCS={
-  enact:[['report','검토 보고서'],['agenda','심의안건서'],['law','내규안'],['reason','제정 이유서'],['cmp','신구조문대비표'],['notice','대국민 사전예고문'],['staff','직원 의견수렴 공고'],['opinion','의견수렴 결과'],['regul','자체 규제심사서'],['corrupt','부패영향평가 기초자료'],['review','사전검토 의견서']],
-  amend:[['report','검토 보고서'],['agenda','심의안건서'],['law','개정문'],['reason','개정 이유서'],['cmp','신구조문대비표'],['notice','대국민 사전예고문'],['staff','직원 의견수렴 공고'],['opinion','의견수렴 결과'],['regul','자체 규제심사서'],['corrupt','부패영향평가 기초자료'],['review','사전검토 의견서']],
+  enact:[['report','검토 보고서'],['request','심의 요청 공문'],['agenda','심의안건서'],['law','내규안'],['reason','제정 이유서'],['cmp','신구조문대비표'],['notice','대국민 사전예고문'],['staff','직원 의견수렴 공고'],['opinion','의견수렴 결과'],['regul','자체 규제심사서'],['corrupt','부패영향평가 기초자료'],['review','사전검토 의견서']],
+  amend:[['report','검토 보고서'],['request','심의 요청 공문'],['agenda','심의안건서'],['law','개정문'],['reason','개정 이유서'],['cmp','신구조문대비표'],['notice','대국민 사전예고문'],['staff','직원 의견수렴 공고'],['opinion','의견수렴 결과'],['regul','자체 규제심사서'],['corrupt','부패영향평가 기초자료'],['review','사전검토 의견서']],
 };
-const RA_DOC_IC={report:'search',law:'doc',reason:'tip',cmp:'amend',notice:'info',staff:'proc',review:'check',amend:'doc',addenda:'bulk',agenda:'doc',opinion:'proc',regul:'check',corrupt:'alert'};
+const RA_DOC_IC={report:'search',request:'info',law:'doc',reason:'tip',cmp:'amend',notice:'info',staff:'proc',review:'check',amend:'doc',addenda:'bulk',agenda:'doc',opinion:'proc',regul:'check',corrupt:'alert'};
 function raDocCtx(mode){
   if(mode==='enact'){
     const E=RA.enact, D=E.draft||{}; const p=raParse(D.text||'');
@@ -2676,7 +2676,7 @@ function raDocsBuild(mode){
   const c=raDocCtx(mode);
   const cmp=raDocCmpRows(c);
   const B={c, law:raDocLaw(c), lawBlk:raLawBlocks(c), reason:raDocReason(c), notice:raDocNotice(c,false), staff:raDocNotice(c,true), review:raDocReview(c,mode), cmp, blk:{}};
- B.blk.report=raReportBlocks(c,mode); B.blk.agenda=raAgendaBlocks(c,mode); B.blk.opinion=raOpinionBlocks(c,mode); B.blk.regul=raRegulBlocks(c,mode); B.blk.corrupt=raCorruptBlocks(c,mode);
+ B.blk.report=raReportBlocks(c,mode); B.blk.request=raRequestBlocks(c,mode); B.blk.agenda=raAgendaBlocks(c,mode); B.blk.opinion=raOpinionBlocks(c,mode); B.blk.regul=raRegulBlocks(c,mode); B.blk.corrupt=raCorruptBlocks(c,mode);
   Object.keys(B.blk).forEach(k=>{ B[k]=raBlocksText(B.blk[k]); });     // 복사·표기 점검용 글
   return B;
 }
@@ -2704,7 +2704,7 @@ function raDocsView(mode){
     `<div class="ra-meta"><span class="ra-days">사전예고 ${RA_ORG.notice_days}일↑</span><span class="ra-days">직원 의견수렴 ${RA_ORG.staff_days}일↑</span>${raTip(`사전예고는 국민 권리·의무 관련 ${RA_ORG.reg_word}${raRefP('notice_public')}일 때, 직원 의견수렴은 ${raRef('staff')?`「${raRules()}」 ${raRef('staff')}에 따라`:'기관 절차에 따라'} — 절차 안내를 확인하세요.`)}</div>`;
 }
 // ── 공문서 표기 점검(행정업무운영편람) — 서버 notation.py 규칙: 날짜·기간·시각·금액·쌍점·붙임·끝·낫표·줄표·외래어 ──
-const RA_NOTA_DOCS=['agenda','law','reason','notice','staff','opinion','review'];
+const RA_NOTA_DOCS=['request','agenda','law','reason','notice','staff','opinion','review'];
 async function raNotaLint(mode){
   const B=raDocsBuild(mode), texts={}, kinds={};
   RA_NOTA_DOCS.forEach(k=>{ if(k==='review'&&!RA[mode].review) return; texts[k]=B[k]; if(k==='law') kinds[k]='law'; });
@@ -2789,7 +2789,7 @@ function raSubRedraw(mode){ clearTimeout(raSubRedraw._t); raSubRedraw._t=setTime
 // 절차 답(절차 안내 탭)으로 이번 안건에 필요한 서식을 정한다. 제정은 “경미한 변경”이 될 수 없다
 function raSubNeeds(mode){ const a=(RA.proc&&RA.proc.ans)||{}; const y=k=>a[k]==='y'; const minor=y('minor')&&mode!=='enact';
   return {answered:['minor','public','multi','impact','burden'].some(k=>a[k]), minor, notice:y('public')&&!minor, staff:!minor, agree:y('multi'), corrupt:y('impact'), regul:y('burden'), level:a.level||''}; }
-function raSubmitDefaults(mode){ const n=raSubNeeds(mode); return ['agenda','law',...(mode==='enact'?[]:['cmp']),'reason','opinion',...(n.regul?['regul']:[]),...(n.corrupt?['corrupt']:[]),'review'].filter(k=>RA_DOCS[mode].some(x=>x[0]===k)); }
+function raSubmitDefaults(mode){ const n=raSubNeeds(mode); return ['request','agenda','law',...(mode==='enact'?[]:['cmp']),'reason','opinion',...(n.regul?['regul']:[]),...(n.corrupt?['corrupt']:[]),'review'].filter(k=>RA_DOCS[mode].some(x=>x[0]===k)); }
 // 부칙 첫 문장에서 시행일만 — 공문서 본문 표기(“2027. 1. 1.”)로
 function raEffOf(c){ const t=(raAddendaLines(c.addenda)[0]||'').replace(/^(?:제\d+조\([^)]*\)|[①-⑳]\s*(?:\([^)]*\))?)\s*/,''); const m=t.match(/(?:은|는)\s+(.+?)부터\s*시행/);
   return (m?m[1].trim():(t||'발령한 날')).replace(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/g,(x,y,mo,d)=>`${y}. ${+mo}. ${+d}.`); }
@@ -2829,7 +2829,7 @@ function raAgendaEtc(c, mode){
 }
 const RA_ATT_NAME={cmp:'신구조문대비표',reason:'이유서',notice:'대국민 사전예고문',staff:'직원 의견수렴 공고',opinion:'의견수렴 결과',regul:'자체 규제심사서',corrupt:'부패영향평가 기초자료',review:'사전검토 의견서'};
 // 붙임 목록(공문서 표기): 한 건이면 번호 없이 “붙임  제정안 1부.  끝.”
-function raAttach(c, picks){ const a=(picks||[]).filter(k=>k!=='agenda').map(k=>k==='law'?(c.mode==='enact'?'제정안':c.full?'전부개정안':'개정안'):k==='reason'?`${c.word} 이유서`:RA_ATT_NAME[k]).filter(Boolean);
+function raAttach(c, picks){ const a=(picks||[]).filter(k=>k!=='agenda'&&k!=='request').map(k=>k==='law'?(c.mode==='enact'?'제정안':c.full?'전부개정안':'개정안'):k==='reason'?`${c.word} 이유서`:RA_ATT_NAME[k]).filter(Boolean);
   if(!a.length) return '끝.';
   if(a.length===1) return `붙임  ${a[0]} 1부.  끝.`;
   return a.map((x,i)=>`${i?'      ':'붙임  '}${i+1}. ${x} 1부.${i===a.length-1?'  끝.':''}`).join('\n'); }
@@ -2848,6 +2848,40 @@ function raAgendaBlocks(c, mode, picks){
     `3. 주요골자`,...(main.length?main:['○○']).map((x,i)=>`  ${RA_GANA(i)}. ${x}`),'',`4. 관련근거 및 기타사항`,...raAgendaEtc(c,mode).map((x,i)=>`  ${RA_GANA(i)}. ${x}`),'',
     raAttach(c,P)].join('\n');
   return [{t:'p',text:`${RA_ORG.reg_word}심의 안건`,titleBold:1},cover,{t:'break'},{t:'p',text:`${what}\n\n${body}`,titleBold:1}];
+}
+// 심의 방식 — 기관 프로필의 내규 단계·특례(상급위원회 / 전문 위원회 대신)로 정한다
+function raReviewWay(title, mode){
+  const sp=raPCfg().special||{}, key=String(title||'').replace(/\s+/g,''), has=a=>raArr(a).some(x=>String(x).replace(/\s+/g,'')===key);
+  const lv=raSubNeeds(mode).level, W=RA_ORG.reg_word||'내규', R=raRules();
+  const up=sp.upper, dl=sp.delegate;
+  if(up&&raArr(up.groups).some(g=>has(g.regs))||lv==='reg')
+    return {k:'upper', what:`${up&&up.t||'상급위원회 심의'}(이사회 의결)`, ask:'이사회에 부의하여 주시기', ref:up&&up.ref?`「${R}」 ${up.ref}`:''};
+  const row=dl&&raArr(dl.rows).find(r=>has(r[1]));
+  if(row) return {k:'delegate', what:`${row[0]} 심의(${W}심의 갈음)`, ask:`${row[0]} 심의로 ${W}심의를 갈음할 수 있도록 처리하여 주시기`, ref:dl.ref?`「${R}」 ${dl.ref}`:''};
+  if(lv==='ye') return {k:'ye', what:`${RA_ORG.head} 결재`, ask:`${RA_ORG.head} 결재를 받을 수 있도록 처리하여 주시기`, ref:raRef('level_ye')?`「${R}」 ${raRef('level_ye')}`:''};
+  return {k:'rule', what:`${W}심의위원회 심의`, ask:`${W}심의위원회에 상정하여 주시기`, ref:raRef('basis')?`「${R}」 ${raRef('basis')}`:''};
+}
+// 심의 요청 공문(주무부서 → 내규관리부서): 수신·제목·관련·요청 본문(이유·주요 내용·의견수렴·시행일·희망 심의일)·붙임·발신
+function raRequestBlocks(c, mode, picks){
+  const S=raSub_(mode), W=RA_ORG.reg_word||'내규', way=raReviewWay(c.title, mode), main=raMainItems(c);
+  const what=`「${c.title}」 ${c.mode==='enact'?'제정':c.full?'전부개정':'일부개정'}(안)`;
+  const P=(picks||RA_SUBMIT_ORDER.filter(k=>raPicks(mode).includes(k))).filter(k=>k!=='request'&&(k!=='review'||RA[mode].review));   // 실행하지 않은 사전검토는 붙임에서 뺀다
+  const etc=raAgendaEtc(c,mode), pick=re=>etc.filter(x=>re.test(x));
+  const due=raDueDate(S.meet);
+  const rel=[way.ref, ...raBasisList(c,mode)].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i);
+  const body=[
+    `수신  ${W}관리부서장`,'(경유)',`제목  ${what} ${way.what} 요청`,'',
+    rel.length>1?'1. 관련':`1. 관련: ${rel[0]||'○○'}`,...(rel.length>1?rel.map((x,i)=>`  ${RA_GANA(i)}. ${x}`):[]),'',
+    `2. ${what}${raEul(what)} 붙임과 같이 마련하였으니 ${way.ask} 바랍니다.`,
+    `  가. ${c.word} 이유: ${c.purpose||`○○에 필요한 사항을 정하기 위함`}`,
+    `  나. 주요 내용`,...(main.length?main:['○○']).map((x,i)=>`    ${i+1}) ${x}`),
+    `  다. 의견수렴 등`,...pick(/^(대국민 사전예고|직원 의견수렴|관련 부서 협의|부패영향평가|자체 규제심사):/).map(x=>`    - ${x}`),
+    `  라. 시행 예정일: ${raEffOf(c)}`,
+    ...(way.k==='ye'?[]:[`  마. 심의 희망일: ${raDateStr(S.meet)||'○○. ○. ○.'}${due?`(제출 기한 ${raDateFmt(due,true)}${raRef('submit_due')?`, 「${raRules()}」 ${raRef('submit_due')}`:''})`:''}`]),'',
+    raAttach(c,P),'','',
+    `${RA_ORG.org_name} ${S.dept||c.dept}`,
+    `기안자 ${S.proposer||'○○○'}${S.contact?`  전화 ${S.contact}`:''}`].join('\n');
+  return [{t:'p',text:body,titleBold:0}];
 }
 // ══ 자료 조사 → 정리 → 검토 보고서 ══ 제·개정 목적(지시문)만으로 근거 자료를 모아 내부 검토 보고서 초안까지 만든다
 // 모으는 것: ① 우리 기관 관련 내규·조문 ② 그 내규들이 인용한 법령 ③ 다른 기관 사례(알리오, 닿으면) ④ (개정) 인용 영향
@@ -3091,7 +3125,7 @@ function raSubmitPanel(mode, B){
     `<div class="ra-row"><button class="svc-btn yes" onclick="raSubmitExport('${mode}','hwpx')">${raIc('doc')}심의 제출 패키지 한글(.hwpx)</button><button class="svc-btn" onclick="raSubmitExport('${mode}','docx')">Word(.docx)</button>${raTip('아래에서 체크한 문서를 심의안건서 → 내규안 → 신구조문대비표 → 이유서 → 의견수렴 결과 → (자체 규제심사서·부패영향평가 기초자료) → 사전검토 의견서 순서로 한 파일에 담습니다. 심의안건서의 붙임 목록도 담은 문서에 맞춥니다.')}</div></details>`;
 }
 function raSubPickReq(mode){ RA[mode].picks=raSubmitDefaults(mode); _raSave(); raRerender(mode); _toast('필요한 서식만 담았습니다.'); }
-const RA_SUBMIT_ORDER=['agenda','law','cmp','reason','notice','staff','opinion','regul','corrupt','review'];
+const RA_SUBMIT_ORDER=['request','agenda','law','cmp','reason','notice','staff','opinion','regul','corrupt','review'];
 // ══════════════════════════════════════════════════════════════════════════
 // AI 산출물의 사람 검토 — AI 원문 대비 수정 여부 · 검토 확인 · 문서 표기 · 작업 실적 대장
 // ══════════════════════════════════════════════════════════════════════════
@@ -3206,6 +3240,7 @@ function raSubmitExport(mode, fmt){
   const picks=RA_SUBMIT_ORDER.filter(k=>raPicks(mode).includes(k)&&(k!=='review'||RA[mode].review));
   if(!picks.includes('agenda')) picks.unshift('agenda');
   B.blk.agenda=raAgendaBlocks(B.c,mode,picks);          // 붙임 목록을 실제로 담는 문서에 맞춘다
+  if(picks.includes('request')) B.blk.request=raRequestBlocks(B.c,mode,picks);
   const names=Object.fromEntries(RA_DOCS[mode]);
   raSaveFile(fmt, `${B.c.title}_${B.c.word}안_심의제출`, raDocBlocks(B,picks).concat(raAiMarkBlocks(mode,picks)), `심의 제출 패키지(${picks.map(k=>names[k]).join('·')})`, raLedgerMeta(mode,'submit',picks));
 }
