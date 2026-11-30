@@ -4842,6 +4842,44 @@ function raPlanExport(fmt){
   raSaveFile(fmt, `${title}_추진계획표`.replace(/[\\/:*?"<>|]/g,'_'), blocks, '추진계획표', {kind:'plan', reg:title, reviewed:!!raMe()});
 }
 
+// ── 일정 내보내기(.ics) — Outlook·구글·네이버 캘린더에 단계 일정을 그대로 넣는다 ──────────
+// 종일 일정: 기간 단계는 시작일~(다음 국면 시작일, 끝은 포함 안 함), 당일 단계는 그날 하루. 조건 미정 단계는 뺀다.
+function _icsEsc(t){ return String(t==null?'':t).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n'); }
+function _icsFold(line){                    // 한 줄 75바이트 — 한글(3바이트)이 잘리지 않게 글자 단위로 끊는다
+  const out=[]; let cur='', n=0;
+  for(const ch of line){ const cp=ch.codePointAt(0), b=cp<0x80?1:cp<0x800?2:cp<0x10000?3:4;
+    if(n+b>(out.length?74:75)){ out.push(cur); cur=''; n=0; }
+    cur+=ch; n+=b; }
+  out.push(cur); return out.join('\r\n ');
+}
+function raPlanIcsText(){
+  const st=raProcState(), sc=raSchedule(st.live), mode=raProcDocMode();
+  const title=(mode&&RA[mode].title)||'', tag=title||RA_ORG.reg_word, kind=mode==='amend'?'개정':mode==='enact'?'제정':'제·개정';
+  const d8=iso=>String(iso).replace(/-/g,''), now=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+/,'');
+  const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//reg-agent//procedure//KO','CALSCALE:GREGORIAN','METHOD:PUBLISH',
+    `X-WR-CALNAME:${_icsEsc(`${title?`「${title}」`:RA_ORG.reg_word} ${kind} 일정`)}`];
+  const uid=(k)=>`${d8(sc.start)}-${String(k).replace(/[^0-9A-Za-z_-]/g,'')}-${Math.abs([...tag].reduce((h,c)=>(h*31+c.charCodeAt(0))|0,7))}@reg-agent`;
+  const ev=(k, s, e, sum, desc)=>L.push('BEGIN:VEVENT',`UID:${uid(k)}`,`DTSTAMP:${now}`,`DTSTART;VALUE=DATE:${d8(s)}`,`DTEND;VALUE=DATE:${d8(e)}`,
+    `SUMMARY:${_icsEsc(sum)}`,...(desc?[`DESCRIPTION:${_icsEsc(desc)}`]:[]),'TRANSP:TRANSPARENT',
+    'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${_icsEsc(sum)}`,'TRIGGER:-PT15H','END:VALARM','END:VEVENT');   // 전날 오전 9시 알림
+  let n=0;
+  st.live.forEach(s=>{ const r=sc.m[s.id]; if(!r||s.st==='tbd') return;
+    const a=raAddD(sc.start,r.s), e=raAddD(sc.start,r.e>r.s?r.e:r.s+1);
+    ev(s.id, a, e, `[${tag}] ${s.no}. ${s.t}`, [s.who&&`담당: ${s.who}`, s.ref&&`근거: ${raRefFull(s.ref)}`, r.e>r.s&&`최소 ${r.e-r.s}일`, s.done&&`완료${s.doneAt?' '+s.doneAt:''}`].filter(Boolean).join('\n'));
+    n++; });
+  if(sc.target) { ev('target', sc.target, raAddD(sc.target,1), `[${tag}] 목표 시행일`, sc.slack!=null?(sc.slack>=0?`예상 시행 가능일 ${sc.end} — 여유 ${sc.slack}일`:`예상 시행 가능일 ${sc.end} — ${-sc.slack}일 부족`):''); n++; }
+  else { ev('end', sc.end, raAddD(sc.end,1), `[${tag}] 시행 가능일(최소 기간 기준)`, `기준일 ${sc.start}부터 최소 ${sc.total}일`); n++; }
+  L.push('END:VCALENDAR');
+  return {text:L.map(_icsFold).join('\r\n')+'\r\n', n, tbd:sc.tbd, title:title||`${RA_ORG.reg_word}_${kind}`};
+}
+function raPlanIcs(){
+  const r=raPlanIcsText();
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([r.text],{type:'text/calendar;charset=utf-8'}));
+  a.download=`${r.title}_절차일정.ics`.replace(/[\\/:*?"<>|]/g,'_'); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  _toast(`일정 ${r.n}건을 캘린더 파일로 저장했습니다${r.tbd?` — 조건 미정 ${r.tbd}단계는 빠졌습니다`:''}. Outlook·구글 캘린더에서 가져오기 하세요.`);
+}
+
 // ── 절차 안내 대시보드 ────────────────────────────────────────────────────
 // 내규심의 특례 — 기관 프로필(procedure.special): 상급위원회 심의 대상 · 전문 위원회 심의로 대신하는 내규 · 유의사항
 // 내규 이름은 누르면 연다: 호스트(내규똑똑)가 window.raHostOpenReg 를 주면 그쪽(작업공간 창), 없으면 내규 목록에서
@@ -4915,7 +4953,7 @@ function raProcView(){
     `<label class="ra-f"><span>목표 시행일 ${raTip('정하면 여유·부족 일수를 계산하고 일정표에 표시합니다.')}</span><input type="date" class="ra-in" value="${_e(P.target||'')}" onchange="raPlanSet('target',this.value)"></label>`+
     `<div class="ra-plan-s">${raStats([{v:`${sc.total}일`,l:'최소 소요',ic:'proc',tone:'acc',tip:sc.brk.join(' + ')},{v:raMd(sc.end),l:'시행 가능일',ic:'check',tone:'acc'},...(sc.slack!=null?[{v:sc.slack>=0?`+${sc.slack}일`:`${sc.slack}일`,l:sc.slack>=0?'목표까지 여유':'목표 대비 부족',ic:sc.slack>=0?'check':'alert',tone:slackTone}]:[])])}</div></div>`+
     raGantt(st,sc)+
-    `<div class="ra-save"><div class="ra-row" style="margin:0"><span class="ra-sub">${raIc('doc')} 추진계획표 — 단계·담당·근거·예정일·산출 문서·상태</span><span class="ra-sep"></span><button class="svc-btn yes" onclick="raPlanExport('hwpx')">한글(.hwpx)</button><button class="svc-btn" onclick="raPlanExport('docx')">Word(.docx)</button></div></div>`;
+    `<div class="ra-save"><div class="ra-row" style="margin:0"><span class="ra-sub">${raIc('doc')} 추진계획표 — 단계·담당·근거·예정일·산출 문서·상태</span><span class="ra-sep"></span><button class="svc-btn yes" onclick="raPlanExport('hwpx')">한글(.hwpx)</button><button class="svc-btn" onclick="raPlanExport('docx')">Word(.docx)</button><button class="svc-btn" title="단계별 예정일을 Outlook·구글·네이버 캘린더로 가져올 수 있는 파일(전날 오전 9시 알림)" onclick="raPlanIcs()">캘린더(.ics)</button></div></div>`;
   const sum=(RA_ORG.rules_summary||[]).map(([h,t])=>`<div class="ra-rule"><b>${_e(h)}</b><p>${_e(t)}</p></div>`).join('');
   return `<div class="ra-wide ra-procdash">${kpis}`+
     raSec(1,'해당 여부',raTip('답에 따라 단계·기간·문서가 정해집니다. 답하지 않은 조건에 걸린 단계는 “조건 미정”으로 표시됩니다.'),qs)+
