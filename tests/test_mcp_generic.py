@@ -72,7 +72,7 @@ def test_doc_set_drops_empty_forms(core, tmp_path):
     r = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, reason="일비 현실화", changes=CHG,
                                 output_dir=str(tmp_path), format="docx")
     sv = r["saved"]
-    assert sv["documents"] == ["심의안건서", "개정문", "신구조문대비표", "개정 이유서"]
+    assert sv["documents"] == ["심의 요청 공문", "심의안건서", "개정문", "신구조문대비표", "개정 이유서"]
     assert sv["omitted"] == ["의견수렴 결과", "사전검토 의견서"] and "빈 서식" in sv["note"]
     xml = "".join(zipfile.ZipFile(sv["file"]).read(n).decode("utf-8", "ignore") for n in zipfile.ZipFile(sv["file"]).namelist() if n.endswith(".xml"))
     assert "의견수렴 결과" not in xml and "사전검토 의견서" not in xml and "제출된 의견 없음" not in xml
