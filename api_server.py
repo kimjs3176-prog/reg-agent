@@ -345,6 +345,23 @@ def _norm_key(s: str) -> str:
     return re.sub(r"\s+", "", (s or "")).lower()
 
 
+_DOTS = "·ㆍ‧･・∙•"
+
+
+def _name_key(s: str) -> str:
+    """법령명 견주기용 — 띄어쓰기와 가운뎃점(·ㆍ‧ 등 글꼴마다 다른 점)을 뺀다. 「초·중등교육법」 = 「초ㆍ중등교육법」"""
+    return re.sub(f"[\\s{_DOTS}]+", "", s or "").lower()
+
+
+def _txt0(it) -> str:
+    """검색 결과 항목의 이름(법령명·행정규칙명)."""
+    for t in _NAME_TAGS:
+        v = (it.findtext(t) or "").strip()
+        if v:
+            return v
+    return ""
+
+
 def _lookup_law(law_name: str, target: str = "law", timeout=None) -> dict:
     """
     법령명 → {"mst", "id", "name", "rank"}.
@@ -357,12 +374,22 @@ def _lookup_law(law_name: str, target: str = "law", timeout=None) -> dict:
       법제처가 항상 현행 본문을 준다(MST는 특정 시행본의 일련번호).
     """
     out = {"mst": "", "id": "", "name": "", "rank": 99}
+    # 인용 문구가 붙은 이름: 「국가계약법(이하 “국가계약법”이라 한다) 시행령」 → 「… 시행령」
+    law_name = re.sub(r"\s*\(\s*이하[^()]*\)\s*", " ", law_name or "").strip()
+    # 가운뎃점은 법제처 표기(ㆍ)로, 점 앞뒤 빈칸은 뺀다 — 「농업 ･ 농촌 …」·「일‧ 가정 …」은 그대로면 검색되지 않는다
+    law_name = re.sub(f"\\s*[{_DOTS}]\\s*", "ㆍ", law_name)
     try:
         root = _law_get_xml("lawSearch.do",
                             {"target": target, "query": law_name, "display": "30"}, timeout=timeout)
         items = [el for el in root if _mst_of(el)] or \
                 [el for el in root.iter() if el is not root and _mst_of(el)]
-        want = _norm_key(law_name)
+        want = _name_key(law_name)
+        # 짧은 이름(「상법」)은 이름에 그 낱말이 든 다른 법령이 앞 30건을 채워 정작 그 법이 빠진다 — 100건으로 한 번 더
+        if len(items) >= 30 and not any(_name_key(_txt0(el)) == want for el in items):
+            root = _law_get_xml("lawSearch.do",
+                                {"target": target, "query": law_name, "display": "100"}, timeout=timeout)
+            items = [el for el in root if _mst_of(el)] or \
+                    [el for el in root.iter() if el is not root and _mst_of(el)] or items
         today = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime("%Y%m%d")   # 한국 날짜
 
         def _txt(it, *tags):
@@ -376,7 +403,7 @@ def _lookup_law(law_name: str, target: str = "law", timeout=None) -> dict:
         nxt = None                 # 공포됐지만 아직 시행 전인 판(시행예정) 중 가장 먼저 시행되는 것
         for it in items:
             nm = _txt(it, *_NAME_TAGS)
-            n = _norm_key(nm)
+            n = _name_key(nm)
             rest = n[len(want):] if n.startswith(want) else ""
             rank = (0 if n == want else            # 완전 일치
                     1 if n.startswith(want) and not re.match(r"시행(령|규칙)", rest) else   # 이름 뒤가 조금 다른 같은 법
