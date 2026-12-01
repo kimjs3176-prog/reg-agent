@@ -47,6 +47,7 @@ def _load_org() -> dict:
 
 
 ORG = _load_org()
+import naegyu_orgs as _naegyu_orgs  # noqa: E402  (Flask·alio 만 쓰는 가벼운 모듈 — 등록은 맨 아래)
 
 app = Flask(__name__)
 # CORS는 교차 출처(다른 웹사이트) 호출에만 적용된다. 이 앱의 프론트엔드는
@@ -885,6 +886,23 @@ def _org_val(v) -> str:
     return re.sub(r"[<>\"'`\\]", "", str(v or ""))[:200]
 
 
+def _page_org() -> dict:
+    """화면에 쓸 기관 — 고른 기관(쿠키 ng_org)이 있으면 그 기관(ALIO 이름), 아니면 기관 설정(org_config.json)."""
+    oid = _naegyu_orgs.selected()
+    bid = _naegyu_orgs.bundled_id()
+    if oid and oid != bid:
+        info = (_naegyu_orgs._read_json(os.path.join(_naegyu_orgs.org_dir(oid), "list.json")) or {}).get("org") \
+            or _naegyu_orgs.find_org(oid) or {}
+        nm = (info.get("name") or "").strip()
+        if nm:
+            return {"id": oid, "name": nm, "short": nm, "brand": nm, "home": "", "secretary_url": "", "law_keywords": [],
+                    "mode": "org"}
+    if _naegyu_orgs.require_pick():
+        return {"id": "", "name": "우리 기관", "short": "우리 기관", "brand": "", "home": "", "secretary_url": "",
+                "law_keywords": [], "mode": "pick"}
+    return {**ORG, "id": bid, "mode": "bundled"}
+
+
 def _org_page(fname: str):
     """index.html·upload.html 의 {{ORG_…}} 자리에 기관 설정을 넣어 준다(같은 틀로 어느 기관이든)."""
     try:
@@ -893,14 +911,17 @@ def _org_page(fname: str):
     except FileNotFoundError:
         return Response(f"<h1>{fname} not found</h1>", status=404)
     base = (os.environ.get("PUBLIC_BASE_URL") or request.host_url or "").rstrip("/")
-    slug = re.sub(r"[^a-z0-9]+", "-", ORG["brand"].lower()).strip("-") or "org"
-    vals = {"ORG_NAME": ORG["name"], "ORG_SHORT": ORG["short"], "ORG_BRAND": ORG["brand"],
-            "ORG_HOME": ORG["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
-            "SECRETARY_URL": ORG["secretary_url"] or "#"}
+    org = _page_org()
+    slug = re.sub(r"[^a-z0-9]+", "-", org["brand"].lower()).strip("-") or "org"
+    vals = {"ORG_NAME": org["name"], "ORG_SHORT": org["short"], "ORG_BRAND": org["brand"],
+            "ORG_HOME": org["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
+            "SECRETARY_URL": org["secretary_url"] or "#"}
     for k, v in vals.items():
         html = html.replace("{{" + k + "}}", _org_val(v))
-    pub = {k: ORG[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
+    pub = {k: org[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
     pub = {k: ([_org_val(x) for x in v] if isinstance(v, list) else _org_val(v)) for k, v in pub.items()}
+    pub.update({"id": _org_val(org.get("id", "")), "mode": org.get("mode", "bundled"),
+                "require_pick": bool(_naegyu_orgs.require_pick())})
     boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
     html = html.replace("</head>", boot + "\n</head>", 1)
     return Response(html, mimetype="text/html; charset=utf-8")
@@ -2887,6 +2908,7 @@ from datetime import datetime, timezone, timedelta
 REG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "regulations")
 REG_MANIFEST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "regulations_manifest.json")
+REG_URL_PREFIX = "/regulations"      # 원문 페이지 주소 머리 — 기관 선택(naegyu_orgs)이면 /org-regs/<기관코드>
 # 업로드 토큰(설정 시 업로드에 필수) — 공개 배포본에서 무단 업로드 방지
 REG_UPLOAD_TOKEN = os.environ.get("REG_UPLOAD_TOKEN", "").strip()
 REG_UPLOAD_MAX_MB = int(os.environ.get("REG_UPLOAD_MAX_MB", "40"))
@@ -4721,7 +4743,7 @@ def internal_original():
     # 원본 서식 HTML — 리포에 함께 배포되므로 항상 사용 가능
     slug = m.get("slug", "")
     if slug:
-        out["html_url"] = "/regulations/" + quote(slug) + "/index.html"
+        out["html_url"] = m.get("html") or (REG_URL_PREFIX + "/" + quote(slug) + "/index.html")
     # PDF는 별도 스토리지를 설정한 경우에만
     if REG_PDF_BASE_URL:
         fname = os.path.basename(m.get("pdf", "")) or (slug + ".pdf")
@@ -7056,6 +7078,8 @@ _mcp_server.register(app, _sys.modules[__name__])
 # ── 규정 제·개정 에이전트(이 저장소의 api_server) — /agent/api/…·/mcp 를 같은 배포에서 받는다(naegyu_bridge.py) ──
 import naegyu_bridge as _agent_bridge  # noqa: E402
 _agent_bridge.install(app)
+# ── 기관 선택(범용) — ALIO 기관을 고르면 그 기관 공시 내규로(naegyu_orgs.py) ──
+_naegyu_orgs.register(app, _sys.modules[__name__])
 
 
 if __name__ == "__main__":

@@ -143,6 +143,24 @@ a.sm-item{text-decoration:none;}
 .wp-modal-x{border:none;background:transparent;color:var(--mu);font-size:16px;cursor:pointer;padding:4px 6px;border-radius:var(--radius-ctl);}
 .wp-modal-x:hover{background:var(--bg);}
 .wp-modal-b{padding:16px 18px;overflow:auto;}
+/* 기관 선택 */
+.org-pick{display:inline-flex;align-items:center;gap:3px;margin-left:-6px;padding:3px 7px;border:1px solid transparent;border-radius:999px;background:transparent;color:var(--color-hint);font:inherit;cursor:pointer;max-width:200px}
+.org-pick:hover,.org-pick:focus-visible{border-color:var(--bd);background:var(--sf)}
+.org-pick .gnav-org{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-top:0}
+.org-pick .gnav-org:empty::before{content:"기관 고르기";letter-spacing:0}
+.op-note{font-size:13px;color:var(--tx2,#555);margin:0 0 10px;line-height:1.6}
+.op-cur{font-size:13px;margin:0 0 8px}
+.op-q{width:100%;box-sizing:border-box;height:40px;padding:0 12px;border:1px solid var(--bd);border-radius:10px;font:inherit;background:var(--sf);color:inherit}
+.op-list{margin-top:10px;display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto}
+.op-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:9px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);color:inherit;font:inherit;cursor:pointer}
+.op-item:hover,.op-item:focus-visible{background:color-mix(in oklab,var(--sf) 88%,#3b82f6);border-color:color-mix(in oklab,var(--bd) 50%,#3b82f6)}
+.op-item span{font-size:12px;color:var(--tx2,#666)}
+.op-empty{font-size:13px;color:var(--tx2,#666);padding:10px 2px}
+.op-back{margin-top:12px;padding:7px 12px;border:1px solid var(--bd);border-radius:999px;background:var(--sf);color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.op-bar{height:10px;border:1px solid var(--bd);border-radius:999px;overflow:hidden;background:var(--sf)}
+.op-bar i{display:block;height:100%;background:#3b82f6;transition:width .4s}
+.op-stat{font-size:13px;margin-top:8px}
+.op-err{font-size:13px;color:#b42318;margin:10px 0 0}
 .wp-note{font-size:12px;color:var(--mu);margin-bottom:12px;line-height:1.6;}
 .wp-note.chg{color:var(--color-danger-ink);font-weight:600;}
 .wp-btn{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:var(--radius-ctl);padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);text-decoration:none;display:inline-flex;align-items:center;transition:var(--t-state);}
@@ -3422,8 +3440,9 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
   <div class="gnav-in">
     <a class="gnav-brand" href="/" onclick="if(!event.metaKey&&!event.ctrlKey){event.preventDefault();setAppMode('internal',{push:true});}" aria-label="내규똑똑 첫 화면">
       <span class="gnav-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9l3 3v14H6z"/><path d="M9.5 10h5M9.5 13.5h5M9.5 17h3"/></svg></span>
-      <span class="gnav-word">내규똑똑</span><span class="gnav-org">{{ORG_BRAND}}</span>
+      <span class="gnav-word">내규똑똑</span>
     </a>
+    <button type="button" class="org-pick" id="orgBtn" onclick="openOrgPicker()" title="기관 바꾸기 — ALIO 에 공시한 기관 내규로 봅니다" aria-label="기관 바꾸기(지금: {{ORG_SHORT}})" aria-haspopup="dialog"><span class="gnav-org" id="orgBtnName">{{ORG_BRAND}}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="기능 선택">
       <span class="ms-thumb" aria-hidden="true"></span>
       <button type="button" class="ms-tab on" id="msInternal" role="tab" aria-selected="true" aria-controls="mainArea" data-mode="internal" onclick="setAppMode('internal',{push:true})">내규 조회</button>
@@ -8190,7 +8209,86 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── AI에서 쓰기(MCP) — 직원이 각자 쓰는 AI 에 내규똑똑을 연결하는 방법 ──
 // 내규똑똑에는 AI 키가 없다. AI 는 직원 각자의 것(Claude·ChatGPT·Gemini·Copilot 등)이고,
 // 내규똑똑은 MCP 서버(/mcp)로 근거 조문을 돌려준다.
-function _mcpUrl(){ return location.origin.replace(/\/$/,'')+'/regs/mcp'; }
+// ═══════ 기관 선택(범용 내규똑똑) — ALIO 에 내부규정을 공시한 기관을 고르면 그 기관 내규로 ═══════
+// 고른 기관은 쿠키(ng_org)에 둔다 — 서버가 요청마다 그 기관 데이터로 답하고, 새 창(원문 보기)도 같은 기관이 된다.
+function _orgCookie(id){ document.cookie='ng_org='+encodeURIComponent(id||'')+'; path=/; max-age='+(id?31536000:0)+'; samesite=lax'; }
+function openOrgPicker(){
+  const o=window.__ORG__||{};
+  const cur=o.mode==='org'?`<div class="op-cur">지금: <b>${escHtml(o.name||'')}</b></div>`:'';
+  const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
+  _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분 걸립니다.</p>
+    <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
+    <div id="opList" class="op-list" role="listbox" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div>${back}`);
+  setTimeout(()=>{ const q=document.getElementById('opQ'); if(q) q.focus(); },30);
+}
+let _opTimer=null, _opSeq=0;
+function _orgSearch(q){
+  clearTimeout(_opTimer);
+  const box=document.getElementById('opList'); if(!box) return;
+  q=String(q||'').trim();
+  if(q.length<2){ box.innerHTML='<div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div>'; return; }
+  const seq=++_opSeq;
+  _opTimer=setTimeout(async()=>{
+    box.innerHTML='<div class="op-empty">찾는 중…</div>';
+    let d; try{ d=await (await fetch('/api/org/search?q='+encodeURIComponent(q))).json(); }catch(e){ d={success:false,error:'연결하지 못했습니다.'}; }
+    if(seq!==_opSeq) return;
+    if(!d.success){ box.innerHTML=`<div class="op-empty">${escHtml(d.error||'ALIO 기관 목록을 받지 못했습니다.')}</div>`; return; }
+    if(!(d.orgs||[]).length){ box.innerHTML='<div class="op-empty">ALIO 에서 그 이름의 기관을 찾지 못했습니다.</div>'; return; }
+    box.innerHTML=d.orgs.map(x=>`<button type="button" class="op-item" role="option" onclick="_orgPick('${argAttr(x.id)}','${argAttr(x.name)}')"><b>${escHtml(x.name)}</b><span>${escHtml([x.type,x.dept].filter(Boolean).join(' · '))}</span></button>`).join('');
+  },250);
+}
+async function _orgPick(id, name){
+  _orgCookie(id);
+  if(!id){ location.reload(); return; }
+  await _orgPrepare(id, name);
+}
+let _orgPrepping=false;
+async function _orgPrepare(id, name){
+  if(_orgPrepping) return; _orgPrepping=true;
+  const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>
+    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…</div><div id="opErr"></div>`);
+  let tries=0, last=-1, still=0;
+  const fail=(msg)=>{ const el=document.getElementById('opErr');
+    if(el) el.innerHTML=`<p class="op-err">${escHtml(msg)}</p><button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">다시 시도</button> <button type="button" class="op-back" onclick="_orgPick('','')">기관 선택 지우기</button>`; };
+  try{
+    for(;;){
+      let d; try{ const r=await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})}); d=await r.json(); }
+      catch(e){ d={success:false,error:'연결이 끊겼습니다.'}; }
+      if(!d.success){
+        if(++tries<3){ await new Promise(r=>setTimeout(r,2500)); continue; }
+        fail(d.error||'불러오지 못했습니다.'); return;
+      }
+      tries=0;
+      const tot=d.total||0, n=(d.ready||0)+((d.failed||[]).length), pct=tot?Math.round(n/tot*100):0;
+      const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); }
+      const st=document.getElementById('opStat'); if(st) st.textContent=tot?`${n} / ${tot}개 내규${(d.failed||[]).length?` (읽지 못한 파일 ${(d.failed||[]).length}개)`:''}`:'목록을 받는 중…';
+      if(d.done && !d.ready){ fail(tot?'내규 파일을 하나도 읽지 못했습니다.':'이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
+      if(d.done){ if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),600); return; }
+      if(n===last){ if(++still>=4){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; } } else { last=n; still=0; }
+    }
+  } finally { _orgPrepping=false; }
+}
+// 서버가 '아직 준비 안 됨'(새 서버 인스턴스)·'기관을 먼저 고르세요'로 답하면 알아서 준비하거나 고르기 창을 연다
+(function(){
+  const _f=window.fetch.bind(window);
+  window.fetch=async function(u, opt){
+    const r=await _f(u, opt);
+    if(r.status===409 && typeof u==='string' && u.startsWith('/') && !u.startsWith('/api/org/')){
+      try{ const d=await r.clone().json(); const o=window.__ORG__||{};
+        if(d.org_not_ready && o.id) setTimeout(()=>_orgPrepare(o.id,o.name),0);
+        else if(d.need_org && !document.getElementById('orgPick')?.classList.contains('show')) setTimeout(openOrgPicker,0);
+      }catch(e){}
+    }
+    return r;
+  };
+  const start=()=>{ const o=window.__ORG__||{};
+    if(o.require_pick && o.mode!=='org') openOrgPicker();
+    else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{ if(d && d.mode==='org' && !d.done) _orgPrepare(o.id,o.name); }).catch(()=>{});
+  };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+
+function _mcpUrl(){ const o=(window.__ORG__||{}); return location.origin.replace(/\/$/,'')+'/regs/mcp'+(o.mode==='org'&&o.id?'?org='+encodeURIComponent(o.id):''); }
 // 한 번에 설치 링크 — VS Code(Copilot)·Cursor 는 링크를 누르면 MCP 서버 추가 화면이 열린다
 function _mcpInstallLinks(url){
   const name='{{MCP_NAME}}';

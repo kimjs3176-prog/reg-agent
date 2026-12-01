@@ -1,0 +1,446 @@
+"""기관 선택 — 화면에서 ALIO 기관을 고르면 그 기관이 공시한 내규로 내규똑똑을 쓴다(범용 내규똑똑).
+
+흐름
+  1) 화면이 기관을 찾는다          GET  /api/org/search?q=농업          (ALIO 기관 목록)
+  2) 고른 기관을 쿠키 ng_org 에 둔다(브라우저) — 화면 주소·새 창(원문 보기)까지 같은 기관으로
+  3) 준비 상태를 본다              GET  /api/org/status
+  4) 준비한다(여러 번 나눠 부름)   POST /api/org/prepare  → ALIO 에서 현행 내규 파일을 받아 내규똑똑 변환기로
+                                     열람 HTML·본문(text.txt)을 만들고 기관 목록(manifest)을 쓴다
+  5) 그 뒤 모든 내규 조회 요청은 그 기관 데이터로 답한다 — 요청 동안 naegyu_server·naegyu_chunks·reg_attach 의
+     데이터 경로와 캐시를 그 기관 것으로 바꿔 끼우고(context swap), 요청이 끝나면 되돌린다.
+
+저장
+  · 서버 임시 폴더(NAEGYU_ORG_DIR, 기본 <tmp>/naegyu-orgs/<기관코드>/) — 서버 인스턴스가 바뀌면 사라진다
+  · Upstash(KV)가 연결돼 있으면 변환 결과를 거기에도 둬서 새 인스턴스는 ALIO 를 다시 받지 않고 채운다
+  · 화면은 준비가 안 된 서버(409 org_not_ready)를 만나면 4)를 다시 돌린다
+
+원문 페이지는 /org-regs/<기관코드>/<규정 폴더>/index.html (저장소 번들 /regulations/ 와 섞이지 않게)
+"""
+from __future__ import annotations
+
+import base64
+import concurrent.futures as cf
+import copy
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+import zlib
+
+from flask import Response, g, jsonify, request
+
+ORG_ROOT = os.environ.get("NAEGYU_ORG_DIR") or os.path.join(tempfile.gettempdir(), "naegyu-orgs")
+COOKIE = "ng_org"
+_ID_RE = re.compile(r"^[A-Z]\d{3,6}$")
+LIST_TTL = 12 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기
+PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "40"))   # 준비 한 번에 쓰는 시간(초)
+CONCURRENCY = 4
+MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
+KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
+
+# 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
+_SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
+                "_VEC_CACHE", "_VEC_BIN", "_VEC_META", "_INT_COMPACT_CNT", "_INTERNAL_LIST_CACHE", "_HIER_CACHE",
+                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS")
+_CHUNK_KEYS = ("REG_DIR", "MANIFEST")
+_ATTACH_KEYS = ("REG_DIR", "_CACHE")
+
+_swap_lock = threading.RLock()          # 데이터 요청은 한 번에 하나씩(전역을 바꿔 끼우므로)
+_org_locks: dict = {}
+_ctx: dict = {}                         # 기관코드 → {모듈 이름: {전역 이름: 값}}
+_pristine: dict = {}                    # 처음(아무 데이터도 읽기 전) 캐시 모양 — 새 기관 캐시를 만들 때 복사
+_mods: dict = {}
+
+
+def _olock(oid: str) -> threading.Lock:
+    with _swap_lock:
+        return _org_locks.setdefault(oid, threading.Lock())
+
+
+def valid_id(oid) -> str:
+    oid = str(oid or "").strip().upper()
+    return oid if _ID_RE.match(oid) else ""
+
+
+def org_dir(oid: str) -> str:
+    return os.path.join(ORG_ROOT, oid)
+
+
+def _read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+# ── ALIO ─────────────────────────────────────────────────────────────────────
+def _alio():
+    import alio                       # 에이전트의 ALIO 모듈(기관 목록·규정 목록·파일 받기·HWP/PDF 본문 추출)
+    return alio
+
+
+def find_org(oid: str) -> dict | None:
+    try:
+        return next((o for o in _alio().list_orgs() if o["id"] == oid), None)
+    except Exception:
+        return None
+
+
+def search_orgs(q: str, limit: int = 20) -> list:
+    key = re.sub(r"\s+", "", q or "")
+    orgs = _alio().list_orgs()
+    if not key:
+        return []
+    hit = [o for o in orgs if key in re.sub(r"\s+", "", o["name"])]
+    hit.sort(key=lambda o: (not re.sub(r"\s+", "", o["name"]).startswith(key), len(o["name"]), o["name"]))
+    return [{k: o.get(k, "") for k in ("id", "name", "type", "dept")} for o in hit[:limit]]
+
+
+def _revision(enf: str) -> str:
+    d = re.sub(r"\D", "", enf or "")
+    return f"{d[:4]}년도 {int(d[4:6])}월 시행" if len(d) >= 6 else "ALIO 공시본"
+
+
+def reg_list(oid: str, force: bool = False) -> dict:
+    """기관의 현행 내규 목록(ALIO) — {org, at, regs:[{idx,title,enf,mod,…}]}. 옛 판(같은 이름의 이전 시행본)은 뺀다."""
+    p = os.path.join(org_dir(oid), "list.json")
+    cur = _read_json(p)
+    if cur and not force and time.time() - cur.get("at", 0) < LIST_TTL:
+        return cur
+    org = find_org(oid)
+    if not org:
+        raise ValueError("ALIO 에서 그 기관을 찾지 못했습니다.")
+    A = _alio()
+    rows = A._mark_superseded(A._search_org(org, "", "", deadline=time.time() + 25))
+    regs = [r for r in rows if not r.get("superseded")]
+    out = {"org": {k: org.get(k, "") for k in ("id", "name", "type", "dept", "apbaType")}, "at": time.time(), "regs": regs}
+    _write_json(p, out)
+    return out
+
+
+# ── 변환·저장 ────────────────────────────────────────────────────────────────
+def _key(r: dict) -> str:
+    return f"{r['idx']}:{r.get('mod', '')}"
+
+
+def _kv_on(N) -> bool:
+    return bool(getattr(N, "_STATS_URL", ""))
+
+
+def _kv_get(N, oid: str, keys: list) -> dict:
+    if not keys or not _kv_on(N):
+        return {}
+    out = {}
+    try:
+        for i in range(0, len(keys), 20):
+            part = keys[i:i + 20]
+            res = N._redis([["GET", f"ng:{oid}:{k}"] for k in part])
+            for k, v in zip(part, res):
+                if v:
+                    try:
+                        out[k] = json.loads(zlib.decompress(base64.b64decode(v)).decode("utf-8"))
+                    except Exception:
+                        pass
+    except Exception as e:
+        print(f"[org] KV 읽기 실패: {type(e).__name__}")
+    return out
+
+
+def _kv_put(N, oid: str, k: str, item: dict) -> None:
+    if not _kv_on(N):
+        return
+    try:
+        v = base64.b64encode(zlib.compress(json.dumps(item, ensure_ascii=False).encode("utf-8"), 6)).decode()
+        if len(v) <= KV_MAX:
+            N._redis([["SET", f"ng:{oid}:{k}", v, "EX", str(30 * 86400)]])
+    except Exception as e:
+        print(f"[org] KV 쓰기 실패: {type(e).__name__}")
+
+
+def _convert(N, oid: str, r: dict, deadline: float) -> dict:
+    """ALIO 현행본 파일 하나 → {entry, html, text, orig_name, orig}(내규똑똑 업로드와 같은 변환기)."""
+    A = _alio()
+    title = r["title"].strip()
+    files = A.rule_files(r, deadline)
+    pick = A.pick_latest(files)
+    if not pick:
+        raise ValueError("첨부 파일 없음")
+    _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+    fname = pick.get("fileName") or f"{title}.bin"
+    ext = os.path.splitext(fname)[1].lower() or ".bin"
+    category = N._guess_reg_category(title)
+    meta = {"category": category, "revision": _revision(r.get("enf", "")), "effective_date": r.get("enf", ""),
+            "department": "", "note": f"ALIO 공시본(시행 {r.get('enf', '')})", "uploader": "ALIO", "uploaded_at": N._now_kst()}
+    conv = None
+    if ext in (".hwpx", ".docx"):
+        try:
+            conv = N._convert_upload(fname, raw, title, meta)
+        except Exception:
+            conv = None
+    if not conv or not conv.get("text"):
+        text = A.file_text(fname, raw)                    # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
+        conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
+            {"view_html": f"<!doctype html><meta charset=utf-8><title>{title}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
+             "text": ""}
+    entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
+             "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
+             "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext}
+    return {"entry": entry, "html": conv.get("view_html", ""), "text": conv.get("text", ""),
+            "orig": raw if len(raw) <= MAX_ORIG else b""}
+
+
+def _store(oid: str, slug: str, item: dict) -> dict:
+    d = os.path.join(org_dir(oid), "regulations", slug)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
+        f.write(item["html"])
+    if item.get("text"):
+        with open(os.path.join(d, "text.txt"), "w", encoding="utf-8") as f:
+            f.write(item["text"])
+    e = dict(item["entry"])
+    base = f"/org-regs/{oid}/{slug}"
+    e.update({"slug": slug, "html": f"{base}/index.html", "pdf": ""})
+    if item.get("orig"):
+        with open(os.path.join(d, "original" + e.get("orig_ext", ".bin")), "wb") as f:
+            f.write(item["orig"])
+        e["original"] = f"{base}/original{e.get('orig_ext', '.bin')}"
+    return e
+
+
+def status(oid: str) -> dict:
+    man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
+    lst = _read_json(os.path.join(org_dir(oid), "list.json"))
+    failed = _read_json(os.path.join(org_dir(oid), "failed.json"), {}) or {}
+    total = len((lst or {}).get("regs") or [])
+    return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": len(man),
+            "failed": [{"title": v.get("title", ""), "error": v.get("error", "")} for v in failed.values()],
+            "done": bool(lst) and len(man) + len(failed) >= total}
+
+
+def prepare(N, oid: str, budget: float | None = None) -> dict:
+    """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·실패한 것은 건너뛴다."""
+    deadline = time.time() + (budget or PREPARE_BUDGET)
+    with _olock(oid):
+        lst = reg_list(oid)
+        mp = os.path.join(org_dir(oid), "manifest.json")
+        fp = os.path.join(org_dir(oid), "failed.json")
+        man = _read_json(mp, []) or []
+        failed = _read_json(fp, {}) or {}
+        have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
+        todo = [r for r in lst["regs"] if _key(r) not in have and _key(r) not in failed]
+        used = {m["slug"] for m in man}
+
+        def slug_for(title):
+            s = N._reg_slug(title) or "reg"
+            base, n = s, 2
+            while s in used:
+                s, n = f"{base}_{n}", n + 1
+            used.add(s)
+            return s
+
+        added = []
+        for k, item in _kv_get(N, oid, [_key(r) for r in todo]).items():   # 다른 인스턴스가 만든 것
+            added.append(_store(oid, slug_for(item["entry"]["title"]), {**item, "orig": b""}))
+        got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
+        todo = [r for r in todo if _key(r) not in got]
+        ex = cf.ThreadPoolExecutor(max_workers=CONCURRENCY)
+        futs = {}
+        for r in todo[:CONCURRENCY * 8]:                 # 시간 안에 끝날 만큼만 맡긴다(못 끝낸 것은 다음 준비 때)
+            futs[ex.submit(_convert, N, oid, r, deadline)] = r
+        done, pending = cf.wait(futs, timeout=max(1.0, deadline - time.time()))
+        for f in done:
+            r = futs[f]
+            try:
+                item = f.result()
+            except Exception as e:                       # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
+                kind = getattr(e, "kind", "")
+                if kind in ("NETWORK", "HTTP", "TIMEOUT") or "시간" in str(e):
+                    continue                             # 일시 오류는 다음 준비 때 다시
+                failed[_key(r)] = {"title": r["title"], "error": str(e)[:120]}
+                continue
+            added.append(_store(oid, slug_for(item["entry"]["title"]), item))
+            _kv_put(N, oid, _key(r), {k: item[k] for k in ("entry", "html", "text")})
+        ex.shutdown(wait=False, cancel_futures=True)
+        if added:
+            keep = {f"{x['idx']}:{x.get('mod', '')}" for x in lst["regs"]}
+            man = [m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in keep] + added
+            man.sort(key=lambda m: m["title"])
+            _write_json(mp, man)
+            _ctx.pop(oid, None)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
+        _write_json(fp, failed)
+    return status(oid)
+
+
+# ── 요청 동안 데이터 바꿔 끼우기 ──────────────────────────────────────────────
+def _clone(v):
+    """처음 캐시 모양을 새로 하나 — 상한 캐시(_LruDict)는 같은 상한의 빈 것으로."""
+    if hasattr(v, "_max") and hasattr(v, "_lock"):
+        return type(v)(v._max)
+    return copy.deepcopy(v)
+
+
+def _clone_all(d: dict) -> dict:
+    return {k: _clone(v) for k, v in d.items()}
+
+
+def _snap(mod, keys):
+    return {k: getattr(mod, k) for k in keys}
+
+
+def _fresh(oid: str) -> dict:
+    d = org_dir(oid)
+    man = _read_json(os.path.join(d, "manifest.json"), []) or []
+    s = _clone_all(_pristine["server"])
+    s.update({"REG_DIR": os.path.join(d, "regulations"), "REG_MANIFEST_PATH": os.path.join(d, "manifest.json"),
+              "REG_URL_PREFIX": f"/org-regs/{oid}", "_REG_MANIFEST": man,
+              "_VEC_BIN": os.path.join(d, "no_vectors.bin"), "_VEC_META": os.path.join(d, "no_vectors.json")})
+    c = {"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")}
+    a = _clone_all(_pristine["attach"])
+    a["REG_DIR"] = os.path.join(d, "regulations")
+    return {"server": s, "chunks": c, "attach": a}
+
+
+def _apply(vals: dict):
+    for name, mod in _mods.items():
+        for k, v in vals[name].items():
+            setattr(mod, k, v)
+
+
+def _current() -> dict:
+    return {"server": _snap(_mods["server"], _SERVER_KEYS), "chunks": _snap(_mods["chunks"], _CHUNK_KEYS),
+            "attach": _snap(_mods["attach"], _ATTACH_KEYS)}
+
+
+def selected() -> str:
+    """고른 기관 — 쿠키(화면), X-Org 머리글, ?org=(MCP 주소 등)."""
+    try:
+        return valid_id(request.cookies.get(COOKIE) or request.headers.get("X-Org") or request.args.get("org") or "")
+    except RuntimeError:                                 # 요청 밖
+        return ""
+
+
+def ready(oid: str) -> bool:
+    return os.path.isfile(os.path.join(org_dir(oid), "manifest.json"))
+
+
+def bundled_id() -> str:
+    """저장소에 실린 내규(org_config.json 의 alio.apba_id)를 그대로 쓸 수 있는 기관(범용 MCP 전용 배포에서는 없음)."""
+    if require_pick():
+        return ""
+    try:
+        import reg_agent
+        return valid_id(((reg_agent.ORG or {}).get("alio") or {}).get("apba_id", ""))
+    except Exception:
+        return ""
+
+
+def require_pick() -> bool:
+    """범용 배포(MCP_ONLY 또는 NAEGYU_REQUIRE_ORG)면 기관을 골라야 내규를 본다 — 저장소 내규(특정 기관)는 싣지 않는다."""
+    on = lambda k: (os.environ.get(k) or "").strip().lower() in ("1", "true", "yes", "on")
+    return on("MCP_ONLY") or on("NAEGYU_REQUIRE_ORG")
+
+
+_DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
+
+
+def _before():
+    p = request.path or ""
+    if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
+        return None
+    oid = selected()
+    if oid and oid == bundled_id():
+        oid = ""                                         # 저장소 내규 그대로(의미 검색 색인까지 있는 판)
+    if not oid:
+        if require_pick():
+            return jsonify({"success": False, "need_org": True, "error": "먼저 기관을 고르세요."}), 409
+        return None
+    if not ready(oid):
+        return jsonify({"success": False, "org_not_ready": True, "org": oid,
+                        "error": "기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}), 409
+    if request.method != "GET" and p.startswith("/api/regs/"):
+        return jsonify({"success": False, "error": "ALIO 에서 불러온 기관 내규는 여기서 올리거나 지울 수 없습니다."}), 403
+    _swap_lock.acquire()
+    g._ng_org = (oid, _current())
+    if oid not in _ctx:
+        _ctx[oid] = _fresh(oid)
+    _apply(_ctx[oid])
+    return None
+
+
+def _teardown(_exc=None):
+    st = getattr(g, "_ng_org", None)
+    if not st:
+        return
+    g._ng_org = None
+    oid, default = st
+    try:
+        _ctx[oid] = _current()                           # 이 요청이 만든 기관 캐시를 남긴다
+        _apply(default)
+    finally:
+        _swap_lock.release()
+
+
+def register(app, N) -> None:
+    """내규똑똑 앱(app, 모듈 N)에 기관 선택 주소를 붙인다."""
+    import naegyu_chunks
+    import reg_attach
+    _mods.update({"server": N, "chunks": naegyu_chunks, "attach": reg_attach})
+    _pristine.update({"server": _clone_all(_snap(N, _SERVER_KEYS)), "attach": _clone_all(_snap(reg_attach, _ATTACH_KEYS))})
+    app.before_request(_before)
+    app.teardown_request(_teardown)
+
+    @app.route("/api/org/search")
+    def org_search():
+        q = (request.args.get("q") or "").strip()[:40]
+        try:
+            return jsonify({"success": True, "orgs": search_orgs(q)})
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": f"ALIO 기관 목록을 받지 못했습니다({type(e).__name__})."}), 502
+
+    @app.route("/api/org/status")
+    def org_status():
+        oid = valid_id(request.args.get("org")) or selected()
+        base = {"success": True, "require_pick": require_pick(), "bundled": bundled_id(), "selected": oid}
+        if not oid or oid == bundled_id():
+            return jsonify({**base, "mode": "bundled" if not require_pick() else "pick", "done": not require_pick()})
+        return jsonify({**base, "mode": "org", **status(oid)})
+
+    @app.route("/api/org/prepare", methods=["POST"])
+    def org_prepare():
+        b = request.get_json(silent=True) if request.is_json else None
+        oid = valid_id((b or {}).get("org") if isinstance(b, dict) else "") or selected()
+        if not oid:
+            return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
+        if N._stats_limited("org-prepare", 30):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        try:
+            return jsonify({"success": True, **prepare(N, oid)})
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": f"ALIO 에서 받지 못했습니다({type(e).__name__}). 잠시 후 다시 시도하세요."}), 502
+
+    @app.route("/org-regs/<oid>/<path:subpath>")
+    def org_reg_file(oid, subpath):
+        oid = valid_id(oid)
+        root = os.path.realpath(os.path.join(org_dir(oid), "regulations")) if oid else ""
+        p = os.path.realpath(os.path.join(root, subpath)) if root else ""
+        if not root or not p.startswith(root + os.sep) or not os.path.isfile(p):
+            return Response("없는 파일입니다.", status=404, mimetype="text/plain; charset=utf-8")
+        from flask import send_file
+        r = send_file(p)
+        r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'none'; object-src 'none'; frame-src 'none'; "
+                                                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'")
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        return r
