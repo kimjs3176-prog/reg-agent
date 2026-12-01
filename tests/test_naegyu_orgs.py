@@ -190,3 +190,10 @@ def test_regs_mcp_links_carry_org(ng, fake_alio):
     assert f"&org={OID}" in txt
     html = open(os.path.join(str(ROOT), "index.html"), encoding="utf-8").read()
     assert "u.searchParams.get('org')" in html            # 화면은 ?org= 를 쿠키로 받아 그 기관으로 연다
+
+
+def test_prepare_dialog_shows_eta():
+    """불러오기 창에 예상 시간 — 처음엔 건수×0.6초(운영 측정), 8건 넘게 받으면 실제 속도로, 그 사이 1초마다 줄어듦."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "const PER=0.6;" in html and "남은 시간 약 " in html and "(보통 1~2분)" in html
+    assert "setInterval(()=>{ const st=document.getElementById('opStat')" in html and "clearInterval(tick)" in html
