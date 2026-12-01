@@ -18,6 +18,8 @@ from __future__ import annotations
 import base64
 import contextvars
 import difflib
+import functools
+import hashlib
 import io
 import json
 import os
@@ -328,16 +330,40 @@ _STYLE_RULES = [
 _DINGBAT_HANG = {0x2780 + i: 0x2460 + i for i in range(10)}     # ➀➁…➉ → ①②…⑩
 
 
+# 정규식은 미리 한 번만 만든다(건강검진은 내규 전체의 줄·조문마다 부르므로 re.sub(문자열) 의 캐시 조회도 쌓인다).
+# 줄 단위 판(_TIDY_*)과 글 전체를 한 번에 다루는 판(_TIDY_*_T: 줄바꿈을 넘지 않는 공백만)은 줄마다 결과가 같다.
+_TIDY_OPEN = re.compile(r"([「『“‘(\[［〔])\s+")
+_TIDY_CLOSE = re.compile(r"\s+([」』”’)\]］〕])")
+_TIDY_DOT = re.compile(r"\s*·\s*")
+_TIDY_OPEN_T = re.compile(r"([「『“‘(\[［〔])[^\S\n]+")
+_TIDY_CLOSE_T = re.compile(r"[^\S\n]+([」』”’)\]］〕])")
+_TIDY_DOT_T = re.compile(r"[^\S\n]*·[^\S\n]*")
+_TIDY_SP = re.compile(r"[ \t]+")
+
+
+def _tidy_chars(s: str) -> str:
+    return (s.replace("․", "·").replace("ㆍ", "·").replace("\u00a0", " ")
+            .replace("｢", "「").replace("｣", "」").replace("ⓛ", "①").replace("･", "·")).translate(_DINGBAT_HANG)
+
+
 def _tidy(s: str) -> str:
     """hwp 변환 잔재(괄호·따옴표 안쪽 공백, 가운뎃점 변형) 정리."""
-    s = (s.replace("․", "·").replace("ㆍ", "·").replace("\u00a0", " ")
-         .replace("｢", "「").replace("｣", "」").replace("ⓛ", "①").replace("･", "·"))
-    s = s.translate(_DINGBAT_HANG)
-    s = re.sub(r"([「『“‘(\[［〔])\s+", r"\1", s)
-    s = re.sub(r"\s+([」』”’)\]］〕])", r"\1", s)
-    s = re.sub(r"\s*·\s*", "·", s)
-    s = re.sub(r"[ \t]+", " ", s)
+    s = _tidy_chars(s)
+    s = _TIDY_OPEN.sub(r"\1", s)
+    s = _TIDY_CLOSE.sub(r"\1", s)
+    s = _TIDY_DOT.sub("·", s)
+    s = _TIDY_SP.sub(" ", s)
     return s.strip()
+
+
+def _tidy_lines(text: str) -> list:
+    """[_tidy(줄) for 줄 in text 의 줄] 에서 빈 줄을 뺀 것 — 글 전체에 정규식을 한 번씩만 돌린다(줄마다 부르는 것보다 훨씬 빠르다)."""
+    s = _tidy_chars((text or "").replace("\r", ""))
+    s = _TIDY_OPEN_T.sub(r"\1", s)
+    s = _TIDY_CLOSE_T.sub(r"\1", s)
+    s = _TIDY_DOT_T.sub("·", s)
+    s = _TIDY_SP.sub(" ", s)
+    return [x for x in (ln.strip() for ln in s.split("\n")) if x]
 
 
 def strip_annot(s: str) -> str:
@@ -346,8 +372,11 @@ def strip_annot(s: str) -> str:
     return s.strip()
 
 
+_ART_KEY = re.compile(r"(\d+)(?:의(\d+))?")
+
+
 def art_key(no: str):
-    m = re.match(r"(\d+)(?:의(\d+))?", str(no or ""))
+    m = _ART_KEY.match(str(no or ""))
     return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
 
 
@@ -368,14 +397,28 @@ def _later_main_art(lines: list, i: int, no: str) -> bool:
     return False
 
 
+_CITE_PREV = re.compile(r"(?:」|』|[가-힣](?:법|령|규칙)|같은\s*법|이하\s*[^)]{0,20}\))\s*$")
+_CITE_TAIL = re.compile(r"\s*(?:제\s*\d+\s*[항호]|에\s*따|에\s*의|에서|의\s|및|또는|부터|까지|각\s*호|단서|본문)")
+# parse_text 가 줄마다 쓰는 정규식
+_PT_SPLIT_HEAD = re.compile(r"(?:^|\s)(제\s*\d+\s*조(?:\s*의\s*\d+)?)$")
+_PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))")
+_PT_END_DOT = re.compile(r"[.。]$")
+_PT_WS = re.compile(r"\s+")
+_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|을|를|은|는|와|과|및)")
+_PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
+_PT_DEL_RAW = re.compile(r"^[<＜〔\[(（]?\s*삭\s*제")
+_PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
+_PT_DEL_BODY = re.compile(r"^[<＜〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$")
+
+
 def _cite_continues(lines: list, i: int, rest: str) -> bool:
     """제목 없는 “제N조” 줄(lines[i])이 조 머리가 아니라 앞 줄에서 이어지는 인용인가 —
     앞 줄이 법령명(「…」·…법·…령)으로 끝나거나, 뒤에 항·호·조사(“제1항”·“에 따라”)가 이어진다."""
     tail = rest.strip() or (lines[i + 1] if i + 1 < len(lines) else "")
     prev = lines[i - 1] if i > 0 else ""
-    if re.search(r"(?:」|』|[가-힣](?:법|령|규칙)|같은\s*법|이하\s*[^)]{0,20}\))\s*$", prev):
+    if _CITE_PREV.search(prev):
         return True
-    return bool(re.match(r"\s*(?:제\s*\d+\s*[항호]|에\s*따|에\s*의|에서|의\s|및|또는|부터|까지|각\s*호|단서|본문)", tail))
+    return bool(_CITE_TAIL.match(tail))
 
 
 def parse_text(text: str, clean: bool = True) -> dict:
@@ -385,11 +428,11 @@ def parse_text(text: str, clean: bool = True) -> dict:
            addenda:str, appendix:str, preamble:str}
     clean=True 면 개정 이력 주석을 제거한다.
     """
-    lines = [x for x in (_tidy(x) for x in (text or "").replace("\r", "").split("\n")) if x]
+    lines = _tidy_lines(text)
     # 한 줄 안에 여러 조문이 이어진 경우(평문 붙여넣기)를 위해 조문 시작 앞에서 줄을 나눈다
     # "…한다. 제9조" / "(성과급)…" 처럼 조 번호와 제목이 줄로 갈린 경우 다음 줄로 붙인다
     for i in range(len(lines) - 1):
-        mt = re.search(r"(?:^|\s)(제\s*\d+\s*조(?:\s*의\s*\d+)?)$", lines[i])
+        mt = _PT_SPLIT_HEAD.search(lines[i])
         if mt and lines[i + 1].startswith(("(", "（")):
             lines[i] = lines[i][:mt.start(1)].rstrip()
             lines[i + 1] = mt.group(1) + lines[i + 1]
@@ -399,7 +442,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
             continue
         pos = [m.start() for m in reg_chunks._ART_AT.finditer(ln)
                if m.start() > 0 and reg_chunks._valid_start(ln, m.start())]
-        pos += [m.start() for m in re.finditer(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))", ln)]
+        pos += [m.start() for m in _PT_DEL_AT.finditer(ln)]
         cut = 0
         for p in sorted(set(pos)):
             if ln[cut:p].strip():
@@ -423,15 +466,14 @@ def parse_text(text: str, clean: bool = True) -> dict:
                 appx.append(ln)
                 continue
             mc = _CHAP_LINE.match(ln)
-            if mc and len(ln) <= 44 and not re.search(r"[.。]$", ln):
-                chapter = re.sub(r"\s+", " ", ln).strip()
+            if mc and len(ln) <= 44 and not _PT_END_DOT.search(ln):
+                chapter = _PT_WS.sub(" ", ln).strip()
                 chapters.append(chapter)
                 continue
             ma = _ART_LINE.match(ln)
-            if ma and re.match(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|을|를|은|는|와|과|및)",
-                               ln[ma.end():]):
+            if ma and _PT_CITE_HEAD.match(ln[ma.end():]):
                 ma = None                 # 줄 머리에 온 인용(“제2조(…)에 따라 …”)
-            if ma and ma.group(3) is None and not re.match(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)", ln[ma.end():]) \
+            if ma and ma.group(3) is None and not _PT_DEL_HEAD.match(ln[ma.end():]) \
                     and _cite_continues(split_lines, li, ln[ma.end():]):
                 ma = None                 # 줄로 갈린 법령 인용(“「국가계약법 시행령」↵제85조의2↵제1항에 따라”)
             if ma:
@@ -471,9 +513,9 @@ def parse_text(text: str, clean: bool = True) -> dict:
         raw = body
         if clean:
             body = "\n".join(x for x in (strip_annot(l) for l in body.split("\n")) if x)
-        deleted = (not body and (not a["title"] or bool(re.match(r"^[<＜〔\[(（]?\s*삭\s*제", raw)))) \
-            or bool(re.fullmatch(r"\s*삭\s*제\s*", a["title"]) and not _ANNOT_ONLY.sub("", body).strip()) \
-            or bool(re.match(r"^[<＜〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$", body))
+        deleted = (not body and (not a["title"] or bool(_PT_DEL_RAW.match(raw)))) \
+            or bool(_PT_DEL_TITLE.fullmatch(a["title"]) and not _ANNOT_ONLY.sub("", body).strip()) \
+            or bool(_PT_DEL_BODY.match(body))
         out.append({"no": a["no"], "title": a["title"], "body": body,
                     "chapter": a["chapter"], "deleted": deleted})
     return {"articles": out, "chapters": chapters, "addenda": "\n".join(add),
@@ -557,8 +599,11 @@ def all_regs() -> list:
         return regs
 
 
+_NK_RE = re.compile(r"[\s·ㆍ․_]")
+
+
 def _nk(s: str) -> str:
-    return re.sub(r"[\s·ㆍ․_]", "", s or "").lower()
+    return _NK_RE.sub("", s or "").lower()
 
 
 def find_reg(slug: str = "", title: str = ""):
@@ -591,8 +636,12 @@ def resolve_reg(b: dict):
 
 def _reg_arts(title: str) -> dict:
     """내규명 → {조 번호 키: 조문}. 다른 내규 조문 인용을 확인할 때 쓴다."""
-    r = next((x for x in all_regs() if x["title"] == title), None)
-    return {art_key(a["no"]): a for a in r["articles"]} if r and r["articles"] else {}
+    regs = all_regs()
+    arts = _names_cache(regs)["arts"]
+    if title not in arts:
+        r = next((x for x in regs if x["title"] == title), None)
+        arts[title] = {art_key(a["no"]): a for a in r["articles"]} if r and r["articles"] else {}
+    return arts[title]
 
 
 _DELEG_RE = re.compile(r"(시행세칙|세칙)(?:으로|로|에서)\s*(?:따로\s*)?정한다")
@@ -638,9 +687,25 @@ def delegation_check(title: str, arts: list) -> list:
     return out
 
 
+_NAMES_C = {"regs": None, "names": None, "arts": None}     # 같은 내규 목록(객체)이면 다시 만들지 않는다 — 목록을 붙잡아 두므로 id 재사용 걱정이 없다
+
+
+def _names_cache(regs) -> dict:
+    c = _NAMES_C
+    if c["regs"] is not regs:
+        c = {"regs": regs, "names": None, "arts": {}}
+        _NAMES_C.update(c)
+    return c
+
+
 def _reg_names() -> dict:
     """정규화 내규명 → 정식 명칭."""
-    return {_nk(r["title"]): r["title"] for r in all_regs()}
+    regs = all_regs()
+    c = _names_cache(regs)
+    v = c["names"]
+    if v is None:
+        v = c["names"] = {_nk(r["title"]): r["title"] for r in regs}
+    return v
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -921,6 +986,39 @@ def term_check(arts: list, cap: int = 8) -> list:
     return out[:cap]
 
 
+# lint_articles 가 조문마다 쓰는 정규식
+_L_BRANCH0 = re.compile(r"\d+의0+")
+_L_HANG = re.compile(r"(?:^|\n|[.。]\s+)\s*([" + _HANG_CH + "])")
+_L_HANG_SPLIT = re.compile(r"(?:^|\n)\s*[" + _HANG_CH + "]")
+_L_HO = re.compile(r"(?:^|\n)\s*(\d{1,2})\.(?!\d)")
+_L_HO2 = re.compile(r"(?:^|\n|[.:：다]\s+|\s/\s|\s)(\d{1,2})\.(?!\d)\s*(?=\S)")
+_L_HO_SPLIT = re.compile(r"(?:^|\n)\s*\d{1,2}\.(?!\d)")
+_L_MOK = re.compile(r"(?:^|\n)\s*([가-하])\.\s")
+_L_XREF_HEAD = re.compile(r"\s*(?:\(\s*이하[^)]{0,30}\)\s*)?제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
+_L_LAW_TITLE_CITE = re.compile(r"(?:법|령|규칙)\s*」?\s*(?:부\s*칙\s*(?:<[^>]{0,40}>)?\s*)?제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\([^)]{0,60}\)")
+_L_APPX_SKIP = re.compile(r"부\s*칙|다른\s*내규의\s*개정|해당\s*조항\s*중|종전의|시행\s*당시")
+_L_APPX_QUOTE = re.compile(r"[“‘\"'][^“”‘’\"']{1,30}[“”‘’\"']|\(\s*구\s*[.．:]?\s*[^)]{0,30}\)")
+_L_SPACE_NO = re.compile(r"제\s+\d+\s+조")
+_L_ABBR = re.compile(r"([가-힣A-Za-z]{2,30})\s*\(\s*이하\s*[“\"']([^”\"']{1,20})[”\"']\s*(?:이)?라\s*한다\s*\)")
+_L_QUOTED_ANY = re.compile(r"「[^」]*」")
+_L_PRE_EXT = re.compile(r"」|법\s*$|법\s+|시행령|시행규칙|훈령|고시|예규")
+_L_ADD_RUN = re.compile(r"시행")
+_L_PH = re.compile(r"[○△□]{2}")
+_L_WS = re.compile(r"\s+")
+
+
+@functools.lru_cache(maxsize=256)
+def _stale_word_re(old: str, appendix: bool = False):
+    """구 명칭(낱말)을 단어 경계로 찾는 정규식 — 조문(appendix=False)과 별표(‘에게’까지 조사로 본다)."""
+    tail = r"(?:은|는|이|가|의|에|에서|과|와|을|를|에게)?" if appendix else r"(?:은|는|이|가|의|에|에서|과|와|을|를)?"
+    return re.compile(r"(?<![가-힣])" + re.escape(old) + tail + r"(?![가-힣])")
+
+
+@functools.lru_cache(maxsize=64)
+def _own_prefix_re(ownp: tuple):
+    return re.compile(r"^(?:" + "|".join(map(re.escape, ownp)) + r")\s*")
+
+
 def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str = "",
                   full: bool = True, draft_base=None) -> list:
     """draft_base: 초안 점검일 때 — None 이 아니면 자리표시(○○) 점검을 하고, 원 내규 조문({조 번호: 본문})과 같은 조는 뺀다"""
@@ -941,7 +1039,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         k = art_key(a["no"])
         if len(names.get(k, [])) > 1 and names[k][0] is a:
             add("error", "dup", a["no"], f"{art_label(a['no'])}가 {len(names[k])}번 나옵니다.")
-        if re.fullmatch(r"\d+의0+", str(a["no"] or "")):          # “제1조의0”은 제1조로 읽히지 않게 따로 알린다
+        if _L_BRANCH0.fullmatch(str(a["no"] or "")):          # “제1조의0”은 제1조로 읽히지 않게 따로 알린다
             add("error", "branch0", a["no"], f"제{k[0]}조의0은 없는 가지 번호입니다. 가지 조는 ‘의2’부터 붙입니다.")
         if prev and k <= prev:
             add("error", "order", a["no"], f"{art_label(a['no'])}가 앞 조문보다 번호가 작거나 같습니다(순서 확인).")
@@ -969,24 +1067,24 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
             continue
         # (3) 항·호·목 순서
         # 줄 머리 또는 문장 끝(“… 한다. ②”) 뒤의 항 기호 — 한 줄로 붙여 넣은 조문도 센다
-        hangs = [c for c in re.findall(r"(?:^|\n|[.。]\s+)\s*([" + _HANG_CH + "])", body)]
+        hangs = [c for c in _L_HANG.findall(body)]
         if hangs:
             exp = _HANG_CH[:len(hangs)]
             if "".join(hangs) != exp:
                 add("error", "hang", no, f"{lbl}의 항 번호 순서가 맞지 않습니다({' '.join(hangs)}).")
             if len(hangs) == 1:
                 add("info", "hang1", no, f"{lbl}에 항이 ①만 있습니다. 항이 하나면 번호를 붙이지 않습니다.")
-        for seg in re.split(r"(?:^|\n)\s*[" + _HANG_CH + "]", body):
-            hos = [int(x) for x in re.findall(r"(?:^|\n)\s*(\d{1,2})\.(?!\d)", seg)]   # “1.「병역법」”처럼 붙여 쓴 호도 센다
+        for seg in _L_HANG_SPLIT.split(body):
+            hos = [int(x) for x in _L_HO.findall(seg)]   # “1.「병역법」”처럼 붙여 쓴 호도 센다
             if hos and hos != list(range(1, len(hos) + 1)):
                 # 한 줄에 이어 쓴 호(“…같다. 1. 사업개요 2. …”)까지 세면 차례가 맞으면 오류로 보지 않는다
-                hos2 = [int(x) for x in re.findall(r"(?:^|\n|[.:：다]\s+|\s/\s|\s)(\d{1,2})\.(?!\d)\s*(?=\S)", seg)]
+                hos2 = [int(x) for x in _L_HO2.findall(seg)]
                 if hos2 == list(range(1, len(hos2) + 1)):
                     hos = []
             if hos and hos != list(range(1, len(hos) + 1)):
                 add("warn", "ho", no, f"{lbl}의 호 번호가 1부터 차례대로가 아닙니다({', '.join(map(str, hos))}).")
-            for hseg in re.split(r"(?:^|\n)\s*\d{1,2}\.(?!\d)", seg):          # 목은 호마다 “가”부터 다시
-                moks = re.findall(r"(?:^|\n)\s*([가-하])\.\s", hseg)
+            for hseg in _L_HO_SPLIT.split(seg):          # 목은 호마다 “가”부터 다시
+                moks = _L_MOK.findall(hseg)
                 if moks:
                     expm = "".join(_MOK_CH[:len(moks)])
                     if "".join(moks) != expm and len(moks) <= len(_MOK_CH):
@@ -1021,7 +1119,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
                 continue
             if ours and _nk(nm) != _nk(title):
                 # (5-1) 다른 내규의 조문 인용: 「여비규정」 제30조 → 그 내규에 제30조가 있는지·삭제됐는지
-                mr = re.match(r"\s*(?:\(\s*이하[^)]{0,30}\)\s*)?제\s*(\d+)\s*조(?:\s*의\s*(\d+))?", body[m.end():m.end() + 40])
+                mr = _L_XREF_HEAD.match(body[m.end():m.end() + 40])
                 if mr:
                     rno = mr.group(1) + (("의" + mr.group(2)) if mr.group(2) else "")
                     tgt = _reg_arts(regnames[_nk(nm)])
@@ -1034,10 +1132,10 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
                         add("error", "xref", no, f"{lbl}에서 인용한 「{nm}」 {art_label(rno)}는 삭제된 조문입니다: “{raw}”",
                             term=raw, reg=regnames[_nk(nm)])
                 continue
-            if _nk(nm) in regnames or _nk(nm) == _nk(title) or nm == "정관" or re.sub(r"\s+", "", nm) in _EXTERNAL_REGS:
+            if _nk(nm) in regnames or _nk(nm) == _nk(title) or nm == "정관" or _L_WS.sub("", nm) in _EXTERNAL_REGS:
                 continue
             ownp = [t for t in [ORG["org_short"], ORG["org_name"]] + [o for o, _ in _stale_terms() + _stale_words()] if t]
-            if re.sub(r"^(?:" + "|".join(map(re.escape, ownp)) + r")\s*", "", nm) == "정관":
+            if _own_prefix_re(tuple(ownp)).sub("", nm) == "정관":
                 continue                  # 「농진원 정관」 등 우리 기관 정관(인용 관계와 같은 기준)
             near = [regnames[k] for k in difflib.get_close_matches(_nk(nm), list(regnames), n=3, cutoff=0.8)
                     if k != _nk(title)][:2]               # 자기 자신을 “유사 내규”로 권하지 않는다
@@ -1050,12 +1148,12 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
                 term=nm, **({"new": near[0]} if len(near) == 1 else {"cands": near}))
         # (6) 구 명칭
         # 법령 조문 제목 인용(“농촌진흥법 부칙<…> 제2조(실용화재단 직원의 임용등에 관한 특례)”)은 법령의 글이라 고칠 수 없다
-        sbody = re.sub(r"(?:법|령|규칙)\s*」?\s*(?:부\s*칙\s*(?:<[^>]{0,40}>)?\s*)?제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\([^)]{0,60}\)", " ", body)
+        sbody = _L_LAW_TITLE_CITE.sub(" ", body)
         for old, new in _stale_terms():
             if old in sbody:
                 add("warn", "stale", no, f"{lbl}에 구 명칭 “{old}”{_josa(old, ('이', '가'))} 있습니다.", f"“{old}” → “{new}”", term=old, new=new)
         for old, new in _stale_words():
-            if re.search(r"(?<![가-힣])" + re.escape(old) + r"(?:은|는|이|가|의|에|에서|과|와|을|를)?(?![가-힣])", sbody):
+            if old in sbody and _stale_word_re(old).search(sbody):
                 add("warn", "stale", no, f"{lbl}에 구 명칭 “{old}”{_josa(old, ('이', '가'))} 있습니다.", f"“{old}” → “{new}”", term=old, new=new, word=True)
         # (7) 알기 쉬운 표기
         if full:
@@ -1064,7 +1162,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
                 if mm:
                     add("info", "style", no, f"{lbl}: “{mm.group(0).strip()}” → “{rep.strip()}” 표기를 권장합니다.",
                         f"“{mm.group(0).strip()}” → “{rep.strip()}”")
-            if re.search(r"제\s+\d+\s+조", body):
+            if _L_SPACE_NO.search(body):
                 add("info", "space", no, f"{lbl}: “제 N 조”는 붙여 “제N조”로 씁니다.")
             # (7-1) 법령 약칭·잘못 쓴 이름 — 낫표 안에는 정식 명칭을 쓴다(「청탁금지법」 → 「부정청탁 및 금품등 수수의 금지에 관한 법률」)
             for nm in dict.fromkeys(re.sub(r"\s+", " ", m_.group(1)).strip() for m_ in _QUOTED_NAME.finditer(body)):
@@ -1083,34 +1181,35 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
 
     # (6-1) 별표·서식의 구 명칭 — 결재란·제출처(“이사장 귀하”)에 옛 직위·기관명이 남기 쉽다.
     # 별표 자리에 섞여 들어온 부칙(“해당조항 중 “이사장”을 “원장”으로 한다”)과 옛 이름임을 밝힌 표기(“구. ○○재단”)는 뺀다
+    appx_lines = None                                     # 별표 줄 정리는 한 번만(구 명칭마다 되풀이하지 않는다)
     for old, new, word in [(o, n, False) for o, n in _stale_terms()] + [(o, n, True) for o, n in _stale_words()]:
-        for ln in (appendix or "").split("\n"):
-            if re.search(r"부\s*칙|다른\s*내규의\s*개정|해당\s*조항\s*중|종전의|시행\s*당시", ln):
+        if appx_lines is None:
+            appx_lines = [_L_APPX_QUOTE.sub(" ", ln) for ln in (appendix or "").split("\n") if not _L_APPX_SKIP.search(ln)]
+        for s in appx_lines:
+            if old not in s:                              # 정규식은 구 명칭 글자를 그대로 찾으므로, 없으면 볼 것도 없다
                 continue
-            s = re.sub(r"[“‘\"'][^“”‘’\"']{1,30}[“”‘’\"']|\(\s*구\s*[.．:]?\s*[^)]{0,30}\)", " ", ln)
-            pat = (r"(?<![가-힣])" + re.escape(old) + r"(?:은|는|이|가|의|에|에서|과|와|을|를|에게)?(?![가-힣])") if word else re.escape(old)
-            m = re.search(pat, s)
+            m = _stale_word_re(old, True).search(s) if word else re.search(re.escape(old), s)
             if m:
                 add("warn", "stale", "", f"별표·서식에 구 명칭 “{old}”{_josa(old, ('이', '가'))} 있습니다.", f"“{old}” → “{new}”",
                     term=old, new=new, word=word, snip=_snip(s, m.start()))
                 break
     ph = [a["no"] for a in arts if draft_base is not None and not a.get("deleted")
-          and re.search(r"[○△□]{2}", (a.get("title") or "") + (a.get("body") or ""))
+          and _L_PH.search((a.get("title") or "") + (a.get("body") or ""))
           and draft_base.get(a["no"]) != a.get("body")]   # 등록된 내규의 예시(“○○ 연구소”)는 그대로 둔다
-    if ph or (draft_base == {} and re.search(r"[○△□]{2}", addenda or "")):         # 초안 골격의 자리표시(○○)가 남아 있으면 확정 전에 채워야 한다
+    if ph or (draft_base == {} and _L_PH.search(addenda or "")):         # 초안 골격의 자리표시(○○)가 남아 있으면 확정 전에 채워야 한다
         where = ", ".join(art_label(n_) for n_ in ph[:6]) + (" 등" if len(ph) > 6 else "") or "부칙"
         add("warn", "ph", ph[0] if ph else "", f"채우지 않은 자리표시(○○·△△)가 남아 있습니다: {where}. 실제 내용으로 바꾸세요.")
     if full:
         # (8) 약칭 정의 후 정식 명칭 재사용
         joined = "\n".join(a.get("body", "") for a in arts)
-        for m in re.finditer(r"([가-힣A-Za-z]{2,30})\s*\(\s*이하\s*[“\"']([^”\"']{1,20})[”\"']\s*(?:이)?라\s*한다\s*\)", joined):
+        for m in _L_ABBR.finditer(joined):
             full_nm, abbr = m.group(1), m.group(2)
             pc, pc1 = joined[:m.start(1)].rstrip()[-1:], joined[max(0, m.start(1) - 1):m.start(1)]
             if pc1 in ("”", "\"", "’") or pc in ("·", ",", "，", "ㆍ"):
                 continue                  # 이름 일부만 잡힘(“정”보관책임자, 단체표준·…·국제표준, …, 가감점평정)
             if len(full_nm) < 4 or full_nm in abbr or abbr in full_nm and len(abbr) >= len(full_nm):
                 continue                  # 앞 낱말 하나만 잡힌 경우(“위원(이하 ‘외부위원’)”)·조각은 판단하지 않는다
-            later = re.sub(r"「[^」]*」", " ", joined[m.end():]).replace(abbr, " ")
+            later = _L_QUOTED_ANY.sub(" ", joined[m.end():]).replace(abbr, " ")
             if full_nm != abbr and re.search(r"(?<![가-힣])" + re.escape(full_nm), later):
                 add("info", "abbr", "", f"“{full_nm}”{_josa(full_nm, ('을', '를'))} “{abbr}”{_ro(abbr)} 줄여 정의한 뒤에도 정식 명칭을 다시 씁니다. 약칭으로 통일을 검토하세요.")
         # (8-2) 용어 정의 — 중복 정의·쓰지 않는 용어·정의 전 사용
@@ -1130,7 +1229,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         # (9) 부칙·시행일
         if not (addenda or "").strip():
             add("warn", "addenda", "", f"부칙이 없습니다. 시행일을 정하는 부칙을 두세요{_lref('addenda')}.")
-        elif not re.search(r"시행", addenda):
+        elif not _L_ADD_RUN.search(addenda):
             add("warn", "addenda", "", "부칙에 시행일 규정이 보이지 않습니다.")
         # (10) 별표·별지 인용 ↔ 존재
         body_all = joined
@@ -1139,7 +1238,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
             out = set()
             for mm in re.finditer(kind_re, body_all):
                 pre = body_all[max(0, mm.start() - 18):mm.start()]
-                if re.search(r"」|법\s*$|법\s+|시행령|시행규칙|훈령|고시|예규", pre):
+                if _L_PRE_EXT.search(pre):
                     continue
                 out.add(mm.group(1))
             return out
@@ -3556,7 +3655,7 @@ _CF_Q = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(만\s*원(?![장칙본래격])|천\
                    r"|(\d+)\s*만\s*(\d)\s*천\s*원(?![장칙본래격])")          # 2만5천원·1만 5천 원
 _CF_DATE = re.compile(r"\d{2,4}\s*년\s*\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?|\d{1,2}\s*월\s*\d{1,2}\s*일")
 _CF_SKIP = re.compile(r"시행일|부\s*칙|경과조치|시행한다")
-_CF = {"key": None, "v": None}
+_CF = {"key": None, "v": None, "ikey": None, "idx": None}
 
 
 def _cf_val(m) -> str:
@@ -3637,9 +3736,9 @@ def _cf_index():
     return items, grams, inv
 
 
-def _cf_find(tpl: str, g: set, skip=None) -> list:
-    """틀이 같은(숫자만 다를 수 있는) 문장들의 색인 번호."""
-    items, grams, inv = _cf_index()
+def _cf_find(tpl: str, g: set, skip=None, idx=None) -> list:
+    """틀이 같은(숫자만 다를 수 있는) 문장들의 색인 번호. idx: 이미 만든 색인(공유 캐시를 못 쓰는 요청에서 되풀이해 만들지 않게)."""
+    items, grams, inv = idx or _cf_index()
     cnt = {}
     for x in g:
         lst = inv.get(x, ())
@@ -3681,13 +3780,14 @@ def conflicts() -> dict:
     hit, v = _cache_get(_CF, rk)
     if hit:
         return v
-    items, grams, _ = _cf_index()
+    idx = _cf_index()
+    items, grams, _ = idx
     dup = {k: {d["slug"] for d in v} for k, v in dup_regs().items()}
     rel = _cf_rel()
     cand = {}
     for i, it in enumerate(items):
         skip = lambda x, it=it: (x["slug"] == it["slug"] and x["no"] == it["no"]) or x["slug"] in dup.get(it["slug"], ())
-        for j in _cf_find(it["tpl"], grams[i], skip):
+        for j in _cf_find(it["tpl"], grams[i], skip, idx):
             cand.setdefault((i, items[j]["slug"], items[j]["no"]), []).append(j)
     seen, mism, diff = set(), [], []
     for (i, slug, no), js in cand.items():
@@ -3749,11 +3849,62 @@ def ra_conflicts_check():
     return jsonify({"success": True, "items": conflict_check(str(b.get("slug") or ""), ch)})
 
 
-def health_row(r: dict, law_info: dict, today: str) -> dict:
-    iss = [i for i in lint_articles(r["articles"], r["addenda"], r["appendix"], r["title"], full=False)
-           if i["code"] in _H_W]
+# ── 건강검진 계산 나누기·캐시 ────────────────────────────────────────────────
+#  · 기본 결과(_health_base): 조문 점검·같은 문장 다른 수치·중복 등록·인용 법령 — 상위법 시행일(law_info)·오늘 날짜와 무관
+#  · 마무리(_health_finish): 개정 경과·상위법 최신성·점수 — 기본 결과에서 금방 만든다
+#  · 기본 결과는 내규 목록 세대(번들) 또는 내규 파일 지문(기관 모드)마다 한 번만 만들고, 기관 모드는 기관 폴더와 KV 에도
+#    남겨 새 인스턴스가 다시 계산하지 않는다. 내규 하나만 바뀌면 다른 내규의 조문 점검은 다시 하지 않는다(_H_LINT).
+_H_LABELS = {"ref": "없는 조문 인용", "xref": "다른 내규의 없는·삭제된 조문 인용", "dup": "조 번호 중복", "order": "조 번호 순서 오류",
+             "regname": "현행 목록에 없는 내규명 인용", "stale": "옛 기관명·직위", "dupreg": "중복 등록 의심",
+             "conflict": "같은 문장 다른 수치"}
+_H_BASE = {"key": None, "fp": None, "v": None}      # 기본 결과(내규 목록 세대 또는 파일 지문별)
+_H_RESP = {"key": None, "v": None}                  # 마지막 응답(기본 결과 · law_info · 오늘)
+_H_LINT: dict = {}                                  # (slug, 내규 지문, 내규 목록 지문, 기관 지문) → 조문 점검 결과
+_H_FP = {"stat": None, "fp": None}                  # 파일 상태(수정 시각·크기) → 내용 지문(같은 인스턴스에서 다시 읽지 않게)
+_HEALTH_STORE = None                                # 기관 모드: {"load": fn(지문) → 기본 결과|None, "save": fn(지문, 기본 결과)}
+_H_CODE: list = []
+
+
+def _sha(obj) -> str:
+    return hashlib.sha1(json.dumps(obj, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _h_code_sig() -> str:
+    """점검 규칙(코드)이 바뀌면 남겨 둔 결과를 쓰지 않는다 — 배포가 바뀌어도 KV 의 옛 결과가 맞지 않게."""
+    if not _H_CODE:
+        h = hashlib.sha1()
+        for m in (__file__, reg_chunks.__file__, notation.__file__):
+            try:
+                with open(m, "rb") as f:
+                    h.update(f.read())
+            except OSError:
+                h.update(str(m).encode())
+        _H_CODE.append(h.hexdigest())
+    return _H_CODE[0]
+
+
+def _h_org_sig() -> str:
+    """기관 프로필(이 요청에서 보이는 값)과 외부 규정 목록 — 이름·구 명칭이 점검 결과를 바꾼다."""
+    return _sha([[(k, v) for k, v in ORG.items()], sorted(_EXTERNAL_REGS)])
+
+
+def _h_ctx_ok() -> bool:
+    """공유 캐시를 써도 되는 요청인가 — 다른 기관 원문(external)·이 요청만의 기관 이름(org)·MCP 전용 배포는 아니다."""
+    c = _REQ_CTX.get()
+    return not MCP_ONLY and not (c and (c.get("external") or c.get("org")))
+
+
+def _health_lint(r: dict) -> list:
+    return [i for i in lint_articles(r["articles"], r["addenda"], r["appendix"], r["title"], full=False)
+            if i["code"] in _H_W]
+
+
+def _health_base(r: dict, lint=None, mism=None, dups=None) -> dict:
+    """내규 하나의 기본 결과(상위법 시행일·오늘 날짜와 무관한 부분). JSON 으로 저장해도 같은 값.
+    mism·dups: 내규 전체에서 한 번 구한 conflicts()["mismatch"]·dup_regs() — 공유 캐시를 못 쓰는 요청에서 내규마다 다시 구하지 않게."""
+    iss = list(_health_lint(r) if lint is None else lint)
     n_lint = len(iss)
-    for c in conflicts()["mismatch"]:                        # 같은 문장인데 수치가 다른 곳(다른 쪽을 고치다 빠뜨린 것으로 의심)
+    for c in (conflicts()["mismatch"] if mism is None else mism):                        # 같은 문장인데 수치가 다른 곳(다른 쪽을 고치다 빠뜨린 것으로 의심)
         for me, other in ((c["a"], c["b"]), (c["b"], c["a"])):
             if me["slug"] != r["slug"]:
                 continue
@@ -3762,7 +3913,7 @@ def health_row(r: dict, law_info: dict, today: str) -> dict:
                         "other": other["slug"], "msg": f"{where}와 문장은 같은데 수치가 다릅니다({', '.join(me['vals'])} ↔ {', '.join(other['vals'])}). 한쪽만 고쳐졌는지 확인하세요.",
                         "this_text": me["text"], "other_text": other["text"], "other_title": other["title"], "other_no": other["no"]})
             break
-    for o in dup_regs().get(r["slug"], []):                  # 화면 고른 상태가 순번으로 저장되므로 기존 문제 뒤에 붙인다
+    for o in (dup_regs() if dups is None else dups).get(r["slug"], []):                  # 화면 고른 상태가 순번으로 저장되므로 기존 문제 뒤에 붙인다
         iss.append({"level": "warn", "code": "dupreg", "no": "", "term": "", "other": o["slug"],
                     "msg": f"「{o['title']}」({o['revision'] or '개정 정보 없음'})과 조문 {round(o['ratio'] * 100)}%가 같습니다. "
                            f"파일명 오타 등으로 같은 {ORG['reg_word']}가 두 번 등록됐는지 확인하고, 맞으면 한쪽을 내규 등록 화면에서 정리하세요."})
@@ -3770,14 +3921,42 @@ def health_row(r: dict, law_info: dict, today: str) -> dict:
     for i in iss:
         cnt[i["code"]] = cnt.get(i["code"], 0) + 1
     pen, reasons = 0, []
-    labels = {"ref": "없는 조문 인용", "xref": "다른 내규의 없는·삭제된 조문 인용", "dup": "조 번호 중복", "order": "조 번호 순서 오류",
-              "regname": "현행 목록에 없는 내규명 인용", "stale": "옛 기관명·직위", "dupreg": "중복 등록 의심",
-              "conflict": "같은 문장 다른 수치"}
     for code, n in cnt.items():
         w, cap = _H_W[code]
         pen += min(n * w, cap)
-        reasons.append(f"{labels[code]} {n}건")
-    rd = rev_date(r.get("revision", ""))
+        reasons.append(f"{_H_LABELS[code]} {n}건")
+    laws = cited_laws(r, official=True)
+    rules = cited_rules(r)
+    mode = ""
+    if r.get("noart"):
+        # 조 체계가 아닌 문서(헌장·선언문 등) — 점검 대상이 아니므로 점수 없이 목록 끝에 두고 정비 우선순위에서 뺀다
+        mode = "noart"
+        iss = [{"level": "info", "code": "noart", "no": "", "term": "",
+                "msg": "조(제N조) 체계가 아닌 문서(헌장·매뉴얼 등)라 조문 점검에서 뺐습니다."}]
+        cnt = {"noart": 1}
+    elif not any(not a["deleted"] for a in r["articles"]):
+        # 원문에서 조문을 하나도 읽지 못했다 — 점검할 수 없는 내규를 “100점 A”로 보이지 않게 점수를 비우고 따로 알린다
+        mode = "noparse"
+        iss.append({"level": "warn", "code": "noparse", "no": "", "term": "",
+                    "msg": f"원문에서 “제1조(목적)” 형식의 조문을 읽지 못해 점검하지 못했습니다. 원문 파일(표·그림만 있는 문서, 스캔 PDF 등)을 확인하고 내규 등록 화면에서 다시 올리세요."})
+        cnt["noparse"] = 1
+    by_no = {a["no"]: a for a in r["articles"]}
+    detail = []
+    for i in iss[:min(n_lint, 30)] + iss[n_lint:]:   # 화면에서 바로 확인하도록 조 제목과 문제 부분 앞뒤 글을 붙인다(중복 등록 안내는 항상 포함)
+        a = by_no.get(i["no"]) or {}
+        body = a.get("body", "")
+        k = body.find(i["term"]) if i.get("term") else -1
+        snip = i.get("snip") or (_snip(body, k) if k >= 0 else body[:90] + ("…" if len(body) > 90 else ""))
+        detail.append({**i, "art_title": a.get("title", ""), "snip": snip})
+    return {"slug": r["slug"], "title": r["title"], "category": r["category"], "revision": r.get("revision", ""),
+            "pen": pen, "reasons": reasons, "mode": mode, "counts": cnt, "issues": detail, "laws": laws, "rules": rules,
+            "n_articles": len(r["articles"])}
+
+
+def _health_finish(b: dict, law_info: dict, today: str) -> dict:
+    """기본 결과 + 상위법 시행일(law_info)·오늘 날짜 → 화면에 주는 행(점수·등급·사유)."""
+    pen, reasons = b["pen"], list(b["reasons"])
+    rd = rev_date(b["revision"])
     age = None
     if rd:
         y, mth = int(rd[:4]), int(rd[4:6])
@@ -3787,8 +3966,7 @@ def health_row(r: dict, law_info: dict, today: str) -> dict:
         if ap:
             pen += ap
             reasons.append(f"개정 후 {age:g}년 경과")
-    laws = cited_laws(r, official=True)
-    rules = cited_rules(r)
+    laws, rules = b["laws"], b["rules"]
     stale_laws, unfound = [], []
     lk = {_nk(k): v for k, v in law_info.items()}            # PDF 에서 띄어쓰기가 깨진 이름(「공공기 관의 …」)도 같은 규범으로
     for nm in laws + rules:
@@ -3818,40 +3996,143 @@ def health_row(r: dict, law_info: dict, today: str) -> dict:
                        f"내규 개정 뒤 시행된 상위법·행정규칙 {len(stale_laws)}건")
     score = max(0, 100 - pen)
     grade = next(g for g, cut in _H_GRADE if score >= cut)
-    if r.get("noart"):
-        # 조 체계가 아닌 문서(헌장·선언문 등) — 점검 대상이 아니므로 점수 없이 목록 끝에 두고 정비 우선순위에서 뺀다
+    if b["mode"] == "noart":
         score, grade, reasons = None, "-", []
-        iss = [{"level": "info", "code": "noart", "no": "", "term": "",
-                "msg": "조(제N조) 체계가 아닌 문서(헌장·매뉴얼 등)라 조문 점검에서 뺐습니다."}]
-        cnt = {"noart": 1}
-    elif not any(not a["deleted"] for a in r["articles"]):
-        # 원문에서 조문을 하나도 읽지 못했다 — 점검할 수 없는 내규를 “100점 A”로 보이지 않게 점수를 비우고 따로 알린다
+    elif b["mode"] == "noparse":
         score, grade = None, "?"
         reasons.insert(0, "조문을 읽지 못함")
-        iss.append({"level": "warn", "code": "noparse", "no": "", "term": "",
-                    "msg": f"원문에서 “제1조(목적)” 형식의 조문을 읽지 못해 점검하지 못했습니다. 원문 파일(표·그림만 있는 문서, 스캔 PDF 등)을 확인하고 내규 등록 화면에서 다시 올리세요."})
-        cnt["noparse"] = 1
-    by_no = {a["no"]: a for a in r["articles"]}
-    detail = []
-    for i in iss[:min(n_lint, 30)] + iss[n_lint:]:   # 화면에서 바로 확인하도록 조 제목과 문제 부분 앞뒤 글을 붙인다(중복 등록 안내는 항상 포함)
-        a = by_no.get(i["no"]) or {}
-        body = a.get("body", "")
-        k = body.find(i["term"]) if i.get("term") else -1
-        snip = i.get("snip") or (_snip(body, k) if k >= 0 else body[:90] + ("…" if len(body) > 90 else ""))
-        detail.append({**i, "art_title": a.get("title", ""), "snip": snip})
-    return {"slug": r["slug"], "title": r["title"], "category": r["category"], "revision": r.get("revision", ""),
-            "rev_date": rd, "age": age, "score": score, "grade": grade, "counts": cnt,
-            "issues": detail, "laws": laws, "rules": rules, "stale_laws": stale_laws, "unfound": unfound, "upcoming": upcoming, "reasons": reasons,
-            "n_articles": len(r["articles"])}
+    return {"slug": b["slug"], "title": b["title"], "category": b["category"], "revision": b["revision"],
+            "rev_date": rd, "age": age, "score": score, "grade": grade, "counts": b["counts"],
+            "issues": b["issues"], "laws": laws, "rules": rules, "stale_laws": stale_laws, "unfound": unfound, "upcoming": upcoming, "reasons": reasons,
+            "n_articles": b["n_articles"]}
 
 
-@bp.route("/api/regagent/health", methods=["GET", "POST"])
-def ra_health():
-    """전체 내규 건강검진. POST {law_info:{법령명:{ef:YYYYMMDD}}} 를 주면 상위법 최신성까지 반영."""
-    b = _body()
-    law_info = b.get("law_info") if isinstance(b.get("law_info"), dict) else {}
-    today = _kst_today()
-    rows = [health_row(r, law_info, today) for r in all_regs()]
+def health_row(r: dict, law_info: dict, today: str) -> dict:
+    return _health_finish(_health_base(r), law_info, today)
+
+
+def _health_compute(regs: list, osig: str) -> list:
+    """내규 전체의 기본 결과. 조문 점검은 내규 내용·내규 목록(이름·조 번호)·기관 프로필이 그대로인 내규는 지난 결과를 쓴다."""
+    corpus = _sha([[r["title"], [(a["no"], a["deleted"]) for a in r["articles"]]] for r in regs])
+    old, new, out = dict(_H_LINT), {}, []
+    mism, dups = conflicts()["mismatch"], dup_regs()
+    for r in regs:
+        k = (r["slug"], _sha([r["title"], r["articles"], r["addenda"], r["appendix"], bool(r.get("noart"))]), corpus, osig)
+        lint = old.get(k)
+        if lint is None:
+            lint = _health_lint(r)
+        new[k] = lint
+        out.append(_health_base(r, lint, mism, dups))
+    _H_LINT.clear()
+    _H_LINT.update(new)                                      # 지금 목록의 것만 남긴다
+    return out
+
+
+def _health_bases_once(regs: list) -> list:
+    """공유 캐시 없이(이 요청만) — 내규 전체에 걸친 계산(같은 문장 다른 수치·중복 등록)은 한 번만."""
+    mism, dups = conflicts()["mismatch"], dup_regs()
+    return [_health_base(r, None, mism, dups) for r in regs]
+
+
+def _health_fp(osig: str):
+    """기관 모드에서 남겨 둔 결과를 찾는 열쇠 — 코드·기관 프로필·매니페스트·내규 원문 내용의 지문.
+    같은 인스턴스에서는 파일 상태(수정 시각·크기)가 그대로면 다시 읽지 않는다. 매니페스트가 없으면 None."""
+    man_p = reg_chunks.MANIFEST
+    try:
+        with open(man_p, "rb") as f:
+            man_b = f.read()
+        man = json.loads(man_b.decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(man, list):
+        return None
+    paths = []
+    for m in man:
+        slug = m.get("slug") if isinstance(m, dict) else None
+        if not slug:
+            continue
+        base = os.path.join(reg_chunks.REG_DIR, slug)
+        p = os.path.join(base, "text.txt")
+        paths.append(p if os.path.exists(p) else os.path.join(base, "index.html"))
+    stat = [man_p, len(man_b), hashlib.sha1(man_b).hexdigest(), osig]
+    for p in paths:
+        try:
+            s = os.stat(p)
+            stat.append((p, s.st_mtime_ns, s.st_size))
+        except OSError:
+            stat.append((p, None))
+    memo = dict(_H_FP)
+    if memo.get("stat") == stat:
+        return memo["fp"]
+    h = hashlib.sha1()
+    for part in (_h_code_sig(), osig, man_b):
+        h.update(part if isinstance(part, bytes) else part.encode("utf-8"))
+        h.update(b"\0")
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                h.update(f.read())
+        except OSError:
+            h.update(b"-")
+        h.update(b"\0")
+    fp = h.hexdigest()
+    _H_FP.update({"stat": stat, "fp": fp})
+    return fp
+
+
+def _health_bases():
+    """(열쇠, 내규별 기본 결과). 열쇠가 None 이면 공유 캐시를 쓰지 않은 것(이 요청만의 결과)."""
+    if not _h_ctx_ok():
+        return None, _health_bases_once(all_regs())
+    osig = _h_org_sig()
+    store = _HEALTH_STORE
+    if store:                                                # 기관 모드 — 파일 지문으로 찾고, 없으면 기관 폴더·KV 에 남긴 것
+        fp = _health_fp(osig)
+        if fp:
+            snap = dict(_H_BASE)
+            if snap.get("fp") == fp and snap.get("v") is not None:
+                return ("fp", fp), snap["v"]
+            try:
+                rows = store["load"](fp)
+            except Exception as e:                           # noqa: BLE001 — 저장소를 못 읽으면 새로 계산
+                print(f"[health] 저장된 결과 읽기 실패: {type(e).__name__}")
+                rows = None
+            if not isinstance(rows, list):
+                rows = _health_compute(all_regs(), osig)    # 지문을 먼저 떴으므로 계산 결과는 그 지문의 파일보다 옛것이 아니다
+                try:
+                    store["save"](fp, rows)
+                except Exception as e:                       # noqa: BLE001
+                    print(f"[health] 결과 저장 실패: {type(e).__name__}")
+            _H_BASE.update({"key": None, "fp": fp, "v": rows})
+            return ("fp", fp), rows
+    regs = all_regs()
+    rk = _regs_key(regs)
+    if rk is None:
+        return None, _health_bases_once(regs)
+    key = (rk, osig)
+    hit, v = _cache_get(_H_BASE, key)
+    if hit and v is not None:
+        return key, v
+    v = _health_compute(regs, osig)
+    _H_BASE.update({"key": key, "fp": None, "v": v})
+    return key, v
+
+
+def health_precompute() -> bool:
+    """기관 내규 준비가 끝났을 때(naegyu_orgs.prepare) — 기본 결과를 만들어 기관 폴더·KV 에 남긴다(이미 있으면 읽기만)."""
+    if not _HEALTH_STORE:
+        return False
+    return _health_bases()[0] is not None
+
+
+def health_report(law_info: dict, today: str) -> dict:
+    """전체 내규 건강검진 응답(같은 내규·같은 law_info·같은 날이면 지난 응답을 그대로)."""
+    bkey, bases = _health_bases()
+    rkey = (bkey, _sha(law_info), today) if bkey is not None else None
+    hit, v = _cache_get(_H_RESP, rkey)
+    if hit and v is not None:
+        return v
+    rows = [_health_finish(b, law_info, today) for b in bases]
     rows.sort(key=lambda x: (1000 if x["grade"] == "-" else -1 if x["score"] is None else x["score"], -(x["age"] or 0)))   # 읽지 못한 내규는 맨 앞, 조 체계가 아닌 문서는 맨 끝
     scored = [x for x in rows if x["score"] is not None]
     grades = {g: sum(1 for x in rows if x["grade"] == g) for g in "ABCDE"}
@@ -3865,7 +4146,7 @@ def ra_health():
             spell[_nk(nm)][nm] += 1
     all_rules = sorted(max(v, key=lambda t: (v[t], -t.count(" "))) for v in spell.values())
     n = len(scored) or 1
-    return jsonify({"success": True, "today": today, "count": len(rows), "unread": grades["?"], "noart": grades["-"],
+    v = {"success": True, "today": today, "count": len(rows), "unread": grades["?"], "noart": grades["-"],
                     "rules": {"weights": _H_W, "grades": _H_GRADE,
                               "age": "2년 -4 · 3년 -8 · 5년 이상 -15", "law": "상위법·행정규칙 건당 -8(최대 -32)"},
                     "avg": round(sum(x["score"] for x in scored) / n, 1), "grades": grades,
@@ -3875,7 +4156,17 @@ def ra_health():
                     "issue_total": sum(sum(x["counts"].values()) for x in rows),
                     "stale_regs": sum(1 for x in rows if x["stale_laws"]),
                     "old_regs": sum(1 for x in rows if (x["age"] or 0) >= 3),
-                    "laws": all_laws, "rules": all_rules, "law_checked": len(law_info), "upcoming": upcoming_laws(rows), "rows": rows})
+                    "laws": all_laws, "rules": all_rules, "law_checked": len(law_info), "upcoming": upcoming_laws(rows), "rows": rows}
+    _cache_put(_H_RESP, rkey, v=v)
+    return v
+
+
+@bp.route("/api/regagent/health", methods=["GET", "POST"])
+def ra_health():
+    """전체 내규 건강검진. POST {law_info:{법령명:{ef:YYYYMMDD}}} 를 주면 상위법 최신성까지 반영."""
+    b = _body()
+    law_info = b.get("law_info") if isinstance(b.get("law_info"), dict) else {}
+    return jsonify(health_report(law_info, _kst_today()))
 
 
 def _days_after(ymd: str, n: int) -> str:

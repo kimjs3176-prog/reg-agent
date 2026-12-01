@@ -3629,10 +3629,26 @@ async function raHealthLoad(){
   if(_raBusy.health) return; _raBusy.health=true;
   try{ await _raHealthLoad(); } finally{ _raBusy.health=false; }
 }
+// 진단 기다리기 — 서버 한도(60초)보다 조금 길게 기다리고, 넘으면 끝없이 돌지 않고 다시 시도 버튼을 보인다
+const RA_HEALTH_MS=65000, RA_HEALTH_SLOW=5;
+// 대기 문구: 5초가 지나면 걸린 시간과 “조금 더 걸립니다” 안내(처음 진단만 오래 걸리고 다음부터는 바로 열린다)
+function raHealthWaitMsg(sec, n){
+  const base=`${RA_ORG.reg_word} ${n||''}건을 진단하는 중…`;
+  return sec<RA_HEALTH_SLOW?base:`${base} ${sec}초 — 처음 진단은 조금 더 걸립니다. 다음부터는 바로 열립니다.`;
+}
+function raHealthFetch(body, ms){
+  let to=0; const late=new Promise(res=>{ to=setTimeout(()=>res({success:false,timeout:true,
+    error:'진단이 너무 오래 걸려 기다리기를 멈췄습니다. 서버가 바쁠 수 있으니 잠시 뒤 다시 시도하세요.'}), ms||RA_HEALTH_MS); });
+  return Promise.race([raPost('/api/regagent/health',body), late]).finally(()=>clearTimeout(to));
+}
+function raHealthErr(msg){ return raErr(msg)+`<div class="ra-row"><button class="svc-btn sm" onclick="raHealthLoad()">${raIc('check')}다시 시도</button></div>`; }
 async function _raHealthLoad(){
-  const H=RA.health; const box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(`${RA_ORG.reg_word} ${RA_ORG._count||''}건을 진단하는 중…`);
-  const d=await raPost('/api/regagent/health',{law_info:H.law||{}});
-  if(!d.success){ if(box) box.innerHTML=raErr(d.error||'진단 실패'); return; }
+  const H=RA.health, n=RA_ORG._count||'', t0=Date.now();
+  let box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(raHealthWaitMsg(0,n));
+  const tick=setInterval(()=>{ const el=document.querySelector('#raHealth .assist-loading span'); if(el) el.textContent=raHealthWaitMsg(Math.floor((Date.now()-t0)/1000),n); },1000);
+  let d; try{ d=await raHealthFetch({law_info:H.law||{}}); } finally{ clearInterval(tick); }
+  box=document.getElementById('raHealth');
+  if(!d.success){ if(box) box.innerHTML=raHealthErr(d.error||'진단 실패'); return; }
   _raHealth=d; _raHealthAt=Date.now(); raRerender('health');
 }
 let _raHealth=null, _raHealthAt=0;

@@ -474,6 +474,9 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         st = status(oid)
         if st["done"] and not os.path.isfile(mp) and st["total"]:
             _write_json(mp, [])                          # 모두 실패한 기관도 '준비됨'으로(화면이 같은 409 를 되풀이하지 않게)
+        if st["done"] and (added or not os.path.isfile(os.path.join(org_dir(oid), HEALTH_KEY + ".json"))) \
+                and time.time() - t_start < budget + GRACE + 4:
+            health_precompute(oid)                       # 첫 건강검진이 수 초 걸리지 않게(새 인스턴스는 KV 에 남긴 것을 읽는다)
         return {**st, "took": round(time.time() - t_start, 1)}
     finally:
         lk.release()
@@ -574,6 +577,8 @@ def seed(N, oid: str, items: list) -> dict:
             _write_json(mp, man)
             _ctx.pop(oid, None)
             _agent["ctx"].pop(oid, None)
+            if status(oid)["done"]:
+                health_precompute(oid)                   # 브라우저 묶음으로 채운 서버도 첫 건강검진을 바로
     return {"accepted": acc, "rejected": rej, "skipped": skip, **status(oid)}
 
 
@@ -679,7 +684,7 @@ def require_pick() -> bool:
 # ── 규정 제·개정 에이전트도 고른 기관 데이터로(naegyu_bridge 가 /agent/api·/mcp 요청을 이 안에서 부른다) ──
 _AG_RA = ("MCP_ONLY", "ORG", "_EXTERNAL_REGS", "_REG_CACHE", "_LAYOUT_CACHE", "_LAW_SPELL", "_DUPREG", "_CF",
           "_GRAPH_CACHE", "_JUN_CACHE", "_HIST_CACHE", "_CORPUS_LAWS_C", "_EOJ", "_CORPUS", "_GLOSS", "_ENT",
-          "_LIVE", "_DUTY", "_DLG", "_LL")
+          "_LIVE", "_DUTY", "_DLG", "_LL", "_H_BASE", "_H_RESP", "_H_LINT", "_H_FP", "_HEALTH_STORE")
 _AG_RC = ("REG_DIR", "MANIFEST")
 _AG_API = ("REG_DIR", "_VEC_BIN", "_VEC_META", "_VEC_CACHE")
 _agent: dict = {"mods": None, "ctx": {}}
@@ -697,10 +702,12 @@ def _agent_empty() -> dict:
     """에이전트 캐시의 빈 모양(이미 저장소 내규로 채워졌어도 기관 캐시는 빈 것에서 시작)."""
     kv = lambda **x: {"key": None, **x}
     return {"ra": {"_REG_CACHE": {"key": None, "regs": None, "cur": None}, "_LAYOUT_CACHE": {}, "_HIST_CACHE": {},
-                   "_LAW_SPELL": kv(v={}), "_DUPREG": kv(v={}), "_CF": kv(v=None), "_GRAPH_CACHE": kv(v=None),
+                   "_LAW_SPELL": kv(v={}), "_DUPREG": kv(v={}), "_CF": kv(v=None, ikey=None, idx=None), "_GRAPH_CACHE": kv(v=None),
                    "_JUN_CACHE": kv(v=None), "_CORPUS_LAWS_C": kv(set=frozenset()), "_EOJ": kv(set=frozenset()),
                    "_CORPUS": kv(txt=""), "_GLOSS": kv(v=None), "_ENT": kv(v=None), "_LIVE": kv(v=({}, {})),
-                   "_DUTY": kv(v=None), "_DLG": kv(v=None), "_LL": kv(v=None)},
+                   "_DUTY": kv(v=None), "_DLG": kv(v=None), "_LL": kv(v=None),
+                   "_H_BASE": kv(fp=None, v=None), "_H_RESP": kv(v=None), "_H_LINT": {}, "_H_FP": {"stat": None, "fp": None},
+                   "_HEALTH_STORE": None},
             "rc": {}, "api": {"_VEC_CACHE": {"loaded": False, "meta": None, "mat": None, "np": None}}}
 
 
@@ -737,13 +744,64 @@ def _agent_fresh(oid: str) -> dict:
     d = org_dir(oid)
     name = ((_read_json(os.path.join(d, "list.json")) or {}).get("org") or {}).get("name") or oid
     v = _agent_empty()
-    v["ra"].update({"MCP_ONLY": False, "_EXTERNAL_REGS": set(),
+    v["ra"].update({"MCP_ONLY": False, "_EXTERNAL_REGS": set(), "_HEALTH_STORE": health_store(oid),
                     "ORG": reg_agent._OrgView(reg_agent._check_org({**copy.deepcopy(reg_agent._ORG_DEFAULT),
                                                                     "org_name": name, "org_short": name, **infer_org(d, name)}))})
     v["rc"].update({"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")})
     v["api"].update({"REG_DIR": os.path.join(d, "regulations"), "_VEC_BIN": os.path.join(d, "no_vectors.bin"),
                      "_VEC_META": os.path.join(d, "no_vectors.json")})
     return v
+
+
+# ── 규정 건강검진 결과 보관 — 기관 내규 준비가 끝나면 한 번 계산해 기관 폴더와 KV 에 두고, 새 인스턴스는 그것을 읽는다 ──
+#  열쇠(지문)는 에이전트가 정한다(코드·기관 프로필·매니페스트·내규 원문 내용). 내규가 바뀌면 지문이 달라져 다시 계산한다.
+HEALTH_KEY = "ra_health"
+
+
+def health_store(oid: str) -> dict:
+    path = os.path.join(org_dir(oid), HEALTH_KEY + ".json")
+
+    def ok(d, fp):
+        return isinstance(d, dict) and d.get("fp") == fp and isinstance(d.get("rows"), list)
+
+    def load(fp):
+        d = _read_json(path)
+        if ok(d, fp):
+            return d["rows"]
+        N = _mods.get("server")
+        if N is not None and _kv_on(N):
+            kv = _kv_get(N, oid, [HEALTH_KEY]).get(HEALTH_KEY)
+            if ok(kv, fp):
+                try:
+                    _write_json(path, kv)
+                except OSError:
+                    pass
+                return kv["rows"]
+        return None
+
+    def save(fp, rows):
+        d = {"fp": fp, "rows": rows, "at": time.time()}
+        try:
+            _write_json(path, d)
+        except OSError as e:
+            print(f"[org] 건강검진 결과 저장 실패({oid}): {type(e).__name__}")
+        N = _mods.get("server")
+        if N is not None:
+            _kv_put(N, oid, HEALTH_KEY, d)
+
+    return {"load": load, "save": save}
+
+
+def health_precompute(oid: str) -> bool:
+    """준비가 끝난 기관의 건강검진 기본 결과를 미리 만든다(이미 남겨 둔 것이 맞으면 읽기만). 실패해도 준비는 그대로."""
+    if not _agent["mods"] or not ready(oid):
+        return False
+    try:
+        import reg_agent
+        return bool(agent_call(oid, reg_agent.health_precompute))
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] 건강검진 미리 계산 실패({oid}): {type(e).__name__}")
+        return False
 
 
 def _agent_apply(v: dict):
