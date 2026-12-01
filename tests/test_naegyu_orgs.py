@@ -317,5 +317,15 @@ def test_browser_bundle_seed_roundtrip(ng, fake_alio, tmp_path, monkeypatch):
 def test_pc_storage_in_page():
     """화면: 다 불러오면 이 PC(IndexedDB)에 저장, 서버가 비어 있으면 먼저 이 PC 보관본으로 채운다."""
     html = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "indexedDB.open(_PC_DB,1)" in html and "async function _pcSeed(id, onStat)" in html and "await _pcSave(id, d.ready);" in html
+    assert "indexedDB.open(_PC_DB,1)" in html and "async function _pcSeed(id, onStat)" in html and "await _pcSave(id, d.ready, name);" in html
     assert "const seeded=await _pcSeed(id," in html and "CompressionStream('gzip')" in html
+
+
+def test_pc_storage_notice(ng, monkeypatch):
+    """브라우저 저장 안내 — 켜져 있을 때(NAEGYU_SEAL_KEY)만 안내하고, 저장된 기관을 보여 주고 지울 수 있다."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "이 브라우저에도 저장</b>됩니다" in html and "async function _pcListView()" in html and "모두 지우기" in html
+    monkeypatch.setenv("NAEGYU_SEAL_KEY", "k")
+    assert '"pc_store": true' in ng.app.test_client().get("/").get_data(as_text=True)
+    monkeypatch.delenv("NAEGYU_SEAL_KEY")
+    assert '"pc_store": false' in ng.app.test_client().get("/").get_data(as_text=True)
