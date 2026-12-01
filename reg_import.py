@@ -108,7 +108,12 @@ def slug_for(man: list, title: str) -> str:
     for m in man:
         if m.get("slug") and norm_key(m.get("title", "")) == key:
             return m["slug"]
-    return reg_slug(title)
+    base = reg_slug(title)                            # 다른 규정명이 같은 슬러그가 되면('A/B'·'AB') 꼬리 번호로 가른다
+    used = {m.get("slug") for m in man}
+    slug, k = base, 2
+    while slug in used:
+        slug, k = f"{base}_{k}", k + 1
+    return slug
 
 
 
@@ -140,6 +145,10 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
             return
         for line in txt.split("\n"):
             blocks.append({"type": "p", "text": line.strip()})
+
+    def newline():
+        if "".join(buf).rstrip(" \t") and not "".join(buf).rstrip(" \t").endswith("\n"):
+            buf.append("\n")
 
     def tag_text(el: ET.Element) -> str:
         """글자 태그 안의 글. HWPX 의 <hp:t>는 <hp:tab/>·<hp:lineBreak/> 등을 품고 그 뒤 글을 tail 에 둔다."""
@@ -208,7 +217,7 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
         return None
 
     def table_block(tbl: ET.Element):
-        rows, el_of = [], {}
+        rows = []
         vtop = {}                                    # DOCX 세로 병합: 격자 열 → 병합을 시작한 셀
         for tr in own(tbl, row_tag):
             cells, col, grown = [], 0, []
@@ -232,7 +241,6 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                 if next(own(tc, table_tag), None) is not None:   # 표 안의 표: 열람 화면에서 그 셀 안에 표로 한 번만
                     cells[-1]["blocks"] = _xml_blocks(tc, para_tag, table_tag, row_tag, cell_tag,
                                                       text_tags, break_tags)
-                el_of[id(cells[-1])] = tc
             if cells:
                 rows.append(cells)
             else:                                    # 칸이 모두 위에 이어진 행은 행 자체가 없어지므로 늘린 rowspan 을 되돌린다
@@ -251,11 +259,8 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
         # 1열 표는 제목·안내 박스로 쓰인 레이아웃 표 → 표 대신 단락으로
         if max(sum(c["cs"] for c in r) for r in rows) <= 1:
             for r in rows:
-                tc = el_of.get(id(r[0])) if r else None
-                if tc is not None and next(own(tc, table_tag), None) is not None:
-                    walk(tc, False)           # 표를 감싼 틀: 안쪽 표를 표 그대로 꺼낸다
-                    if buf:
-                        flush()
+                if r and r[0].get("blocks") is not None:
+                    blocks.extend(r[0]["blocks"])     # 표를 감싼 틀: 안쪽 표를 표 그대로 꺼낸다(이미 읽은 블록 — 다시 읽으면 겹칠수록 배로 느려진다)
                     continue
                 blocks.append({"type": "p", "text": (r[0]["t"] if r else "").strip()})
             return None
@@ -279,6 +284,11 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                 buf.clear()
                 walk(child, True)
                 flush()
+                continue
+            if tag == para_tag:               # 단락 안의 단락(글상자): 앞뒤 글과 붙지 않게 줄을 나눈다
+                newline()
+                walk(child, True)
+                newline()
                 continue
             if tag in text_tags:
                 buf.append(tag_text(child))
@@ -462,12 +472,21 @@ def _merge_char_cells(rows: list) -> list:
 
 def _blocks_to_text(blocks: list) -> str:
     lines = []
-    for b in blocks:
-        if b["type"] == "table":
-            for row in b["rows"]:
-                lines.append(" | ".join(c["t"] for c in row))
-        else:
-            lines.append(b.get("text", ""))
+
+    def emit(bs):
+        for b in bs:
+            if b["type"] == "table":
+                for row in b["rows"]:
+                    # 표 안의 표가 든 셀은 그 셀의 단락만 행에 쓰고, 안쪽 표는 행 다음 줄들에 그대로 쓴다(한 줄로 뭉개지 않게)
+                    lines.append(" | ".join(
+                        " ".join(x["text"].strip() for x in c["blocks"] if x["type"] != "table" and (x.get("text") or "").strip())
+                        if c.get("blocks") else c["t"] for c in row))
+                    for c in row:
+                        if c.get("blocks"):
+                            emit([x for x in c["blocks"] if x["type"] == "table"])
+            else:
+                lines.append(b.get("text", ""))
+    emit(blocks)
     # 3줄 이상 연속 공백 줄은 2줄로 압축
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
@@ -477,12 +496,16 @@ def _esc(s: str) -> str:
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
-# 조 제목은 '제N조(제목)'·'제N조의M(제목)'·'제N조 삭제' 꼴만 — '제3조 및 제4조의 개정규정은 …' 같은 인용 문장은 본문
-_ART_HEAD_RE = re.compile(r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]|삭\s*제|$)")
-# 한글은 \b 경계가 없어 '제1장총칙'을 놓친다 — 바로 뒤가 조사이거나 '및·또는…'으로 이어지는 인용만 뺀다
+# 조 제목은 '제N조(제목)'·'제N조【제목】'·'제N조 <삭제 …>'·'제N조 삭제'·'제N조 목적'(짧은 제목만 있는 줄) 꼴만 —
+# '제3조 및 제4조의 개정규정은 …' 같은 인용 문장은 본문
+_ART_HEAD_RE = re.compile(r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（<〈【\[［〔]|삭\s*제|$"
+                          r"|(?<=\s)(?!(?:및|또는|내지|각|부터|중)(?![가-힣])|제\s*\d)(?=[^\n]{1,20}$)"
+                          r"(?![^\n]*(?:다|함)\.?$)[가-힣])")
+# 장·절·관·편 뒤는 띄어 쓰거나 줄 끝 — '제2절차에 따라'·'제1관리자는'·'제2편의시설'은 본문.
+# 붙여 쓴 제목('제1장총칙')은 줄의 나머지가 짧고(12자 이하·띄어쓰기 없음) 조사·서술어로 끝나지 않을 때만
 _CHAP_HEAD_RE = re.compile(r"^제\s*\d+\s*(?:편|장|절|관)(?:\s*의\s*\d+)?"
-                           r"(?![0-9A-Za-z]|(?:에서|에|의|을|를|은|는|이|가|과|와|으로|로|부터|까지)(?![가-힣])"
-                           r"|\s*(?:및|또는|내지|부터|[,·ㆍ~]))")
+                           r"(?:\s*$|\s+(?!(?:및|또는|내지|부터)(?![가-힣])|[,·ㆍ~])"
+                           r"|(?!의)(?=[가-힣·ㆍ]{1,12}$)(?![가-힣·ㆍ]*(?:다|는|은|을|를|에|며)$))")
 # 별표·별지·서식 제목은 괄호 꼴('[별표 1]', '<별지 제2호 서식>')이나 번호 꼴('별지 제1호서식', '서식 1')만
 _APX_HEAD_RE = re.compile(r"^(?:[\[［〔【<＜〈《]\s*(?:별표|별지|붙임|서식)"
                           r"|(?:별표|별지|붙임|서식)\s*(?:제\s*)?\d|(?:별표|별지|붙임|서식)\s*$)")
@@ -714,7 +737,8 @@ def _convert_upload(filename: str, raw: bytes, title: str, meta: dict) -> dict:
 
 
 def norm_key(s: str) -> str:
-    return re.sub(r"\s+", "", (s or "")).lower()
+    # macOS 파일 이름은 NFD(자모 분리) — NFC 로 맞춰야 같은 규정이 두 번 등록되지 않는다
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", s or "")).lower()
 
 
 def load_manifest() -> list:

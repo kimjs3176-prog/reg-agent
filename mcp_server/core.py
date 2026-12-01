@@ -1056,6 +1056,7 @@ def _call(name, args):
         return {"content": [{"type": "text", "text": f"모르는 도구: {name}"}], "isError": True}
     props = _schema(name, t[4]).get("properties", {})
     args = {k: v for k, v in (args or {}).items() if k in props}      # 형식에 없는 값은 버린다(연결 방식에 없는 output_dir 등)
+    args = _scrub(args)                              # 모든 도구: 짝 없는 서로게이트("\ud800여비")로 검색·인코딩이 깨지지 않게
     try:
         res = t[2](**args)
     except TypeError as e:

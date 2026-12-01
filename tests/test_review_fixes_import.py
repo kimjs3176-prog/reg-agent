@@ -205,7 +205,7 @@ def test_docx_textbox_once_and_tab():
             "<w:p><w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"800\"/></w:tabs></w:pPr>"
             "<w:r><w:t>1.</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>정관</w:t></w:r></w:p>")
     texts = [b["text"] for b in ri._docx_blocks(docx(body)) if b["text"]]
-    assert texts == ["제1조(목적)글상자", "1. 정관"]
+    assert texts == ["제1조(목적)", "글상자", "1. 정관"]            # 글상자 문단은 본문에 붙지 않고 따로 줄
 
 
 def test_docx_tab_in_table_cell():
