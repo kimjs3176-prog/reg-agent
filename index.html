@@ -8250,6 +8250,7 @@ async function _orgPrepareQuiet(id){
     for(let i=0;i<20;i++){
       let d; try{ d=await (await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){ return; }
       if(!d || !d.success || d.done) return;
+      if(d.busy) await new Promise(r=>setTimeout(r,5000));
     }
   } finally { _orgPrepping=false; }
 }
@@ -8279,6 +8280,10 @@ async function _orgPrepare(id, name){
         fail(d.error||'불러오지 못했습니다.'); return;
       }
       tries=0;
+      if(d.busy){                                       // 서버가 다른 기관을 준비하는 중 — 잠시 뒤 다시
+        const st=document.getElementById('opStat'); if(st){ end=0; st.textContent='다른 기관 내규를 불러오는 중이라 잠시 기다립니다…'; }
+        await new Promise(r=>setTimeout(r,5000)); continue;
+      }
       const tot=d.total||0, n=(d.ready||0)+((d.failed||[]).length), pct=tot?Math.round(n/tot*100):0;
       const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); }
       const fl=(d.failed||[]).length;

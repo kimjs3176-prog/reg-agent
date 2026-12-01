@@ -34,7 +34,10 @@ from flask import Response, g, jsonify, request
 ORG_ROOT = os.environ.get("NAEGYU_ORG_DIR") or os.path.join(tempfile.gettempdir(), "naegyu-orgs")
 COOKIE = "ng_org"
 _ID_RE = re.compile(r"^[A-Z]\d{3,6}$")
-LIST_TTL = 12 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기
+LIST_TTL = 24 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기 — KV 에 두어 서버끼리 같이 쓴다
+MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버에서 동시에 준비하는 기관 수(ALIO·서버 부담)
+MAX_ORGS = int(os.environ.get("NAEGYU_MAX_ORGS", "8"))             # 한 서버 임시 저장소에 두는 기관 수
+ORG_IDLE = float(os.environ.get("NAEGYU_ORG_IDLE_H", "6")) * 3600  # 이 시간 동안 안 쓴 기관은 임시 저장소에서 지운다
 PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "40"))   # 준비 한 번에 쓰는 시간(초)
 CONCURRENCY = 4
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
@@ -48,6 +51,7 @@ _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST
 _CHUNK_KEYS = ("REG_DIR", "MANIFEST")
 _ATTACH_KEYS = ("REG_DIR", "_CACHE")
 
+_prep_sem = threading.BoundedSemaphore(max(1, MAX_PREP_ORGS))
 _swap_lock = threading.RLock()          # 데이터 요청은 한 번에 하나씩(전역을 바꿔 끼우므로)
 _org_locks: dict = {}
 _ctx: dict = {}                         # 기관코드 → {모듈 이름: {전역 이름: 값}}
@@ -119,6 +123,12 @@ def reg_list(oid: str, force: bool = False) -> dict:
     cur = _read_json(p)
     if cur and not force and time.time() - cur.get("at", 0) < LIST_TTL:
         return cur
+    N = _mods.get("server")
+    if N is not None and not force:                      # 다른 서버가 받아 둔 목록(KV)
+        kv = _kv_get(N, oid, ["list"]).get("list")
+        if kv and time.time() - kv.get("at", 0) < LIST_TTL and kv.get("regs") is not None:
+            _write_json(p, kv)
+            return kv
     org = find_org(oid)
     if not org:
         raise ValueError("ALIO 에서 그 기관을 찾지 못했습니다.")
@@ -127,7 +137,56 @@ def reg_list(oid: str, force: bool = False) -> dict:
     regs = [r for r in rows if not r.get("superseded")]
     out = {"org": {k: org.get(k, "") for k in ("id", "name", "type", "dept", "apbaType")}, "at": time.time(), "regs": regs}
     _write_json(p, out)
+    if N is not None:
+        _kv_put(N, oid, "list", out, ttl=LIST_TTL)
     return out
+
+
+# ── 임시 저장소 정리 — 오래 안 쓴 기관·너무 많은 기관은 지운다(KV 가 있으면 다시 쓸 때 금방 채운다) ──
+def touch(oid: str) -> None:
+    try:
+        os.makedirs(org_dir(oid), exist_ok=True)
+        with open(os.path.join(org_dir(oid), ".used"), "w") as f:
+            f.write(str(time.time()))
+    except OSError:
+        pass
+
+
+def _last_used(oid: str) -> float:
+    for n in (".used", "list.json"):
+        try:
+            return os.path.getmtime(os.path.join(org_dir(oid), n))
+        except OSError:
+            continue
+    return 0.0
+
+
+def evict(keep: str = "") -> list:
+    """오래(ORG_IDLE) 안 쓴 기관과, MAX_ORGS 를 넘는 가장 오래된 기관을 지운다. 준비 중인 기관은 건드리지 않는다."""
+    import shutil
+    try:
+        ids = [d for d in os.listdir(ORG_ROOT) if valid_id(d) and d != keep]
+    except OSError:
+        return []
+    now = time.time()
+    ids.sort(key=_last_used)
+    over = max(0, len(ids) + (1 if keep else 0) - MAX_ORGS)
+    gone = []
+    for i, oid in enumerate(ids):
+        if not (i < over or now - _last_used(oid) > ORG_IDLE):
+            continue
+        lk = _olock(oid)
+        if not lk.acquire(blocking=False):
+            continue
+        try:
+            with _swap_lock:
+                shutil.rmtree(org_dir(oid), ignore_errors=True)
+                _ctx.pop(oid, None)
+                _agent["ctx"].pop(oid, None)
+            gone.append(oid)
+        finally:
+            lk.release()
+    return gone
 
 
 # ── 변환·저장 ────────────────────────────────────────────────────────────────
@@ -165,13 +224,13 @@ def _kv_get(N, oid: str, keys: list) -> dict:
     return out
 
 
-def _kv_put(N, oid: str, k: str, item: dict) -> None:
+def _kv_put(N, oid: str, k: str, item: dict, ttl: float = 30 * 86400) -> None:
     if not _kv_on(N):
         return
     try:
         v = base64.b64encode(zlib.compress(json.dumps(item, ensure_ascii=False).encode("utf-8"), 6)).decode()
         if len(v) <= KV_MAX:
-            N._redis([["SET", f"ng:{oid}:{k}", v, "EX", str(30 * 86400)]])
+            N._redis([["SET", f"ng:{oid}:{k}", v, "EX", str(int(ttl))]])
     except Exception as e:
         print(f"[org] KV 쓰기 실패: {type(e).__name__}")
 
@@ -240,6 +299,8 @@ def status(oid: str) -> dict:
 def prepare(N, oid: str, budget: float | None = None) -> dict:
     """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·실패한 것은 건너뛴다."""
     deadline = time.time() + (budget or PREPARE_BUDGET)
+    touch(oid)
+    evict(keep=oid)
     with _olock(oid):
         lst = reg_list(oid)
         mp = os.path.join(org_dir(oid), "manifest.json")
@@ -462,6 +523,8 @@ def _before():
                         "error": "기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}), 409
     if request.method != "GET" and p.startswith("/api/regs/"):
         return jsonify({"success": False, "error": "ALIO 에서 불러온 기관 내규는 여기서 올리거나 지울 수 없습니다."}), 403
+    if time.time() - _last_used(oid) > 60:
+        touch(oid)
     _swap_lock.acquire()
     g._ng_org = (oid, _current())
     if oid not in _ctx:
@@ -516,12 +579,16 @@ def register(app, N) -> None:
             return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
         if N._stats_limited("org-prepare", 30):
             return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        if not _prep_sem.acquire(blocking=False):         # 다른 기관을 준비하는 중 — 화면은 잠시 뒤 다시 부른다
+            return jsonify({"success": True, "busy": True, **status(oid)})
         try:
             return jsonify({"success": True, **prepare(N, oid)})
         except ValueError as e:
             return jsonify({"success": False, "error": str(e)}), 404
         except Exception as e:                           # noqa: BLE001
             return jsonify({"success": False, "error": f"ALIO 에서 받지 못했습니다({type(e).__name__}). 잠시 후 다시 시도하세요."}), 502
+        finally:
+            _prep_sem.release()
 
     @app.route("/org-regs/<oid>/<path:subpath>")
     def org_reg_file(oid, subpath):
