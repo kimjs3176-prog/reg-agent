@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import concurrent.futures as cf
+import contextlib
+import contextvars
 import html as _html
 import io
 import os
@@ -41,6 +43,30 @@ TEXT_CACHE_CHARS = 20_000_000          # 본문 캐시 전체 글자 수 상한(
 _cache = {"orgs": None, "orgs_at": 0.0, "search": {}, "files": {}, "text": {}}
 
 
+_LIMIT = contextvars.ContextVar("alio_limit", default=None)   # 이 요청 전체의 알리오 마감 시각(time.time) — 원격 MCP 가 정한다
+
+
+@contextlib.contextmanager
+def time_limit(seconds):
+    """이 안에서 하는 알리오 요청(기관 목록·검색·규정 파일)을 seconds 안에 끝낸다. 겹치면 더 이른 마감을 쓴다.
+    원격 MCP(서버리스 함수 제한)가 남은 시간을 넘겨 준다 — 화면(웹)은 쓰지 않아 지금 제한 그대로다."""
+    end = time.time() + max(0.0, float(seconds))
+    cur = _LIMIT.get()
+    tok = _LIMIT.set(end if cur is None else min(cur, end))
+    try:
+        yield
+    finally:
+        _LIMIT.reset(tok)
+
+
+def _cap(deadline=None):
+    """주어진 마감(없으면 None)과 time_limit 마감 중 이른 것."""
+    lim = _LIMIT.get()
+    if lim is None:
+        return deadline
+    return lim if deadline is None else min(deadline, lim)
+
+
 class AlioError(Exception):
     """kind: HTTP | NETWORK | SCHEMA(응답 구조가 다름 — 사이트 개편 의심) | NO_FILE | PARSE"""
 
@@ -61,6 +87,7 @@ _S = _session()
 def _request(method: str, path: str, *, json_body=None, binary=False, retries=2, deadline=None):
     """deadline(time.time() 기준 마감 시각)이 있으면 그 안에서만 기다리고 다시 시도한다."""
     last = None
+    deadline = _cap(deadline)
     for attempt in range(retries + 1):
         left = (deadline - time.time()) if deadline else TIMEOUT
         if left < 0.8:
@@ -113,12 +140,17 @@ def reachable(force: bool = False) -> bool:
     now = time.time()
     if not force and _REACH["ok"] is not None and now - _REACH["at"] < (PROBE_TTL if _REACH["ok"] else PROBE_FAIL_TTL):
         return _REACH["ok"]
+    lim = _cap()
+    wait = PROBE_TIMEOUT if lim is None else min(PROBE_TIMEOUT, lim - now)
+    if wait < 0.3:                                      # 마감이 코앞이면 확인하지 않는다(실패로 기억하지도 않는다)
+        return False
     try:
-        r = _S.head(BASE, timeout=PROBE_TIMEOUT, allow_redirects=True)
+        r = _S.head(BASE, timeout=wait, allow_redirects=True)
         ok = r.status_code < 500
     except Exception:
         ok = False
-    _REACH.update(ok=ok, at=now)
+    if ok or wait >= PROBE_TIMEOUT:                     # 줄인 시간 안에 못 닿은 것은 실패로 기억하지 않는다
+        _REACH.update(ok=ok, at=now)
     return ok
 
 
@@ -218,7 +250,7 @@ def _mark_superseded(hits: list) -> list:
 
 def search(keyword: str, org_ids: list, category: str = "", budget: float = 8.0) -> dict:
     """여러 기관을 동시에 조회. 실패(failed)·시간 초과(timedOut)한 기관도 빠짐없이 알린다."""
-    deadline = time.time() + budget
+    deadline = _cap(time.time() + budget)               # 검색 스레드에는 time_limit 가 이어지지 않아 마감을 직접 넘긴다
     orgs = {o["id"]: o for o in list_orgs(deadline)}
     pick = [orgs[i] for i in org_ids if i in orgs][:MAX_ORGS_PER_CALL]
     hits, failed = [], []
@@ -527,7 +559,7 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
 def rule_text(rule: dict, budget: float | None = None) -> dict:
     """규정 현행본 파일을 받아 본문을 돌려준다 → {text, file, files}. 본문은 fileNo 로 캐시한다.
     budget: 이번 호출에 쓸 최대 시간(초, RULE_BUDGET 이하) — 부르는 쪽 전체 제한 안에 끝내려고 줄여 줄 때."""
-    deadline = time.time() + (min(RULE_BUDGET, max(0.5, float(budget))) if budget else RULE_BUDGET)
+    deadline = _cap(time.time() + (min(RULE_BUDGET, max(0.5, float(budget))) if budget else RULE_BUDGET))
     files = rule_files(rule, deadline)
     pick = pick_latest(files)
     if not pick:

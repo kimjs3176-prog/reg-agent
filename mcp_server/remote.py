@@ -212,14 +212,15 @@ def mcp_endpoint():
     if ver and not first and ver not in core.PROTOCOLS:
         return _rpc_error(400, -32600, f"Bad Request: 지원하지 않는 MCP-Protocol-Version({ver[:20]}). 지원: {', '.join(core.PROTOCOLS)}", origin)
     base = _public_base()
+    deadline = core.request_deadline()                      # 이 요청(묶음이면 묶음 전체)의 마감 — 함수 제한(60초) 전에 답한다
     if isinstance(msg, list):                               # 묶음(2025-03-26 판까지)
         if not msg or len(msg) > MAX_BATCH:
             return _rpc_error(400, -32600, "Invalid Request: 묶음은 1~20건입니다.", origin)
         if len(msg) > 1 and rate_limited(len(msg) - 1):     # 묶음은 건마다 센다(위에서 한 건은 이미 셌다)
             return _rpc_error(429, -32000, "요청이 너무 많습니다. 잠시 후 다시 시도하세요.", origin, {"Retry-After": _retry_after()})
-        out = [x for x in _batch(msg, base) if x is not None]
+        out = [x for x in _batch(msg, base, deadline) if x is not None]
     else:
-        out = core.handle(msg, mode="http", base=base)
+        out = core.handle(msg, mode="http", base=base, deadline=deadline)
     if not out:                                             # 알림·응답만 왔으면 본문 없이 202
         return _cors(Response(status=202), origin)
     body = _dump(out)
@@ -231,16 +232,18 @@ def mcp_endpoint():
     return _cors(r, origin)
 
 
-def _batch(msgs, base):
-    """묶음 처리 — 묶음 전체가 한 번의 HTTP 요청 제한(engine.HTTP_TIMEOUT) 안에 끝나게 시간을 함께 쓴다.
-    시간이 다 되면 남은 요청은 돌리지 않고 따로 다시 보내라는 오류로 답한다(알림은 답이 없다)."""
-    deadline = time.monotonic() + engine.HTTP_TIMEOUT
+def _batch(msgs, base, deadline=None):
+    """묶음 처리 — 묶음 전체가 한 번의 HTTP 요청 제한(core.request_budget()) 안에 끝나게 시간을 함께 쓴다.
+    남은 시간이 core.MIN_NEXT 초보다 적으면 다음 요청은 시작하지 않고 따로 다시 보내라는 오류로 답한다(알림은 답이 없다)."""
+    if deadline is None:
+        deadline = core.request_deadline()
     for m in msgs:
-        if time.monotonic() >= deadline:
+        if deadline - time.monotonic() < core.MIN_NEXT:
             if isinstance(m, dict) and "id" in m and m.get("method") is not None:
                 mid = m.get("id")
                 yield {"jsonrpc": "2.0", "id": mid if isinstance(mid, (str, int)) and not isinstance(mid, bool) else None,
-                       "error": {"code": -32000, "message": f"묶음 처리 시간({engine.HTTP_TIMEOUT}초)이 다 되어 이 요청은 하지 않았습니다. 이 요청은 따로 다시 보내세요."}}
+                       "error": {"code": -32000, "message": f"묶음 처리 시간({core.request_budget()}초)이 거의 다 되어 이 요청은 하지 않았습니다. "
+                                                            "이 요청은 따로 다시 보내세요."}}
             continue
         yield core.handle(m, mode="http", base=base, deadline=deadline)
 
@@ -252,6 +255,7 @@ def mcp_doc(fmt, token):
         return Response("Not Found", status=404)
     if fmt not in ("hwpx", "docx"):
         return Response("형식은 hwpx·docx 중 하나입니다.", status=404, mimetype="text/plain; charset=utf-8")
+    deadline = core.request_deadline()                   # 알리오 다시 읽기·엔진을 함수 제한(60초) 전에 끝낸다
     if rate_limited():                                   # 링크를 열면 엔진을 다시 돌리므로 같은 상한으로 센다
         r = Response("요청이 너무 많습니다. 잠시 후 다시 시도하세요.", status=429, mimetype="text/plain; charset=utf-8")
         r.headers["Retry-After"] = _retry_after()
@@ -264,7 +268,7 @@ def mcp_doc(fmt, token):
         return Response(str(e), status=403, mimetype="text/plain; charset=utf-8")
     except ValueError as e:
         return Response(str(e), status=400, mimetype="text/plain; charset=utf-8")
-    data, name, err = core.doc_file(op, inp, fmt)
+    data, name, err = core.doc_file(op, inp, fmt, deadline=deadline)
     if err or not data:
         return Response(err or "문서를 만들지 못했습니다.", status=422, mimetype="text/plain; charset=utf-8")
     mime = "application/hwp+zip" if fmt == "hwpx" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

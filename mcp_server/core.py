@@ -5,6 +5,7 @@
   - http : 배포한 서버의 /mcp 주소를 claude.ai·ChatGPT 커넥터 등에 등록한다. 파일을 쓰지 않고, 문서는 내려받기 링크로 준다.
 """
 import base64
+import contextlib
 import contextvars
 import hashlib
 import hmac
@@ -35,10 +36,79 @@ def _base_url():
     return ((c or {}).get("base") or "").rstrip("/")
 
 
-def _left(limit):
-    """이번 실행에 쓸 시간(초): limit 와 묶음 요청에 남은 시간 중 작은 것(묶음이 아니면 limit)."""
+# ── 원격 요청 하나의 마감 — 서버리스 함수(Vercel maxDuration 60초)가 끊기 전에 답한다 ─────────────────
+REQUEST_BUDGET = 50                                     # 원격 HTTP 요청 하나(낱건·묶음·내려받기 링크) 전체 제한(초) — 60초 안에 여유를 둔다
+MIN_ENGINE = 5                                          # 남은 시간이 이보다 적으면 엔진을 시작하지 않는다(알리오를 읽을 때도 이만큼 남긴다)
+MIN_ALIO = 3                                            # 남은 시간이 이보다 적으면 알리오 조회를 시작하지 않는다
+MIN_CALL = 3                                            # 남은 시간이 이보다 적으면 어떤 도구도 시작하지 않는다
+MIN_NEXT = 10                                           # 묶음: 남은 시간이 이보다 적으면 다음 요청을 시작하지 않는다
+
+
+def request_budget():
+    """원격 요청 하나에 쓸 시간(초): 엔진 제한 + 묶음 여유(MIN_NEXT), REQUEST_BUDGET 이하."""
+    return min(REQUEST_BUDGET, engine.HTTP_TIMEOUT + MIN_NEXT)
+
+
+def request_deadline():
+    """지금 시작한 원격 요청의 마감 시각(time.monotonic)."""
+    return time.monotonic() + request_budget()
+
+
+def _remaining():
+    """이 요청의 남은 시간(초, 0 이상). 마감이 없으면(stdio) None."""
     dl = (_CTX.get() or {}).get("deadline")
-    return limit if dl is None else max(1, min(limit, int(dl - time.monotonic())))
+    return None if dl is None else max(0.0, dl - time.monotonic())
+
+
+def _left(limit):
+    """이번 실행에 쓸 시간(초): limit 와 이 요청에 남은 시간 중 작은 것(마감이 없으면 limit). 마감이 지났으면 0."""
+    r = _remaining()
+    return limit if r is None else min(limit, r)
+
+
+def _short(what):
+    """시간이 모자라 단계를 시작하지 않을 때의 오류."""
+    return {"error": f"시간이 모자라 {what} 시작하지 않았습니다(원격 요청 하나는 {request_budget()}초 안에 끝나야 합니다). "
+                     "잠시 뒤 이 요청만 다시 요청하세요."}
+
+
+@contextlib.contextmanager
+def scope(mode="stdio", base="", deadline=None):
+    """요청 문맥(연결 방식·공개 주소·마감). 마감이 있으면 그 안의 알리오 요청도 마감 안에서만 기다린다."""
+    tok = _CTX.set({"mode": mode, "base": base, "deadline": deadline})
+    try:
+        if deadline is None:
+            yield
+        else:
+            import alio
+            with alio.time_limit(max(0.0, deadline - time.monotonic())):
+                yield
+    finally:
+        _CTX.reset(tok)
+
+
+@contextlib.contextmanager
+def _alio_window(reserve=0.0):
+    """알리오 조회 구간 — 원격이면 뒤 단계(엔진 등)에 reserve 초를 남기도록 알리오 마감을 당긴다.
+    시간이 MIN_ALIO 보다 적게 남았으면 오류 dict 를, 아니면 None 을 내준다."""
+    r = _remaining()
+    if r is None:
+        yield None
+        return
+    if r - reserve < MIN_ALIO:
+        yield _short("알리오(다른 기관 규정) 조회를")
+        return
+    import alio
+    with alio.time_limit(r - reserve):
+        yield None
+
+
+def _engine_http(op, inp):
+    """원격 엔진 실행 — 남은 시간 안으로 줄이고, 너무 적으면 시작하지 않는다."""
+    t = _left(engine.HTTP_TIMEOUT)
+    if t < MIN_ENGINE:
+        return _short("엔진(개정문·문서 만들기)을")
+    return engine.run(op, inp, timeout=t)
 
 
 # ── 웹 서비스 API 를 그대로 부른다(같은 프로세스, 네트워크 없음) ───────────────────────
@@ -197,7 +267,7 @@ def t_get_regulation(regulation, articles=None, include_appendix=False, appendic
 def t_check_regulation(regulation="", text="", title="", alio_id="", org=None, source_text=""):
     text = text or source_text                          # amend_regulation 과 같은 이름(source_text)으로 줘도 받는다
     if alio_id and not text:
-        src, err = resolve_source("amend", {"alio_id": alio_id, "title": title, "org": org})
+        src, err = resolve_source("amend", {"alio_id": alio_id, "title": title, "org": org}, reserve=1)
         if err:
             return err
         text, title, org = src["source_text"], src["title"], src.get("org") or org
@@ -446,13 +516,16 @@ def t_alio_get_regulation(id, query="", articles=None, limit=12):
     rule = _alio_rule(id)
     if not rule:
         return {"error": "id 는 alio_search_regulations 결과의 id 를 그대로 넣으세요(예: C0105|21892|K1100|COMM_RULE|RULE_NO|…)."}
-    try:
-        D = _alio_orgs()                                # 알리오에 닿지 않으면 규정 파일을 기다리지 않고 바로 알린다(기관명도 여기서)
-    except _AlioDown as e:
-        return {"error": str(e), "url": _alio_url(rule)}
-    nos = [_art_no(a) for a in _list(articles) if _art_no(a)]
-    d = _post("/api/regagent/alio/rule", {**rule, "q": str(query or "")[:300], "kw": str(query or "")[:40], "nos": nos,
-                                          "limit": max(1, min(int(limit or 12), 80))})
+    with _alio_window() as short:
+        if short:
+            return {**short, "url": _alio_url(rule)}
+        try:
+            D = _alio_orgs()                            # 알리오에 닿지 않으면 규정 파일을 기다리지 않고 바로 알린다(기관명도 여기서)
+        except _AlioDown as e:
+            return {"error": str(e), "url": _alio_url(rule)}
+        nos = [_art_no(a) for a in _list(articles) if _art_no(a)]
+        d = _post("/api/regagent/alio/rule", {**rule, "q": str(query or "")[:300], "kw": str(query or "")[:40], "nos": nos,
+                                              "limit": max(1, min(int(limit or 12), 80))})
     if not d.get("success"):
         return {"error": d.get("error") or "알리오 규정을 읽지 못했습니다.", "url": _alio_url(rule)}
     name = (d.get("file") or {}).get("fileName") or ""
@@ -483,6 +556,8 @@ def t_alio_compare_values(item, unit, keyword, scope="peer", agencies=None, max_
     import alio
     import reg_agent
     t_end = time.monotonic() + _left(COMPARE_BUDGET)
+    if t_end - time.monotonic() < MIN_ALIO:
+        return _short("알리오(다른 기관 규정) 비교를")
     item = re.sub(r"\s+", " ", str(item or "")).strip()[:20]
     kw = re.sub(r"\s+", " ", str(keyword or "")).strip()[:40]
     if len(item.replace(" ", "")) < 2 or unit not in _UNITS:
@@ -729,19 +804,23 @@ def clean_input(op, inp):
     return out, warn
 
 
-def resolve_source(op, inp):
+def resolve_source(op, inp, reserve=None):
     """알리오 규정(alio_id)을 개정 대상으로 받았으면 그 공시 현행본 전문을 읽어 source_text 로 채운다.
-    내려받기 링크에는 alio_id 만 담고(링크가 짧게), 링크를 열 때 다시 읽는다. 기관명은 알리오 기관명을 기본으로 쓴다."""
+    내려받기 링크에는 alio_id 만 담고(링크가 짧게), 링크를 열 때 다시 읽는다. 기관명은 알리오 기관명을 기본으로 쓴다.
+    원격이면 알리오 읽기를 남은 시간 안으로 줄이고 뒤 단계에 reserve 초(기본 MIN_ENGINE — 엔진)를 남긴다."""
     if op != "amend" or not inp.get("alio_id") or inp.get("source_text"):
         return inp, None
     rule = _alio_rule(inp["alio_id"])
     if not rule:
         return inp, {"error": "alio_id 는 alio_search_regulations 결과의 id 를 그대로 넣으세요."}
-    try:
-        D = _alio_orgs()
-    except _AlioDown as e:
-        return inp, {"error": str(e), "url": _alio_url(rule)}
-    d = _post("/api/regagent/alio/rule", {**rule, "full": 1, "limit": 1})
+    with _alio_window(MIN_ENGINE if reserve is None else reserve) as short:
+        if short:
+            return inp, {**short, "url": _alio_url(rule)}
+        try:
+            D = _alio_orgs()
+        except _AlioDown as e:
+            return inp, {"error": str(e), "url": _alio_url(rule)}
+        d = _post("/api/regagent/alio/rule", {**rule, "full": 1, "limit": 1})
     if not d.get("success") or not str(d.get("text") or "").strip():
         return inp, {"error": d.get("error") or "알리오 규정 원문을 읽지 못했습니다.", "url": _alio_url(rule)}
     name = (d.get("file") or {}).get("fileName") or ""
@@ -809,12 +888,18 @@ def read_token(tok):
     return op, inp
 
 
-def doc_file(op, inp, fmt):
-    """링크로 받은 요청을 다시 실행해 문서 세트 파일을 만든다 → (bytes, 파일 이름, 오류)."""
+def doc_file(op, inp, fmt, deadline=None):
+    """링크로 받은 요청을 다시 실행해 문서 세트 파일을 만든다 → (bytes, 파일 이름, 오류).
+    deadline: 이 내려받기 요청의 마감(time.monotonic, 없으면 지금부터 request_budget()) — 알리오 읽기·엔진을 그 안에 끝낸다."""
+    with scope("http", "", deadline if deadline is not None else request_deadline()):
+        return _doc_file(op, inp, fmt)
+
+
+def _doc_file(op, inp, fmt):
     inp, err = resolve_source(op, inp)
     if err:
         return None, "", err.get("error") or "규정 원문을 읽지 못했습니다."
-    res = engine.run(op, {**inp, "docs": True}, timeout=_left(engine.HTTP_TIMEOUT))
+    res = _engine_http(op, {**inp, "docs": True})
     doc = res.get("doc") if isinstance(res, dict) else None
     if not doc:
         return None, "", (res or {}).get("error") or "이 요청으로는 만들 문서가 없습니다(바뀐 조문 없음)."
@@ -833,7 +918,7 @@ def _with_docs(op, inp, out_dir, fmt, documents):
     if err:
         return {**err, "warnings": warn}
     if _mode() == "http":
-        res = engine.run(op, inp, timeout=_left(engine.HTTP_TIMEOUT))
+        res = _engine_http(op, inp)
         if warn:
             res["warnings"] = warn + list(res.get("warnings") or [])
         if documents is not False and not res.get("error") and res.get("doc_ready"):
@@ -1054,6 +1139,9 @@ def _call(name, args):
                 "isError": True}
     if not t:                                        # handle 이 먼저 -32602 로 답한다(직접 부를 때만)
         return {"content": [{"type": "text", "text": f"모르는 도구: {name}"}], "isError": True}
+    r = _remaining()
+    if r is not None and r < MIN_CALL:               # 마감 직전에는 어떤 도구도 시작하지 않는다(함수가 끊겨 답이 사라지지 않게)
+        return {"content": [{"type": "text", "text": _short(f"{name} 도구를")["error"]}], "isError": True}
     props = _schema(name, t[4]).get("properties", {})
     args = {k: v for k, v in (args or {}).items() if k in props}      # 형식에 없는 값은 버린다(연결 방식에 없는 output_dir 등)
     args = _scrub(args)                              # 모든 도구: 짝 없는 서로게이트("\ud800여비")로 검색·인코딩이 깨지지 않게
@@ -1104,12 +1192,12 @@ def _instructions():
 
 def handle(msg, mode="stdio", base="", deadline=None):
     """JSON-RPC 메시지 하나 → 응답(알림·클라이언트 응답이면 None). mode: stdio|http, base: 원격일 때 이 서버의 공개 주소.
-    deadline: 묶음 요청이 함께 쓰는 끝 시각(time.monotonic) — 엔진·비교 시간을 그 안으로 줄인다."""
-    tok = _CTX.set({"mode": mode, "base": base, "deadline": deadline})
-    try:
+    deadline: 이 요청(묶음이면 묶음 전체)의 마감 시각(time.monotonic) — 알리오·엔진·비교 시간을 그 안으로 줄인다.
+    http 는 주지 않아도 지금부터 request_budget() 초로 정한다. stdio 는 마감이 없다(로컬은 넉넉한 제한 그대로)."""
+    if mode == "http" and deadline is None:
+        deadline = request_deadline()
+    with scope(mode, base, deadline if mode == "http" else None):
         return _handle(msg)
-    finally:
-        _CTX.reset(tok)
 
 
 def _handle(msg):
