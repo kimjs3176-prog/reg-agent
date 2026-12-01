@@ -39,6 +39,7 @@ PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "40"))   # 준비
 CONCURRENCY = 4
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
 KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
+FAIL_V = 2                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
 _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
@@ -130,6 +131,13 @@ def reg_list(oid: str, force: bool = False) -> dict:
 
 
 # ── 변환·저장 ────────────────────────────────────────────────────────────────
+_SUR = re.compile(r"[\ud800-\udfff]")
+
+
+def _nosur(t: str) -> str:
+    """HWP 본문 추출에서 섞이는 짝 없는 서로게이트(\\ud800 등) — 파일·응답에 쓸 수 없어 뺀다."""
+    return _SUR.sub("", t or "")
+
 def _key(r: dict) -> str:
     return f"{r['idx']}:{r.get('mod', '')}"
 
@@ -189,14 +197,14 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
         except Exception:
             conv = None
     if not conv or not conv.get("text"):
-        text = A.file_text(fname, raw)                    # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
+        text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
             {"view_html": f"<!doctype html><meta charset=utf-8><title>{title}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
              "text": ""}
     entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext}
-    return {"entry": entry, "html": conv.get("view_html", ""), "text": conv.get("text", ""),
+    return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw if len(raw) <= MAX_ORIG else b""}
 
 
@@ -221,7 +229,8 @@ def _store(oid: str, slug: str, item: dict) -> dict:
 def status(oid: str) -> dict:
     man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
     lst = _read_json(os.path.join(org_dir(oid), "list.json"))
-    failed = _read_json(os.path.join(org_dir(oid), "failed.json"), {}) or {}
+    failed = {k: v for k, v in (_read_json(os.path.join(org_dir(oid), "failed.json"), {}) or {}).items()
+              if isinstance(v, dict) and v.get("v") == FAIL_V}
     total = len((lst or {}).get("regs") or [])
     return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": len(man),
             "failed": [{"title": v.get("title", ""), "error": v.get("error", "")} for v in failed.values()],
@@ -236,7 +245,7 @@ def prepare(N, oid: str, budget: float | None = None) -> dict:
         mp = os.path.join(org_dir(oid), "manifest.json")
         fp = os.path.join(org_dir(oid), "failed.json")
         man = _read_json(mp, []) or []
-        failed = _read_json(fp, {}) or {}
+        failed = {k: v for k, v in (_read_json(fp, {}) or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
         have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
         todo = [r for r in lst["regs"] if _key(r) not in have and _key(r) not in failed]
         used = {m["slug"] for m in man}
@@ -267,7 +276,7 @@ def prepare(N, oid: str, budget: float | None = None) -> dict:
                 kind = getattr(e, "kind", "")
                 if kind in ("NETWORK", "HTTP", "TIMEOUT") or "시간" in str(e):
                     continue                             # 일시 오류는 다음 준비 때 다시
-                failed[_key(r)] = {"title": r["title"], "error": str(e)[:120]}
+                failed[_key(r)] = {"title": r["title"], "error": str(e)[:120], "v": FAIL_V}
                 continue
             added.append(_store(oid, slug_for(item["entry"]["title"]), item))
             _kv_put(N, oid, _key(r), {k: item[k] for k in ("entry", "html", "text")})

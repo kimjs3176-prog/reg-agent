@@ -109,3 +109,24 @@ def test_bad_org_ids(ng):
     assert c.get("/api/internal/list").status_code == 200          # 잘못된 코드는 무시(기본 데이터)
     assert c.post("/api/org/prepare", json={"org": "x/../y"}).status_code == 400
     assert c.get("/org-regs/zz/../../etc/passwd").status_code == 404
+
+
+def test_surrogates_from_hwp_text_are_dropped():
+    import naegyu_orgs
+    assert naegyu_orgs._nosur("제1조\ud800(목적)\udfff") == "제1조(목적)"
+
+
+def test_old_failures_are_retried(ng, fake_alio, tmp_path, monkeypatch):
+    """변환기를 고친 뒤(FAIL_V 가 바뀌면) 예전 판에서 실패한 규정을 다시 시도한다."""
+    import naegyu_orgs
+    monkeypatch.setattr(naegyu_orgs, "ORG_ROOT", str(tmp_path))
+    d = naegyu_orgs.org_dir(OID)
+    os.makedirs(d, exist_ok=True)
+    naegyu_orgs._write_json(os.path.join(d, "failed.json"), {"1:20261023": {"title": "보수규정", "error": "예전 오류", "v": 1}})
+    st = naegyu_orgs.status(OID)
+    assert st["failed"] == []
+    for _ in range(5):
+        st = naegyu_orgs.prepare(ng, OID)
+        if st["done"]:
+            break
+    assert st["ready"] == 2 and [f["title"] for f in st["failed"]] == ["깨진규정"]
