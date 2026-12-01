@@ -61,8 +61,8 @@ if _origins_env:
 else:
     _cors_origins = [
         # 운영 주소와 이 팀(kimjs3176-5164s-projects)의 미리보기 주소만 — 다른 주소는 ALLOWED_ORIGINS 로 더한다
-        re.compile(r"^https://reg-agent-mcp\.vercel\.app$"),
-        re.compile(r"^https://reg-agent-mcp-git-[a-z0-9-]+-kimjs3176-5164s-projects\.vercel\.app$"),
+        re.compile(r"^https://reg-agent(?:-mcp)?\.vercel\.app$"),
+        re.compile(r"^https://reg-agent(?:-mcp)?-git-[a-z0-9-]+-kimjs3176-5164s-projects\.vercel\.app$"),
         re.compile(r"^http://localhost(:\d+)?$"),
         re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
     ]
@@ -6521,11 +6521,17 @@ def _stats_env():
                 tok = os.environ.get(k[:-len(suf)] + tsuf, "")
                 if tok:
                     return v, tok
-    # redis(s)://default:<토큰>@<host>.upstash.io:6379 형태만 있을 때(KV_URL·REDIS_URL 등)
+    # 연결할 때 앞에 붙는 이름(prefix)을 바꿨을 때 — STORAGE_REST_API_URL/TOKEN 처럼 '…_REST_API_URL' 이 Upstash 주소면
+    for k, v in sorted(os.environ.items()):
+        if k.endswith("_REST_API_URL") and v.startswith("https://") and ".upstash.io" in v:
+            tok = os.environ.get(k[:-len("_URL")] + "_TOKEN", "")
+            if tok:
+                return v, tok
+    # redis(s)://default:<토큰>@<host>.upstash.io:6379 형태만 있을 때(KV_URL·REDIS_URL·STORAGE_URL 등)
     # Upstash 는 같은 호스트의 https 로 REST 를 받고, 비밀번호가 곧 REST 토큰이다.
     from urllib.parse import urlparse, unquote as _uq
     for k, v in sorted(os.environ.items()):
-        if not (k.endswith("KV_URL") or k.endswith("REDIS_URL")) or not v.startswith(("redis://", "rediss://")):
+        if not k.endswith("_URL") or not v.startswith(("redis://", "rediss://")):
             continue
         try:
             u = urlparse(v)

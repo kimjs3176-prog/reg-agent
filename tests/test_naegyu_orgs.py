@@ -203,3 +203,17 @@ def test_reopen_continues_quietly():
     """다시 연 화면의 서버에 그 기관 내규가 일부 있으면 진행률 창 없이 뒤에서 이어 받는다(창이 계속 떠 있던 문제)."""
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     assert "async function _orgPrepareQuiet(id)" in html and "if(d.ready>0) _orgPrepareQuiet(o.id);" in html
+
+
+def test_upstash_env_any_prefix(ng, monkeypatch):
+    """Vercel 에서 Upstash 를 연결할 때 앞 이름(prefix)을 바꿔도(STORAGE_…) 저장소를 찾는다."""
+    import os as _os
+    for k in [k for k in _os.environ if "KV" in k or "REDIS" in k or "STORAGE" in k]:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("STORAGE_REST_API_URL", "https://abc-1.upstash.io")
+    monkeypatch.setenv("STORAGE_REST_API_TOKEN", "t0k")
+    assert ng._stats_env() == ("https://abc-1.upstash.io", "t0k")
+    monkeypatch.delenv("STORAGE_REST_API_URL")
+    monkeypatch.delenv("STORAGE_REST_API_TOKEN")
+    monkeypatch.setenv("STORAGE_URL", "rediss://default:p%40ss@abc-1.upstash.io:6379")
+    assert ng._stats_env() == ("https://abc-1.upstash.io", "p@ss")
