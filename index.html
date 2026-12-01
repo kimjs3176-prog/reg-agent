@@ -8324,6 +8324,10 @@ async function _orgPrepCall(id, retry){
   finally{ if(to) clearTimeout(to); }
 }
 // 일시 오류·대기(busy) 다음에 쉴 시간(초) — 서버가 알려 준 값, 없으면 3·6·12·24초…(30초까지)
+// 이 브라우저에서 내규를 끝까지 받은 적이 있는 기관 — 새로 고침 때 닿은 서버가 비어 있어도 창을 띄우지 않고 뒤에서 채운다
+const _orgDoneKey=id=>'ng_org_done_'+id;
+function _orgWasDone(id){ try{ return !!localStorage.getItem(_orgDoneKey(id)); }catch(e){ return false; } }
+function _orgMarkDone(id){ try{ localStorage.setItem(_orgDoneKey(id), String(Date.now())); }catch(e){} }
 const _orgBackoff=(d,n)=>Math.min(30, Math.max(1, +(d&&d.retry_after)||0, 3*2**Math.max(0,n-1)));
 const _sleep=sec=>new Promise(r=>setTimeout(r,sec*1000));
 // 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
@@ -8335,10 +8339,19 @@ async function _orgPrepareQuiet(id){
       const d=await _orgPrepCall(id);
       if(!d.success){ if(d.transient && ++errs<5){ await _sleep(_orgBackoff(d,errs)); continue; } return; }
       errs=0;
-      if(d.done){ _pcSave(id, d.ready); return; }
+      if(d.done){ _orgMarkDone(id); _pcSave(id, d.ready); if(_orgQuietEmpty){ _orgQuietEmpty=false; _orgReloadOnce(id); } return; }
       if(d.busy) await _sleep(_orgBackoff(d,1));
     }
   } finally { _orgPrepping=false; }
+}
+// 창 없이 채우는 동안 빈 서버에 닿아 화면 일부가 비었으면(409) 다 채운 뒤 한 번만 새로 그린다
+let _orgQuietEmpty=false;
+// 새로 그리기는 기관마다 1분에 한 번만 — KV 없이 서버가 여러 대면 새로 그린 화면도 빈 서버에 닿을 수 있어 되풀이를 막는다
+function _orgReloadOnce(id){
+  const k='ng_org_reload_'+id; let last=0; try{ last=+sessionStorage.getItem(k)||0; }catch(e){}
+  if(Date.now()-last<60000) return;
+  try{ sessionStorage.setItem(k, String(Date.now())); }catch(e){}
+  location.reload();
 }
 async function _orgPrepare(id, name, retryFailed){
   if(_orgPrepping) return; _orgPrepping=true;
@@ -8396,7 +8409,7 @@ async function _orgPrepare(id, name, retryFailed){
       if(d.done && !d.ready){ end=0;
         if(!tot){ fail('이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
         partial(d); const w=document.querySelector('#opErr .op-warn'); if(w) w.textContent=`내규 파일 ${fl}개를 하나도 받지 못했습니다.`; return; }
-      if(d.done){ end=0; if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
+      if(d.done){ end=0; if(d.ready) _orgMarkDone(id); if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
         await _pcSave(id, d.ready, name);
         if(fl){ if(st) st.textContent=`${d.ready} / ${tot}개 내규를 불러왔습니다.`; partial(d); return; }
         if(st) st.textContent=`${d.ready}개 내규를 모두 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
@@ -8411,7 +8424,10 @@ async function _orgPrepare(id, name, retryFailed){
     const r=await _f(u, opt);
     if(r.status===409 && typeof u==='string' && u.startsWith('/') && !u.startsWith('/api/org/')){
       try{ const d=await r.clone().json(); const o=window.__ORG__||{};
-        if(d.org_not_ready && o.id) setTimeout(()=>_orgPrepare(o.id,o.name),0);
+        if(d.org_not_ready && o.id){
+          if(_orgWasDone(o.id)){ _orgQuietEmpty=true; setTimeout(()=>_orgPrepareQuiet(o.id),0); }   // 전에 다 받은 기관 — 창 없이
+          else setTimeout(()=>_orgPrepare(o.id,o.name),0);
+        }
         else if(d.need_org && !document.getElementById('orgPick')?.classList.contains('show')) setTimeout(openOrgPicker,0);
       }catch(e){}
     }
@@ -8423,9 +8439,10 @@ async function _orgPrepare(id, name, retryFailed){
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ if(d.ready) setTimeout(()=>_pcSave(o.id, d.ready), 3000); return; }
+      if(d.done){ if(d.ready){ _orgMarkDone(o.id); setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
-      else _orgPrepare(o.id,o.name);                   // 이 서버엔 아직 없음 — 진행률 창
+      else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
+      else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창
     }).catch(()=>{});
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();

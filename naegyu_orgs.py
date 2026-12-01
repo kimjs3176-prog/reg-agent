@@ -851,6 +851,13 @@ def register(app, N) -> None:
         base = {"success": True, "require_pick": require_pick(), "bundled": bundled_id(), "selected": oid}
         if not oid or oid == bundled_id():
             return jsonify({**base, "mode": "bundled" if not require_pick() else "pick", "done": not require_pick()})
+        # 새로 뜬 서버(새로 고침마다 다른 인스턴스)에 아직 없더라도 다른 서버가 KV 에 남긴 내규가 있으면 먼저 채운다 —
+        # 그러지 않으면 화면이 ‘처음 고른 기관’으로 알고 불러오기 창을 다시 띄운다
+        if not ready(oid):
+            try:
+                warm(oid)
+            except Exception:                            # noqa: BLE001 — 못 채우면 아래 상태대로(화면이 준비 창으로 이어 받음)
+                pass
         return jsonify({**base, "mode": "org", **status(oid)})
 
     @app.route("/api/org/prepare", methods=["POST"])
