@@ -8243,13 +8243,61 @@ async function _orgPick(id, name){
   await _orgPrepare(id, name);
 }
 let _orgPrepping=false;
+// ── 사용자 PC 보관 — 불러온 기관 내규(서버가 서명한 묶음)를 이 브라우저(IndexedDB)에 두었다가, 서버가 비어 있으면 올려서 채운다 ──
+// ALIO 에서 다시 받고 바꾸는 서버 일을 줄인다. 위조한 묶음은 서버가 서명으로 걸러 낸다. 브라우저에는 기관 3곳까지 둔다.
+const _PC_DB='naegyu-pc', _PC_KEEP=3;
+function _pcDb(){ return new Promise((ok,no)=>{ try{ const r=indexedDB.open(_PC_DB,1);
+  r.onupgradeneeded=()=>{ r.result.createObjectStore('orgs'); }; r.onsuccess=()=>ok(r.result); r.onerror=()=>no(r.error); }catch(e){ no(e); } }); }
+async function _pcTx(mode, fn){ const db=await _pcDb(); return new Promise((ok,no)=>{ const t=db.transaction('orgs',mode), st=t.objectStore('orgs'); let out;
+  Promise.resolve(fn(st)).then(v=>{ out=v; }); t.oncomplete=()=>{ db.close(); ok(out); }; t.onerror=()=>{ db.close(); no(t.error); }; }); }
+const _pcReq=r=>new Promise((ok,no)=>{ r.onsuccess=()=>ok(r.result); r.onerror=()=>no(r.error); });
+async function _pcGet(id){ try{ return await _pcTx('readonly', st=>_pcReq(st.get(id))); }catch(e){ return null; } }
+async function _pcDel(id){ try{ await _pcTx('readwrite', st=>{ st.delete(id); }); }catch(e){} }
+async function _pcPut(id, val){
+  try{
+    const keys=await _pcTx('readonly', st=>_pcReq(st.getAllKeys()));
+    const olds=[]; for(const k of keys||[]){ if(k===id) continue; const v=await _pcGet(k); olds.push([k,(v&&v.at)||0]); }
+    olds.sort((a,b)=>a[1]-b[1]);
+    await _pcTx('readwrite', st=>{ olds.slice(0, Math.max(0, olds.length-(_PC_KEEP-1))).forEach(([k])=>st.delete(k)); st.put(val,id); });
+    return true;
+  }catch(e){ return false; }
+}
+// 서버에서 서명한 묶음을 받아 이 PC 에 둔다(이미 같은 건수가 있으면 넘어감)
+async function _pcSave(id, count){
+  const cur=await _pcGet(id); if(cur && cur.items && cur.items.length===count){ cur.at=Date.now(); _pcPut(id,cur); return true; }
+  const items=[];
+  for(let part=0, parts=1; part<parts && part<60; part++){
+    let d; try{ d=await (await fetch(`/api/org/bundle?org=${encodeURIComponent(id)}&part=${part}`)).json(); }catch(e){ return false; }
+    if(!d || !d.success) return false;
+    parts=d.parts||0; (d.items||[]).forEach(x=>items.push({k:x.k,d:x.d,s:x.s}));
+  }
+  return items.length ? _pcPut(id,{v:1, at:Date.now(), items}) : false;
+}
+// 이 PC 에 둔 묶음으로 서버를 채운다 → 채운 건수(없거나 못 쓰면 0)
+async function _pcSeed(id, onStat){
+  const cur=await _pcGet(id); if(!cur || !(cur.items||[]).length) return 0;
+  let acc=0, rej=0, sent=0, batch=[], size=0;
+  const send=async()=>{ if(!batch.length) return true;
+    let body=JSON.stringify({items:batch}), headers={'Content-Type':'application/json'};
+    try{ if(window.CompressionStream){ body=await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); headers={'Content-Type':'application/octet-stream'}; } }catch(e){}
+    let d; try{ d=await (await fetch(`/api/org/seed?org=${encodeURIComponent(id)}`,{method:'POST',headers,body})).json(); }catch(e){ return false; }
+    if(!d || !d.success) return false;
+    acc+=d.accepted||0; rej+=d.rejected||0; sent+=batch.length; batch=[]; size=0;
+    if(onStat) onStat(sent, cur.items.length); return true; };
+  for(const it of cur.items){ batch.push({d:it.d,s:it.s}); size+=it.d.length; if(size>2500000 && !(await send())) break; }
+  await send();
+  if(rej && !acc) _pcDel(id);                     // 서버 비밀값이 바뀌었거나 예전 형식 — 버리고 다시 받는다
+  return acc;
+}
 // 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
 async function _orgPrepareQuiet(id){
   if(_orgPrepping) return; _orgPrepping=true;
   try{
+    await _pcSeed(id);
     for(let i=0;i<20;i++){
       let d; try{ d=await (await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){ return; }
-      if(!d || !d.success || d.done) return;
+      if(!d || !d.success) return;
+      if(d.done){ _pcSave(id, d.ready); return; }
       if(d.busy) await new Promise(r=>setTimeout(r,5000));
     }
   } finally { _orgPrepping=false; }
@@ -8272,6 +8320,8 @@ async function _orgPrepare(id, name){
   const fail=(msg)=>{ end=0; const el=document.getElementById('opErr');
     if(el) el.innerHTML=`<p class="op-err">${escHtml(msg)}</p><button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">다시 시도</button> <button type="button" class="op-back" onclick="_orgPick('','')">기관 선택 지우기</button>`; };
   try{
+    const seeded=await _pcSeed(id,(n,t)=>{ const st=document.getElementById('opStat'); if(st) st.textContent=`이 PC에 저장된 내규로 채우는 중… ${n} / ${t}`; });
+    if(seeded){ const st=document.getElementById('opStat'); if(st) st.textContent=`이 PC에 저장된 내규 ${seeded}개로 채웠습니다. 바뀐 내규를 확인하는 중…`; }
     for(;;){
       let d; try{ const r=await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})}); d=await r.json(); }
       catch(e){ d={success:false,error:'연결이 끊겼습니다.'}; }
@@ -8292,7 +8342,9 @@ async function _orgPrepare(id, name){
       const et=tot?eta(n,tot):'';
       const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1~2분)';
       if(d.done && !d.ready){ fail(tot?'내규 파일을 하나도 읽지 못했습니다.':'이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
-      if(d.done){ end=0; if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),600); return; }
+      if(d.done){ end=0; if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
+        await _pcSave(id, d.ready);
+        if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
       if(n===last){ if(++still>=4){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; } } else { last=n; still=0; }
     }
   } finally { _orgPrepping=false; clearInterval(tick); }
@@ -8315,7 +8367,8 @@ async function _orgPrepare(id, name){
   const start=()=>{ const o=window.__ORG__||{};
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
-      if(!d || d.mode!=='org' || d.done) return;
+      if(!d || d.mode!=='org') return;
+      if(d.done){ if(d.ready) setTimeout(()=>_pcSave(o.id, d.ready), 3000); return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else _orgPrepare(o.id,o.name);                   // 이 서버엔 아직 없음 — 진행률 창
     }).catch(()=>{});

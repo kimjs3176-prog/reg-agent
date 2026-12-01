@@ -274,3 +274,48 @@ def test_org_list_shared_through_kv(ng, fake_alio, tmp_path, monkeypatch):
     import shutil
     shutil.rmtree(o.org_dir(OID))                       # 다른 서버(임시 저장소 없음)인 셈
     assert [r["title"] for r in o.reg_list(OID)["regs"]] == [r["title"] for r in a["regs"]]
+
+
+def test_browser_bundle_seed_roundtrip(ng, fake_alio, tmp_path, monkeypatch):
+    """사용자 PC(브라우저) 보관: 서명한 묶음을 받아 두었다가, 빈 서버에 올리면 ALIO 없이 채운다. 위조·다른 기관은 받지 않는다."""
+    import gzip as _gz
+    import json as _j
+    import shutil
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    monkeypatch.setenv("NAEGYU_SEAL_KEY", "test-seal-key")
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value=OID)
+    _prep(c)
+    b = c.get(f"/api/org/bundle?org={OID}&part=0").get_json()
+    assert b["success"] and b["parts"] >= 1 and len(b["items"]) == 2 and all(x["s"] for x in b["items"])
+    items = b["items"]
+
+    # 새 서버(임시 저장소 비어 있음) — ALIO 파일 받기는 막는다(목록만 받음)
+    shutil.rmtree(o.org_dir(OID))
+    import alio
+    monkeypatch.setattr(alio, "_request", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ALIO 파일을 다시 받음")))
+    assert c.get("/api/internal/list").status_code == 409
+    forged = dict(items[1], d=items[1]["d"].replace("제1조", "제9조"))
+    body = _gz.compress(_j.dumps({"items": [items[0], forged]}).encode())
+    d = c.post(f"/api/org/seed?org={OID}", data=body, content_type="application/octet-stream").get_json()
+    assert d["success"] and d["accepted"] == 1 and d["rejected"] == 1
+    d = c.post(f"/api/org/seed?org={OID}", json={"items": items}).get_json()
+    assert d["accepted"] == 1 and d["skipped"] == 1 and d["ready"] == 2           # 이미 있는 것은 건너뜀
+    assert c.get("/api/internal/list").get_json()["count"] == 2
+
+    # 다른 기관 코드로 올려도 받지 않는다
+    other = c.post("/api/org/seed?org=C0001", json={"items": items}).get_json()
+    assert other.get("accepted", 0) == 0
+
+    # 비밀값이 없으면 브라우저 보관을 쓰지 않는다
+    monkeypatch.delenv("NAEGYU_SEAL_KEY")
+    assert c.get(f"/api/org/bundle?org={OID}").get_json()["disabled"]
+    assert c.post(f"/api/org/seed?org={OID}", json={"items": items}).status_code == 404
+
+
+def test_pc_storage_in_page():
+    """화면: 다 불러오면 이 PC(IndexedDB)에 저장, 서버가 비어 있으면 먼저 이 PC 보관본으로 채운다."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "indexedDB.open(_PC_DB,1)" in html and "async function _pcSeed(id, onStat)" in html and "await _pcSave(id, d.ready);" in html
+    assert "const seeded=await _pcSeed(id," in html and "CompressionStream('gzip')" in html
