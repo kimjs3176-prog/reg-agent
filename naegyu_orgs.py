@@ -274,7 +274,28 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
             "orig": raw if len(raw) <= MAX_ORIG else b""}
 
 
+def _repair(item: dict) -> dict:
+    """한/글에서 인쇄한 PDF 처럼 조 머리가 “제 조 목적1 ( )”로 뽑힌 글을 제1조(목적)으로 고친다.
+    예전에 변환해 둔 것(KV·브라우저 묶음)도 불러올 때 고쳐지도록 저장 직전에 한 번 더 본다(이미 고친 글은 그대로)."""
+    A = _alio()
+    t = item.get("text") or ""
+    if not A.pdf_scrambled(t):
+        return item
+    fixed = A.pdf_unscramble(t)
+    html = item.get("html") or ""
+    N, e = _mods.get("server"), item.get("entry") or {}
+    if N is not None:
+        try:
+            meta = {k: e.get(k, "") for k in ("category", "revision", "effective_date", "uploader", "uploaded_at")}
+            meta.update({"department": "", "note": f"ALIO 공시본(시행 {e.get('effective_date', '')})"})
+            html = N._convert_upload(f"{e.get('title') or '규정'}.txt", fixed.encode("utf-8"), e.get("title") or "규정", meta).get("view_html") or html
+        except Exception:                                # noqa: BLE001 — 화면 글은 못 고쳐도 조문 글은 고친다
+            pass
+    return {**item, "text": _nosur(fixed), "html": _nosur(html)}
+
+
 def _store(oid: str, slug: str, item: dict) -> dict:
+    item = _repair(item)
     d = os.path.join(org_dir(oid), "regulations", slug)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
