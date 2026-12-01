@@ -95,8 +95,8 @@ def main(argv=None, look_law=None, look_rule=None) -> int:
             r = requests.post(a.webhook, json={"text": text}, timeout=10)
             print(f"  → 알림 전송 {r.status_code}")
             sent = 200 <= r.status_code < 300
-        except Exception as e:
-            print(f"  ⚠ 알림 전송 실패: {e}")
+        except Exception as e:                          # 오류 문구에는 비밀인 webhook 주소가 들어 있다 — 종류만 보인다
+            print(f"  ⚠ 알림 전송 실패: {type(e).__name__}")
             sent = False
         if not sent:
             print("  ⚠ 알림이 전달되지 않아 기준은 그대로 둡니다.")

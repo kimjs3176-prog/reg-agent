@@ -13,6 +13,7 @@ claude.ai·ChatGPT 의 커넥터, Claude Code(--transport http), VS Code·Cursor
       MCP_TRUST_PROXY=1       Vercel 밖에서 프록시(nginx 등) 뒤에 둘 때만: X-Forwarded-For 의 마지막 주소(프록시가 붙인 것)를 접속 주소로 센다
 """
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -120,16 +121,29 @@ def _client_ip() -> str:
     return request.remote_addr or ""
 
 
+def _rate_key(ip: str) -> str:
+    """IPv6 는 /64 대역으로 묶어 센다(한 사용자가 대역 안 주소를 바꿔 가며 상한을 피하지 못하게)."""
+    try:
+        a = ipaddress.ip_address(ip.strip("[]"))
+    except ValueError:
+        return ip
+    if a.version == 6:
+        if a.ipv4_mapped:
+            return str(a.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{a}/64", strict=False))
+    return str(a)
+
+
 def rate_limited(cost: int = 1) -> bool:
     """이번 1분 동안 이 주소의 호출이 상한을 넘었는가(세면서 판단). cost: 이번에 셀 호출 수(묶음이면 건수)."""
     now = int(time.time() // 60)
-    k = (_client_ip(), now)
+    k = (_rate_key(_client_ip()), now)
     with _RATE_LOCK:
         if k not in _RATE and len(_RATE) >= _RATE_MAX:
             for kk in [x for x in _RATE if x[1] != now]:     # 지난 분의 기록부터 버린다
                 _RATE.pop(kk, None)
-            if len(_RATE) >= _RATE_MAX:                       # 이번 1분에 새 주소가 너무 많다 — 표를 늘리지 않고 막는다
-                return True
+            while len(_RATE) >= _RATE_MAX:                    # 그래도 가득하면 가장 먼저 들어온 기록을 버린다 —
+                _RATE.pop(next(iter(_RATE)))                  # 표가 찼다는 이유로 새 사용자를 막지 않는다
         n = _RATE.get(k, 0) + max(1, int(cost))
         _RATE[k] = n
     return n > _per_min()
@@ -177,7 +191,12 @@ def mcp_endpoint():
     if (request.content_length or 0) > MAX_BODY:
         return _rpc_error(413, -32600, "요청이 너무 큽니다(1MB 이하).", origin)
     try:                                                    # 길이를 밝히지 않은(chunked) 본문도 상한 + 1 바이트까지만 읽는다
-        raw = request.stream.read(MAX_BODY + 1)
+        raw = b""                                           # WSGI 서버는 한 번에 다 주지 않을 수 있다 — 끝까지(또는 상한을 넘을 때까지) 읽는다
+        while len(raw) <= MAX_BODY:
+            chunk = request.stream.read(MAX_BODY + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
     except RequestEntityTooLarge:
         return _rpc_error(413, -32600, "요청이 너무 큽니다(1MB 이하).", origin)
     if len(raw) > MAX_BODY:

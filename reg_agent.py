@@ -288,7 +288,7 @@ _ANNOT_SQ = re.compile(
     r"|\s*[〔\[][^\]〕\n]{0,80}(?:이동|종전|신설|개정)[^\]〕\n]{0,60}[〕\]]")   # 짝이 안 맞는 “[제24조에서 이동 …〕”도
 _CHAP_LINE = re.compile(r"^제\s*(\d+)\s*(장|절|관|편)\s*(.{0,40})$")
 _ART_LINE = re.compile(
-    r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜〔\[【［]\s*)?(?:삭제|종전))|\s*$)")
+    r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜〔\[【［]\s*)?(?:삭\s*제|종전))|\s*$)")
 _ANNOT_ONLY = re.compile(r"[<＜〈〔\[【［(（][^\n]{0,60}?[>＞〉〕\]】］)）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?")   # “제3조(삭제) <2020. 1. 1.>”의 개정 표기
 _ADDENDA_LINE = re.compile(r"^[<＜【〔\[［]?\s*부\s*칙(?![가-힣])")          # 부칙 · 부 칙2023. 3. 15. · <부칙> · 【부칙】
 _APPX_LINE = re.compile(r"^[\[［〔【<＜]\s*(별표|별지)")
@@ -331,7 +331,7 @@ _DINGBAT_HANG = {0x2780 + i: 0x2460 + i for i in range(10)}     # ➀➁…➉ �
 def _tidy(s: str) -> str:
     """hwp 변환 잔재(괄호·따옴표 안쪽 공백, 가운뎃점 변형) 정리."""
     s = (s.replace("․", "·").replace("ㆍ", "·").replace("\u00a0", " ")
-         .replace("｢", "「").replace("｣", "」").replace("ⓛ", "①"))
+         .replace("｢", "「").replace("｣", "」").replace("ⓛ", "①").replace("･", "·"))
     s = s.translate(_DINGBAT_HANG)
     s = re.sub(r"([「『“‘(\[［〔])\s+", r"\1", s)
     s = re.sub(r"\s+([」』”’)\]］〕])", r"\1", s)
@@ -368,6 +368,16 @@ def _later_main_art(lines: list, i: int, no: str) -> bool:
     return False
 
 
+def _cite_continues(lines: list, i: int, rest: str) -> bool:
+    """제목 없는 “제N조” 줄(lines[i])이 조 머리가 아니라 앞 줄에서 이어지는 인용인가 —
+    앞 줄이 법령명(「…」·…법·…령)으로 끝나거나, 뒤에 항·호·조사(“제1항”·“에 따라”)가 이어진다."""
+    tail = rest.strip() or (lines[i + 1] if i + 1 < len(lines) else "")
+    prev = lines[i - 1] if i > 0 else ""
+    if re.search(r"(?:」|』|[가-힣](?:법|령|규칙)|같은\s*법|이하\s*[^)]{0,20}\))\s*$", prev):
+        return True
+    return bool(re.match(r"\s*(?:제\s*\d+\s*[항호]|에\s*따|에\s*의|에서|의\s|및|또는|부터|까지|각\s*호|단서|본문)", tail))
+
+
 def parse_text(text: str, clean: bool = True) -> dict:
     """평문(규정 본문 또는 사용자가 쓴 초안) → 조문 구조.
 
@@ -389,7 +399,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
             continue
         pos = [m.start() for m in reg_chunks._ART_AT.finditer(ln)
                if m.start() > 0 and reg_chunks._valid_start(ln, m.start())]
-        pos += [m.start() for m in re.finditer(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s+삭제)", ln)]
+        pos += [m.start() for m in re.finditer(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))", ln)]
         cut = 0
         for p in sorted(set(pos)):
             if ln[cut:p].strip():
@@ -421,6 +431,9 @@ def parse_text(text: str, clean: bool = True) -> dict:
             if ma and re.match(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|을|를|은|는|와|과|및)",
                                ln[ma.end():]):
                 ma = None                 # 줄 머리에 온 인용(“제2조(…)에 따라 …”)
+            if ma and ma.group(3) is None and not re.match(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)", ln[ma.end():]) \
+                    and _cite_continues(split_lines, li, ln[ma.end():]):
+                ma = None                 # 줄로 갈린 법령 인용(“「국가계약법 시행령」↵제85조의2↵제1항에 따라”)
             if ma:
                 no = ma.group(1) + (("의" + ma.group(2)) if ma.group(2) else "")
                 # 번호가 제1조로 되돌아가거나 '시행일' 조가 나오면 부칙(조 형식)으로 본다
@@ -460,7 +473,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
             body = "\n".join(x for x in (strip_annot(l) for l in body.split("\n")) if x)
         deleted = (not body and (not a["title"] or bool(re.match(r"^[<＜〔\[(（]?\s*삭\s*제", raw)))) \
             or bool(re.fullmatch(r"\s*삭\s*제\s*", a["title"]) and not _ANNOT_ONLY.sub("", body).strip()) \
-            or bool(re.match(r"^[<＜〔\[【［]?\s*(?:삭제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$", body))
+            or bool(re.match(r"^[<＜〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$", body))
         out.append({"no": a["no"], "title": a["title"], "body": body,
                     "chapter": a["chapter"], "deleted": deleted})
     return {"articles": out, "chapters": chapters, "addenda": "\n".join(add),
@@ -632,12 +645,12 @@ def _reg_names() -> dict:
 # ══════════════════════════════════════════════════════════════════════════
 _REF = re.compile(
     r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*제\s*(\d+)\s*항)?(?:\s*제\s*(\d+)\s*호)?"
-    r"(?:\s*(부터|내지|및|또는|ㆍ|·|,|와|과)\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*(까지)?))?")
+    r"(?:\s*(부터|내지|및|또는|ㆍ|·|･|‧|,|와|과)\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*(까지)?))?")
 _QUOTED_NAME = re.compile(r"「\s*([^「」]{2,60}?)\s*」")
 _EXT_BEFORE = re.compile(
-    r"(?:「[^」]{1,60}」|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
+    r"(?:「[^「」]{1,90}」|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
     r"\(\s*이하[^)]{0,30}\)[”\"’']?|"          # “… 규칙(이하 “규칙”이라 한다)” 제44조
-    r"(?:(?<![방불편문용])법|(?<![명수발지])령|시행령|시행규칙|(?<![운경반수])영|규칙|규정|정관|지침|세칙|요령|기준|매뉴얼|훈령|고시|예규|조례|협약)\s*)\s*$")
+    r"(?:(?<![방불편문용])법|(?<![명수발지])령|시행령|시행규칙|(?<![운경반수])영|규칙|규정|정관|지침|세칙|요령|기준|매뉴얼|훈령|고시|예규|조례|협약)[”\"’']?\s*)\s*$")
 # ↑ “방법·운영·명령” 같은 일반 낱말 뒤의 “제N조”는 외부 인용으로 보지 않는다
 _SELF_BEFORE = re.compile(
     r"(?:이|본)\s*(?:규정|규칙|지침|정관|요령|기준|세칙|매뉴얼|강령)\s*$")
@@ -645,7 +658,7 @@ _SELF_BEFORE = re.compile(
 
 def _ref_is_external(text: str, pos: int) -> bool:
     """pos 위치의 '제N조'가 다른 법령·내규 인용인지(바로 앞 문맥 기준)."""
-    before = text[max(0, pos - 40):pos]
+    before = text[max(0, pos - 100):pos]      # 긴 법령명(「국가를 당사자로 하는 … 시행령(이하 “…”)」)도 낫표째 본다
     if _SELF_BEFORE.search(before):
         return False
     return bool(_EXT_BEFORE.search(before))
@@ -659,7 +672,7 @@ def internal_refs(text: str):
     prev_ext_end = -1
     for m in _REF.finditer(text or ""):
         ext = _ref_is_external(text, m.start())
-        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:의\s*[가-힣]{1,12})?[\s,및또는ㆍ·와과]*", text[prev_ext_end:m.start()]):
+        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:의\s*[가-힣]{1,12})?[\s,및또는ㆍ·･‧와과]*", text[prev_ext_end:m.start()]):
             ext = True
         if ext:
             prev_ext_end = m.end()
@@ -690,7 +703,7 @@ def retarget_refs(text: str, moves: dict):
     prev_ext_end = -1
     for m in _REF.finditer(text):
         ext = _ref_is_external(text, m.start())
-        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:\s*의\s*[가-힣]{1,12}?\s*(?:,|및|또는|ㆍ|·|와|과))?[\s,및또는ㆍ·와과]*", text[prev_ext_end:m.start()]):
+        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:\s*의\s*[가-힣]{1,12}?\s*(?:,|및|또는|ㆍ|·|와|과))?[\s,및또는ㆍ·･‧와과]*", text[prev_ext_end:m.start()]):
             ext = True
         if ext:
             prev_ext_end = m.end()
@@ -2119,6 +2132,23 @@ def _removed_terms(old_t: str, new_t: str) -> list:
     return out[:12]
 
 
+# 조 제목·주제어에서 주제 낱말을 고를 때 빼는 일반적인 말(“연차휴가의 사용 촉진” → “연차휴가”)
+_SUBJ_GENERIC = {"사용", "보상", "관리", "운영", "지급", "기준", "절차", "방법", "신청", "처리", "특례", "적용", "범위", "정의",
+                 "목적", "촉진", "제한", "의무", "미사용", "시행", "준용", "규정", "규칙", "사항", "등의", "관한", "대한",
+                 "위한", "따른", "기간", "계산", "예외", "효력", "위임", "설치", "구성", "기능", "업무", "직원", "근로자", "사용자"}
+
+
+def _subject_tokens(*texts) -> list:
+    """주제 낱말(조사 뗀 2글자 이상, 일반적인 말 제외). “연차 유급휴가” → [연차, 유급휴가]"""
+    out = []
+    for t in texts:
+        for w in re.findall(r"[가-힣]{2,}", t or ""):
+            w2 = _JOSA_TAIL.sub("", w)
+            if len(w2) >= 2 and w2 not in _SUBJ_GENERIC and w2 not in _STOP and w2 not in out:
+                out.append(w2)
+    return out[:8]
+
+
 @bp.route("/api/regagent/upper", methods=["POST"])
 def ra_upper():
     """상위법 개정 → 영향받는 내규 조문. body: {law, arts:[...], old, new}"""
@@ -2133,6 +2163,10 @@ def ra_upper():
     tset = {art_key(x) for x in arts}
     old_t, new_t = (b.get("old") or "")[:20000], (b.get("new") or "")[:20000]
     removed = _removed_terms(old_t, new_t) if old_t else []
+    # 개정된 조문의 주제: 사용자가 준 주제어 · 개정 전후 조문의 제목(“제60조(연차 유급휴가)”)
+    subj_given = _subject_tokens(str(b.get("subject") or "")[:200],
+                                 *[m.group(1) for m in re.finditer(r"제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（]([^()（）\n]{1,40})[)）]",
+                                                                  old_t[:2000] + "\n" + new_t[:2000])])
     base = re.sub(r"\s*(시행령|시행규칙)$", "", law)
     names = _law_aliases(base)
     lp = "|".join(r"\s*".join(map(re.escape, re.sub(r"\s+", "", n))) for n in names)   # 띄어쓰기는 어디든 무시
@@ -2140,8 +2174,11 @@ def ra_upper():
     law_keys = {_nk(n) for n in names} | {_nk(n + law[len(base):]) for n in names}
     cands = []
     jun_keys = {(x["slug"], x["no"]): x["arts"] for x in law_users(law)["jun"]}
+    law_regs = set()                                       # 이 법을 인용하는 내규(주제 낱말은 이 안에서만 본다)
     for o in all_regs():
         cites_law = any(pat.search(a["body"]) for a in o["articles"] if not a["deleted"])
+        if cites_law:
+            law_regs.add(o["slug"])
         for a in o["articles"]:
             if a["deleted"]:
                 continue
@@ -2175,17 +2212,20 @@ def ra_upper():
             jn = jun_keys.get((o["slug"], a["no"]))
             jn_hit = jn is not None and (not tset or not jn or any(   # 준용 조문이 개정 조문에 걸릴 때만
                 art_key(x + ("의" + y if y else "")) in tset for x, y in re.findall(r"제(\d+)조(?:의(\d+))?", "".join(jn))))
-            if jn_hit:                             # 이 법(의 개정 조문)을 준용하는 조문은 법 개정이 그대로 옮겨 온다
+            jun = []
+            if jn_hit and tset and not jn:         # 법 전체 준용(“정하지 아니한 사항은 「근로기준법」을 준용한다”) — 특정 조 개정이면 우선 검토는 아니다
+                jun = ["법 전체 준용"]
+            elif jn_hit:                           # 이 법(의 개정 조문)을 준용하는 조문은 법 개정이 그대로 옮겨 온다
                 spec.append("준용" + (f" {', '.join(jn)}" if jn else ""))
             score = len(spec) * 10 + len(term_hits) * 4 + (2 if ms else 0)
             if tset and not spec and not term_hits:
-                score = 1
+                score = 3 if jun else 1
             if not snip and term_hits:
                 p = body.find(term_hits[0])
                 snip = _snip(body, p)
             cands.append({"slug": o["slug"], "reg": o["title"], "no": a["no"], "title": a["title"],
                           "body": body[:1200], "cites": cites[:6], "specific": spec[:4],
-                          "terms": term_hits, "snippet": snip, "score": score})
+                          "terms": term_hits, "snippet": snip, "score": score, "jun": jun, "subject": []})
     have = {(c["slug"], c["no"]): c for c in cands}
     for x in law_links()["rows"]:                     # “법 제21조”(약칭)·낫표 없는 법령명 인용도 조문 지도로 잡는다
         if _nk(x["law"]) not in law_keys:
@@ -2201,9 +2241,35 @@ def ra_upper():
         o = next(r for r in all_regs() if r["slug"] == x["slug"])
         a = next(a for a in o["articles"] if a["no"] == x["no"])
         c = {"slug": o["slug"], "reg": o["title"], "no": a["no"], "title": a["title"], "body": a["body"][:1200], "cites": [lbl],
-             "specific": [lbl] if hit else [], "terms": [], "snippet": x["snip"], "score": 10 if hit else (1 if tset else 2)}
+             "specific": [lbl] if hit else [], "terms": [], "snippet": x["snip"], "score": 10 if hit else (1 if tset else 2),
+             "jun": [], "subject": []}
         have[(x["slug"], x["no"])] = c
         cands.append(c)
+        law_regs.add(x["slug"])
+    # 주제: 준 주제어가 없으면 개정 조문을 직접 인용한 조의 제목에서 안다(「근로기준법」 제60조를 인용한 “미사용 연차의 보상” → 연차)
+    subj = subj_given or (_subject_tokens(*[c["title"] for c in cands if any(not s_.startswith(("준용", "같은 법")) for s_ in c["specific"])])
+                          if tset else [])
+    if subj:
+        for o in all_regs():
+            if o["slug"] not in law_regs:
+                continue
+            for a in o["articles"]:
+                if a["deleted"]:
+                    continue
+                t_hit = [w for w in subj if w in _nk(a["title"])]
+                b_hit = [w for w in subj if w in _nk(a["body"])] if subj_given else []     # 본문은 준 주제어로만(제목에서 짐작한 말은 넓다)
+                hits = list(dict.fromkeys(t_hit + b_hit))
+                if not hits:
+                    continue
+                c = have.get((o["slug"], a["no"]))
+                if c is None:
+                    c = {"slug": o["slug"], "reg": o["title"], "no": a["no"], "title": a["title"], "body": a["body"][:1200], "cites": [],
+                         "specific": [], "terms": [], "snippet": _snip(a["body"], max(0, a["body"].find(hits[0]))) if hits[0] in a["body"] else a["body"][:120],
+                         "score": 0, "jun": [], "subject": []}
+                    have[(o["slug"], a["no"])] = c
+                    cands.append(c)
+                c["subject"] = hits[:4]
+                c["score"] += min(8, (6 if t_hit else 0) + (3 if b_hit else 0))
     cands.sort(key=lambda x: (-x["score"], x["reg"], art_key(x["no"])))
     regs = {}
     for c in cands:
@@ -2211,14 +2277,14 @@ def ra_upper():
         regs[c["reg"]] += 1
     return jsonify({"success": True, "law": law, "arts": arts, "removed_terms": removed,
                     "count": len(cands), "reg_count": len(regs),
-                    "high": sum(1 for c in cands if c["specific"] or c["terms"]),
+                    "high": sum(1 for c in cands if c["specific"] or c["terms"] or c["subject"]), "subject": subj,
                     "candidates": cands[:120], "truncated": len(cands) > 120})
 
 
 _ADD_DATE = re.compile(r"(\d{4})\s*(?:년\s*|\.\s*|-)(\d{1,2})\s*(?:월\s*|\.\s*|-)(\d{1,2})\s*(?:일|\.)?\s*(?:부터|에)\s*시행")   # 2027. 3. 1. · 2027-03-01
 
 
-def _addenda_date_issues(addenda: str, today=None) -> list:
+def _addenda_date_issues(addenda: str, today=None, past: bool = True) -> list:
     """제·개정안 부칙의 시행일 점검(사람이 자주 틀리는 곳): 달력에 없는 날짜는 오류, 이미 지난 날짜는 소급 적용인지 확인.
     경과조치의 “…까지 존치” 같은 날짜는 보지 않는다 — “…부터 시행” 앞의 날짜만."""
     import datetime as _dt
@@ -2233,7 +2299,7 @@ def _addenda_date_issues(addenda: str, today=None) -> list:
             out.append({"level": "error", "code": "addate", "no": "", "msg": f"부칙의 시행일 “{shown}”은 달력에 없는 날짜입니다.",
                         "fix": "날짜를 확인하세요."})
             continue
-        if day < today:
+        if past and day < today:
             out.append({"level": "warn", "code": "addate", "no": "",
                         "msg": f"부칙의 시행일 “{shown}”이 이미 지났습니다. 소급 적용하려는 것이 아니면 앞으로의 날짜나 “발령한 날”로 고치세요.",
                         "fix": "시행일을 앞으로의 날짜로"})
@@ -2277,7 +2343,8 @@ def ra_lint():
     # 개정안 본문에는 별표·서식이 따라오지 않으므로 비교할 때는 원 내규의 것을 쓴다(“해결됨” 오표시 방지)
     iss = lint_articles(p["articles"], add, p["appendix"] or (base["appendix"] if base else ""), b.get("title", ""),
                         draft_base={a["no"]: a["body"] for a in base["articles"]} if base else {})
-    iss = (_addenda_date_issues(add) if new_add else []) + iss     # 새로 쓰는 부칙만: 없는 날짜·이미 지난 시행일
+    # 없는 날짜는 언제나 오류, 이미 지난 시행일은 새로 쓰는 부칙만(본문에 딸린 옛 부칙은 지난 날짜가 당연하다)
+    iss = _addenda_date_issues(add, past=new_add) + iss
     if not p["articles"]:
         iss.insert(0, {"level": "error", "code": "noart", "no": "",
                        "msg": "“제1조(목적)” 형식의 조문을 찾지 못했습니다.", "fix": ""})
@@ -2836,7 +2903,7 @@ def replace_term(text: str, old: str, new: str, whole: bool = True):
         # 낱말 단위(whole)일 때 짧은 용어(3자 이하)는 뒤에 한글이 바로 붙으면 다른 낱말로 본다(“이사”→“이사장”·“이사회” 제외).
         # 긴 명칭(“기획운영본부장”의 “기획운영본부”)은 파생어까지 바꾼다.
         if (whole and len(old) <= 3 and not part and after and "가" <= after <= "힣"
-                and not _NEUTRAL_JOSA.match(text, m.end())):
+                and not _NEUTRAL_JOSA.match(text, m.end()) and not re.match(r"인(?![가-힣])", text[m.end():])):   # 이사인 경우·원장인 때
             continue
         if part and after and "가" <= after <= "힣":
             # “와의·과는·로부터·으로서”처럼 조사가 겹친 경우만 조사로 보고 고친다(“이사이며”의 “이”는 그대로)
@@ -2846,7 +2913,9 @@ def replace_term(text: str, old: str, new: str, whole: bool = True):
             # 겹친 조사와 서술격 조사(“이사이며”·“부서이고”)만 받는다.
             rest = text[m.end():]
             # 서술격 조사 “이다”의 활용: 이사이며·이사이고 / 이사이라는·이사라는·이사이란·이사이거나·이사이라도
-            cop_i = part == "이" and re.match(r"(?:며|고|다|면|나|므로|지만|어야|어서|었|란|라(?:는|도|면|고|서|야)?|거나|든지|든가|어도)(?![가-힣])", rest)
+            # 이사이자·이사이면서·이사이던·이사이니·이사이지 아니한·이사이기·이사이었던(“었” 뒤는 어미가 무엇이든)
+            cop_i = part == "이" and re.match(r"(?:(?:며|고|다|면서|면|나|므로|지만|어야|어서|란|라(?:는|도|면|고|서|야)?|거나|든지|든가|어도"
+                                             r"|자|던|니|지|기)(?![가-힣])|었)", rest)
             cop_ra = part in ("이라", "라") and re.match(r"(?:는|도|면|고|서|야|며|든지|든가)(?![가-힣])", rest)
             if whole and len(old) <= 3 and not stacked and not cop_i and not cop_ra:
                 continue
@@ -3521,7 +3590,7 @@ def _cf_clauses(r: dict) -> list:
                 continue
             parts, last = [], 0
             for m in ms:
-                parts += [cl[last:m.start()], "#" + ("%" if (m.group(2) or "").strip() in ("%", "퍼센트") else re.sub(r"\s|만|천|(?<=주)일", "", m.group(2) or "분의"))]
+                parts += [cl[last:m.start()], "#" + ("%" if (m.group(2) or "").strip() in ("%", "퍼센트") else "원" if m.group(5) else re.sub(r"\s|만|천|(?<=주)일", "", m.group(2) or "분의"))]
                 last = m.end()
             parts.append(cl[last:])
             tpl = re.sub(r"^[①-⑳\d]+\.?|[\s「」『』“”\"'·ㆍ･,()（）※\-]", "", "".join(parts))

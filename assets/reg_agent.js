@@ -284,8 +284,8 @@ function raParse(text){
     const mc=ln.match(/^제\s*\d+\s*(장|절|관|편)\s*\S.{0,38}$/);
     if(mc && !/[.。]$/.test(ln) && !/^제\s*\d+\s*조/.test(ln)){ chap=ln; chapters.push(ln); return; }
     const m=ln.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]([^)）]{0,60})[)）])?\s*(.*)$/);
-    if(m && (m[3]!=null || /^삭제/.test(m[4]||'')) && !(m[3]!=null && /^(?:에|의|을|를|과|와|로|으로|및|또는|에서|에도|에는)(?=\s|$|[,.])/.test(m[4]||''))){   // “제3조(정의)에 따른…”은 본문
-      cur={no:m[1]+(m[2]?'의'+m[2]:''), title:(m[3]||'').trim(), body:(m[4]||'').trim(), chapter:chap, deleted:/^[<＜〔\[]?\s*삭제\s*(?:[<＜〔\[(（][^)）>＞〕\]]{0,40}[)）>＞〕\]]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$/.test(m[4]||'')};
+    if(m && (m[3]!=null || /^[<＜〔\[]?\s*삭\s*제/.test(m[4]||'')) && !(m[3]!=null && /^(?:에|의|을|를|과|와|로|으로|및|또는|에서|에도|에는)(?=\s|$|[,.])/.test(m[4]||''))){   // “제3조(정의)에 따른…”은 본문
+      cur={no:m[1]+(m[2]?'의'+m[2]:''), title:(m[3]||'').trim(), body:(m[4]||'').trim(), chapter:chap, deleted:/^[<＜〔\[]?\s*삭\s*제\s*(?:[<＜〔\[(（][^)）>＞〕\]]{0,40}[)）>＞〕\]]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$/.test(m[4]||'')};
       if(cur.deleted) cur.body='';
       out.push(cur); return;
     }
@@ -1494,7 +1494,9 @@ function raRepJosa(text, a, b){
     '이나':['이나','나'],'나':['이나','나'],'이며':['이며','며'],'며':['이며','며'],'이란':['이란','란'],'란':['이란','란'],'이라':['이라','라'],'라':['이라','라']};
   const esc=a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   let n=0;
-  const out=src.replace(new RegExp(`(^|[^가-힣])${esc}(${RA_JOSA_ALT})?(?=[^가-힣]|$)`,'g'),(all,pre,j)=>{ n++;
+  // 수로 시작하면 앞이 수·소수점이 아니어야(“15일”·“2.5시간” 속의 “5일”·“5시간”), 수로 끝나면 뒤가 수가 아니어야 한다
+  const pre0=/^\d/.test(a)?'[^가-힣0-9.]':'[^가-힣]', post0=/\d$/.test(a)?'(?!\\d)':'';
+  const out=src.replace(new RegExp(`(^|${pre0})${esc}${post0}(${RA_JOSA_ALT})?(?=[^가-힣]|$)`,'g'),(all,pre,j)=>{ n++;
     if(!j) return pre+b;
     if(!P[j]) return pre+b+j;                                         // 의·에·에서·도·까지… 받침과 상관없는 조사
     if(j==='으로'||j==='로') return pre+b+raRo(b);                     // 숫자·괄호 끝도 개정 문장과 같은 받침 규칙(30000으로·5로)
@@ -2153,6 +2155,14 @@ function raSubst(o, n){
   if(!(rO>l&&sp(o[rO-1]))) while(rO<o.length&&!sp(o[rO])&&!stop(o,rO)&&!/[(（]/.test(o[rO])){ rO++; rN++; }   // 괄호 앞에서도 멈춘다(“원장(부원장을 포함한다)” → “원장”)   // 어절 끝까지(쉼표·마침표 앞) — 이미 어절 경계면 그대로(“예산의 범위에서 ”를 삭제)
   // “2분의 1”처럼 ‘의’ 뒤에 수가 오면 그 수까지
   if(/의$/.test(o.slice(l,rO))&&/^\s\d/.test(o.slice(rO))){ let e=rO+1; while(e<o.length&&!sp(o[e])&&!stop(o,e)) e++; rN+=e-rO; rO=e; }
+  // 띄어쓰기가 사라진 글(PDF “2분의 1을지급하며숙소이용”)에서 바뀐 것이 수면 수와 단위까지만(“2분의 1”·“3만원”)
+  if(/^\d/.test(o[l]||'')){
+    const NU=/^\d[\d,]*(?:\.\d+)?(?:\s?분의\s?\d+(?:\.\d+)?|\s?(?:만\s?\d*\s?천?\s?원|천\s?원|원|개월|시간|퍼센트|호봉|일|월|년|분|%|배|명|회|주|세|개|건|급|점))?/;
+    const bk=o.slice(0,l).match(/\d[\d,]*(?:\.\d+)?\s?분의\s$/), l2=bk?l-bk[0].length:l;   // “10분의 6”의 6이 바뀌면 분모부터
+    const mo=o.slice(l2).match(NU), mn=n.slice(l2).match(NU);
+    if(mo&&mn){ const eO=l2+mo[0].length, eN=l2+mn[0].length;
+      if(rO-eO>=3&&/[^\d,.\s]/.test(mo[0])&&/[가-힣]/.test(o[eO]||'')&&eO>=o.length-s&&eN>=n.length-s&&o.slice(eO)===n.slice(eN)&&o.indexOf(mo[0])===l2){ l=l2; rO=eO; rN=eN; } }
+  }
   // 공통 조사는 따옴표 밖으로 뺀다: “3만원”을 → “5만원”으로
   const JS=/(으로|에서|에게|까지|부터|이나|이며|이고|과|와|을|를|이|가|은|는|에|로|도|만)$/;   // ‘의’는 빼지 않는다(“2분의 1”)
   // 받침에 따라 모양이 바뀌는 조사(이↔가·을↔를)는 모양이 같을 때만 따옴표 밖으로 뺀다 — 다르면 “입주기업이”를 “신규위원회가”로 처럼 조사까지 쓴다
@@ -2195,7 +2205,8 @@ function raSubstAll(o, n){
   if(ja&&ja===jb&&a.length-ja.length>=2&&b.length-jb.length>=1&&!/(하|되|있|없|않|같|한|된|할|될)$/.test(a.slice(0,-ja.length))){ a=a.slice(0,-ja.length); b=b.slice(0,-jb.length); }
   if(a.length<2||!b||a===b||/[“”‘’]/.test(a+b)) return null;
   const k=o.split(a).length-1; if(k<2) return null;
-  let i=-1; while((i=o.indexOf(a,i+1))>=0) if(/[가-힣]/.test(o[i-1]||'')) return null;   // 다른 낱말 속(“부원장”의 “원장”)에도 나오면 짚지 않는다
+  // 다른 낱말·수 속(“부원장”의 “원장”, “15일”의 “5일”, “BA등급”의 “A등급”)에도 나오면 짚지 않는다
+  let i=-1; while((i=o.indexOf(a,i+1))>=0) if(/[가-힣0-9A-Za-z.]/.test(o[i-1]||'')||(/\d$/.test(a)&&/\d/.test(o[i+a.length]||''))) return null;
   return o.split(a).join(b)===n?{a, b, k}:null;
 }
 // 항·호를 중간에 끼워 넣어 뒤 번호가 밀린 경우(다른 내용은 그대로) → 법제 문형

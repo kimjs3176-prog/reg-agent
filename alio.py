@@ -361,7 +361,80 @@ def pdf_reflow(text: str) -> str:
                 ln = ln + (" " if ln.endswith(",") else "") + out[i]
         merged.append(ln)
         i += 1
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(merged)).strip()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(pdf_join_lines(merged))).strip()
+
+
+# 줄 머리에 오면 새 구조 단위(조·항·호·목·부칙·별표·장절)다 — 이런 줄은 앞 줄에 잇지 않는다
+_UNIT_START = re.compile(
+    r"^(?:제\s*\d+\s*조(?:\s*의\s*\d+)?\s*(?:[(（]|[<＜\[［〔(（]?\s*삭\s*제|$)"     # 제N조(제목) · 제N조 삭 제 · 제N조
+    r"|[①-⑳]|\d{1,2}\.(?!\d)|[가-하]\.(?:\s|$)"                                     # 항 · 호 · 목
+    r"|[<＜【〔\[［]?\s*부\s*칙|[\[［〔【<＜]\s*별\s*[표지]|제\s*\d+\s*[장절관편](?:\s|$)"
+    r"|※)")
+# 앞 줄이 이렇게 끝나면 글(문장·개정 표기)이 끝난 것이다 — 다음 줄을 잇지 않는다
+_LINE_END = re.compile(r"(?:[.。:：;]|삭\s*제|[>＞〉]|\d\.?\s*[)）\]］】〕])$")
+# 닫는 괄호 바로 뒤에 붙는 조사(“…라한다)↵의업무로” → “…라한다)의업무로”)
+_JOSA_HEAD = re.compile(r"^(?:이(?=[가-힣])|의|을|를|가|은|는|에|과|와|로|으로|라|란|까지|부터|보다)")
+_APPX_HEAD = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지]")
+_APPX_CITE = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지][^\]］〕】>＞\n]{0,30}[\]］〕】>＞]\s*(?:을|를|에서|에|과|와|의|은|는|이|가|및|으로|로)(?![가-힣])")
+
+
+def pdf_join_lines(lines: list) -> list:
+    """PDF 줄 폭에서 끊긴 글을 잇는다(pdf_reflow 의 마지막 단계, 다시 돌려도 그대로).
+    앞 줄이 문장·개정 표기로 끝나지 않았고 다음 줄이 새 구조 단위(조·항·호·목·부칙·별표·장절)로 시작하지 않으면 잇는다.
+    쉼표나 닫는 괄호 뒤에서 끊겼으면 한 칸 띄우고, 그 밖에는 낱말 중간에서 끊긴 것으로 보고 붙인다
+    (PDF 에서 사라진 낱말 사이 띄어쓰기는 되살리지 않는다). 별표·별지부터는 표가 많아 손대지 않는다.
+    쪽 머리(“취업규칙↵401-↵2”)는 뺀다."""
+    lines = [ln.strip() for ln in lines]
+    title = next((ln for ln in lines if ln), "")
+    # 쪽 머리: 문서 제목 줄 + “401-” + 쪽 번호(다음 글에 붙어 나오기도 한다: “63. 제2호” = 6쪽 + “3. 제2호”)
+    if title and len(title) <= 40 and not _UNIT_START.match(title):
+        out, page, i, first = [], 1, 0, True
+        while i < len(lines):
+            ln = lines[i]
+            if ln == title and not first and i + 1 < len(lines) and re.fullmatch(r"\d{1,5}\s*[-–]", lines[i + 1]):
+                page += 1
+                i += 2
+                if i < len(lines) and lines[i].startswith(str(page)):
+                    rest = lines[i][len(str(page)):].strip()
+                    if rest:
+                        lines[i] = rest
+                    else:
+                        i += 1
+                continue
+            if ln == title:
+                first = False
+            out.append(ln)
+            i += 1
+        lines = out
+    lines = [re.sub(r"(?<![가-힣])삭\s+제(?![가-힣])", "삭제", ln) for ln in lines]            # “② 삭 제” → “② 삭제”
+    # 날짜 둘이 붙은 개정 표기(“2008.12.29.2012.12.10”) → 쉼표로 가른다
+    lines = [re.sub(r"(?<!\d)((?:19|20)\d{2}\.\d{1,2}\.\d{1,2}\.?)(?=(?:19|20)\d{2}\.\d{1,2}\.\d{1,2})", r"\1, ", ln) for ln in lines]
+    out, last_ho, appx = [], 0, False
+    for k, ln in enumerate(lines):
+        nxt = lines[k + 1] if k + 1 < len(lines) else ""
+        if re.match(r"^(?:제\s*\d+\s*조|[①-⑳])", ln):
+            last_ho = 0
+        m = re.fullmatch(r"(\d{1,2})\.(\d{1,3})", ln)
+        if m and int(m.group(1)) in (1, last_ho + 1) and re.match(r"[가-힣]", nxt):
+            ln = f"{m.group(1)}. {m.group(2)}"                    # 호 번호 + 끊긴 수(“2.2↵명이상” = “2. 2명이상”)
+        mh = re.match(r"^(\d{1,2})\.(?!\d)", ln)
+        if mh:
+            last_ho = int(mh.group(1))
+        if not appx and _APPX_HEAD.match(ln) and not _APPX_CITE.match(ln) and out:
+            appx = True
+        prev = out[-1] if out else ""
+        if (appx or not prev or not ln or len(out) == 1 and prev == title or _UNIT_START.match(ln)
+                or _LINE_END.search(prev) and not re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev)
+                or re.match(r"^(?:[<＜【〔\[［]?\s*부\s*칙|제\s*\d+\s*[장절관편](?:\s|$))", prev)):
+            out.append(ln)
+            continue
+        if re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev) or re.search(r"[,，]$", prev) \
+                or re.search(r"(?:개정|신설|삭제)$", prev) and re.match(r"\d", ln) \
+                or re.search(r"[)）」』\]］]$", prev) and not _JOSA_HEAD.match(ln):
+            out[-1] = prev + " " + ln
+        else:
+            out[-1] = prev + ln
+    return out
 
 
 _CIRC = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
