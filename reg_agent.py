@@ -488,6 +488,9 @@ _REG_LOCK = threading.Lock()
 def _regs_key(regs):
     """파생 캐시의 열쇠: 번들 내규 목록이면 (세대, 개수), 그 밖의 목록(외부 요청의 []·임시 목록)이면 None — 공유 캐시를 쓰지 않는다.
     목록의 id 는 목록이 버려진 뒤 다른 목록에 다시 쓰일 수 있어 열쇠로 쓰지 않는다."""
+    c = _REQ_CTX.get()
+    if c and c.get("org"):                    # 이 요청만 기관 이름(기관장·약칭 등)을 바꿔 쓴다 — 그 이름으로 만든 결과를 공유 캐시에 넣지 않는다
+        return None
     cur = _REG_CACHE.get("cur")
     return (cur[1], len(regs)) if cur and cur[0] is regs else None
 

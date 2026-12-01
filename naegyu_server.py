@@ -23,7 +23,6 @@ import requests as req_lib
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 # ── 기관 설정 — 에이전트와 같은 org_config.json(ORG_CONFIG 로 다른 파일)을 읽는다 ──
@@ -207,9 +206,11 @@ def _make_session(verify: bool = True) -> req_lib.Session:
 
 # 기본 세션은 TLS 인증서를 검증한다(GitHub 토큰·Google API 키 전송에 사용).
 _SESSION = _make_session()
-# 법제처(law.go.kr)는 인증서 체인 문제가 있어 이 호출에만 검증을 끈다.
-# 민감한 토큰을 보내는 GitHub/Google 세션과 분리해 노출을 막는다.
-_LAW_SESSION = _make_session(verify=False)
+# 법제처(law.go.kr)는 중간 인증서를 보내지 않는다 — 검증을 끄지 않고 그 중간 인증서를 더한 묶음으로 검증한다(law_tls).
+# REQUESTS_CA_BUNDLE 등 환경변수가 세션 값을 덮지 않게 요청마다 verify 를 넘긴다.
+from law_tls import law_ca_bundle as _law_ca_bundle  # noqa: E402
+_LAW_CA = _law_ca_bundle()
+_LAW_SESSION = _make_session(verify=_LAW_CA)
 
 # 최근 검색어·즐겨찾기는 각 사용자 브라우저(localStorage)에만 저장한다.
 # (예전 서버 메모리 목록은 모든 사용자가 공유돼 다른 사람의 검색어가 보였으므로 제거)
@@ -250,7 +251,7 @@ def _law_get_json(params: dict, timeout=None) -> dict:
             r = _LAW_SESSION.get(
                 f"{BASE}/lawSearch.do",
                 params={**params, "OC": OC, "type": "JSON"},
-                timeout=timeout,
+                timeout=timeout, verify=_LAW_CA,
             )
             r.raise_for_status()
             return json.loads(_decode(r.content))
@@ -271,7 +272,7 @@ def _law_get_xml(endpoint: str, params: dict, timeout=None) -> ET.Element:
             r = _LAW_SESSION.get(
                 f"{BASE}/{endpoint}",
                 params={**params, "OC": OC, "type": "XML"},
-                timeout=timeout,
+                timeout=timeout, verify=_LAW_CA,
             )
             r.raise_for_status()
             text = _decode(r.content).strip().lstrip("\ufeff")
@@ -6163,7 +6164,7 @@ def debug_law_xml():
         for param in ("MST", "ID"):
             r = req_lib.get(f"{BASE}/lawService.do",
                             params={"OC": OC, "target": "law", "type": "XML", param: mst},
-                            headers=HEADERS, timeout=15, verify=False)
+                            headers=HEADERS, timeout=15, verify=_LAW_CA)
             text = _decode(r.content)
             if "없습니다" not in text:
                 return Response(text, mimetype="text/xml; charset=utf-8")

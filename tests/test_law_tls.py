@@ -34,3 +34,21 @@ def test_bundle_includes_corporate_ca(monkeypatch, tmp_path):
     corp.write_text(open(api_server._LAW_INTERMEDIATE, encoding="utf-8").read().replace("법제처", "사내"), encoding="utf-8")
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(corp))
     assert "사내" in open(api_server._law_ca_bundle(), encoding="utf-8").read()
+
+
+def test_naegyu_server_law_session_verifies_with_bundle(monkeypatch):
+    # 내규똑똑(naegyu_server)의 법제처 조회도 검증을 끄지 않고, 환경변수 묶음에 밀리지 않게 요청마다 verify 를 넘긴다
+    import requests
+    import naegyu_server as N
+    assert N._LAW_SESSION.verify == N._LAW_CA and N._LAW_CA
+    got = {}
+
+    def send(self, req, **kw):
+        got["verify"] = kw.get("verify")
+        raise requests.exceptions.ConnectionError("stop")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", certifi.where())
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    monkeypatch.setattr(N.time, "sleep", lambda s: None)
+    with pytest.raises(requests.exceptions.ConnectionError):
+        N._law_get_json({"target": "law", "query": "x"})
+    assert got["verify"] == N._LAW_CA
