@@ -155,6 +155,11 @@ globalThis.console = { log: function () {}, info: function () {}, warn: function
 """
 
 
+def _secs(t) -> str:
+    """오류 문구용 초 — 원격은 남은 시간(소수)을 넘겨받는다."""
+    return str(max(1, round(float(t))))
+
+
 def quickjs_ready() -> bool:
     try:
         import quickjs  # noqa: F401
@@ -214,7 +219,7 @@ def _run_quickjs(inp: dict, fetch=local_fetch, deadline=None, script=None, timeo
                 continue
             return {"error": "엔진이 결과를 내지 못했습니다(기다리는 작업이 없음)."}
     except TimeoutError:
-        return {"error": f"엔진이 {timeout}초 안에 끝나지 않았습니다."}
+        return {"error": f"엔진이 {_secs(timeout)}초 안에 끝나지 않았습니다. 바꿀 조문을 줄이거나 잠시 뒤 다시 요청하세요."}
     except quickjs.JSException as e:
         msg = str(e).splitlines()[0] if str(e) else "JS 오류"
         if "interrupted" in msg:
@@ -255,7 +260,7 @@ def _run_node(inp: dict, timeout=None) -> dict:
         p = subprocess.run([node, os.path.join(HERE, "engine.mjs")], input=json.dumps({**inp, "base": _base()}, ensure_ascii=False),
                            capture_output=True, text=True, timeout=timeout, encoding="utf-8")
     except subprocess.TimeoutExpired:
-        return {"error": f"엔진이 {timeout}초 안에 끝나지 않았습니다."}
+        return {"error": f"엔진이 {_secs(timeout)}초 안에 끝나지 않았습니다. 바꿀 조문을 줄이거나 잠시 뒤 다시 요청하세요."}
     try:
         return json.loads(p.stdout or "{}")
     except json.JSONDecodeError:

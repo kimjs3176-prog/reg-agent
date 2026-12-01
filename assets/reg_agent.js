@@ -318,7 +318,7 @@ function raWordDiff(a,b){
   ops.forEach(([o,x,y])=>{ if(o==='='){ L+=_e(x); R+=_e(y); } else if(o==='-') L+=/^\s+$/.test(x)?_e(x):`<u class="ra-d">${_e(x)}</u>`; else R+=/^\s+$/.test(y)?_e(y):`<u class="ra-i">${_e(y)}</u>`; });
   return [L.replace(/<\/u>(\s*)<u class="ra-d">/g,'$1').replace(/<\/u>(\s*)<u class="ra-i">/g,'$1'), R.replace(/<\/u>(\s*)<u class="ra-i">/g,'$1').replace(/<\/u>(\s*)<u class="ra-d">/g,'$1')];
 }
-function raPrefix(line){ const m=String(line).match(/^(제\s*\d+\s*조(?:의\s*\d+)?\s*(?:\([^)]*\))?\s*)?([①-⑳]\s*)?(\d{1,2}\.\s*|[가-하]\.\s*)?/); return (m&&m[0])||''; }
+function raPrefix(line){ const m=String(line).match(/^(제\s*\d+\s*조(?:의\s*\d+)?\s*(?:\([^)]*\))?\s*)?([①-⑳㉑-㉟㊱-㊿]\s*)?(\d{1,2}\.\s*|[가-하]\.\s*)?/); return (m&&m[0])||''; }
 // 바뀐 줄 묶음에서 현행 줄과 개정 줄을 짝짓는다. 줄 수가 같으면 차례대로,
 // 다르면(항 신설·삭제로 번호가 밀린 경우) 항·호 기호를 뺀 낱말이 가장 많이 겹치는 줄끼리 순서를 지켜 짝짓는다
 function raPairLines(dels, ins){
@@ -916,7 +916,7 @@ function raEnactSrcNote(){
 function raDraftMap(text){
   const p=raParse(text); if(!p.articles.length) return '';
   const groups=[]; p.articles.forEach(a=>{ const c=a.chapter||''; let g=groups[groups.length-1]; if(!g||g.c!==c){ g={c,arts:[]}; groups.push(g); } g.arts.push(a); });
-  const nh=p.articles.reduce((s,a)=>s+((String(a.body).match(/[①-⑳]/g)||[]).length||1),0);
+  const nh=p.articles.reduce((s,a)=>s+((String(a.body).match(/[①-⑳㉑-㉟㊱-㊿]/g)||[]).length||1),0);
   return `<div class="ra-map"><div class="ra-map-s"><span><b>${p.articles.length}</b>개 조</span>${p.chapters.length?`<span><b>${p.chapters.length}</b>개 장</span>`:''}<span><b>${nh}</b>개 항</span></div>`+
     groups.map(g=>`<div class="ra-map-g">${g.c?`<div class="ra-map-c">${_e(g.c)}</div>`:''}<div class="ra-map-a">`+
       g.arts.map(a=>`<span class="ra-map-i${a.deleted?' del':''}" title="${_e(raArtText(a).slice(0,240))}"><b>${_e(raLbl(a.no).replace(/^제|조/g,''))}</b>${_e(a.title||'삭제')}</span>`).join('')+`</div></div>`).join('')+`</div>`;
@@ -1024,7 +1024,7 @@ function raQtyDiff(o,n){
 }
 function raTransItems(){
   return raEffChanges().filter(c=>c.type!=='insert').map(c=>{ const o=raOld(c.no); if(!o) return null;
-    if(c.type==='delete') return {no:c.no, txt:'조문 삭제'};
+    if(c.type==='delete'||raEmptied(o,c)) return {no:c.no, txt:'조문 삭제'};   // 본문을 비운 조도 삭제(개정문과 같게)
     // 현행에 있던 항·호만 견준다(새로 덧붙인 항은 ‘종전 규정’이 없으므로 경과조치 대상이 아니다)
     const O=raUnits(o.body), N=new Map(raUnits(c.body).map(u=>[raUKey(u),u])), from=[], to=[];
     O.forEach(u=>{ const v=N.get(raUKey(u)); const d=raQtyDiff(raUBody(u), v?raUBody(v):''); if(d){ from.push(...d.from); to.push(...d.to); } });
@@ -1045,9 +1045,9 @@ function raTransAdd(){
   let cur=String(A.addenda||'').trim();
   if(!cur) cur=`제1조(시행일) 이 ${kind}${j} ${raLawDate(A.effective)||raEffDefault(kind)}부터 시행한다.`;
   else if(!/^제\s*\d+\s*조\s*\(/m.test(cur)){                     // 한 문장·①② 부칙을 조 형식으로
-    const body=cur.replace(/^\s*부\s*칙\s*/,''), items=body.split(/(?=^\s*[①-⑳])/m).map(x=>x.trim()).filter(Boolean);
-    cur=items.length>1&&/^[①-⑳]/.test(items[0])
-      ?items.map((x,i)=>{ x=x.replace(/^[①-⑳]\s*/,''); return `제${i+1}조${/^\(/.test(x)?'':i?' ':'(시행일) '}${x}`; }).join('\n')
+    const body=cur.replace(/^\s*부\s*칙\s*/,''), items=body.split(/(?=^\s*[①-⑳㉑-㉟㊱-㊿])/m).map(x=>x.trim()).filter(Boolean);
+    cur=items.length>1&&/^[①-⑳㉑-㉟㊱-㊿]/.test(items[0])
+      ?items.map((x,i)=>{ x=x.replace(/^[①-⑳㉑-㉟㊱-㊿]\s*/,''); return `제${i+1}조${/^\(/.test(x)?'':i?' ':'(시행일) '}${x}`; }).join('\n')
       :`제1조(시행일) ${body.replace(/^[①]\s*(?:\(시행일\)\s*)?/,'')}`;
   }
   // 조 머리(“제N조(”)만 세고 가장 큰 번호 다음으로 — “제5조는 …”처럼 줄 첫머리 인용은 세지 않는다
@@ -1778,7 +1778,7 @@ function raCmpRows(){
   const A=RA.amend;
   const rows=raEffAll().map(c=>{
     const o=c.type==='insert'?null:raOld(c.no);
-    const n=c.type==='delete'?{type:'delete',no:c.no}:{no:c.nno||c.no,title:c.title,body:c.body};
+    const n=c.type==='delete'||raEmptied(o,c)?{type:'delete',no:c.no}:{no:c.nno||c.no,title:c.title,body:c.body};   // 본문을 비운 조는 개정문처럼 삭제로
     return raCmpCell(o, n, A.abbr);
   });
   raEffAppx().forEach(x=>rows.push(raCmpCellX(raOldX(x.id), x, A.abbr)));
@@ -2230,8 +2230,11 @@ function raShiftInsert(L, O, N){
     const sh=map.filter(([o,n])=>o!==n).sort((x,y)=>y[0]-x[0]).map(([o,n],i)=>`${i?'':par}${own(o)}${raEul(own(o))} ${own(n)}${raRo(own(n))}`);
     const nm=ins.map(x=>own(x.n)), nms=nm.length<2?nm[0]:nm.slice(0,-1).join('·')+' 및 '+nm[nm.length-1];
     // 번호가 밀린 항·호를 같은 조(항)가 옛 번호로 인용하면 알린다(“제2항에 따른” — 제2항은 이제 제3항)
-    const moved=new Map(map.filter(([o,n])=>o!==n)), warns=[], re=lv==='h'?/(제\s*\d+\s*조(?:\s*의\s*\d+)?\s*)?제\s*(\d+)\s*항/g:/(제\s*\d+\s*[조항](?:\s*의\s*\d+)?\s*)?제\s*(\d+)\s*호/g;
-    N.forEach(u=>{ if(lv==='ho'&&u.h!==h) return; for(const m of u.text.matchAll(re)){ const k=+m[2]; if(m[1]||!moved.has(k)) continue;
+    const moved=new Map(map.filter(([o,n])=>o!==n)), warns=[], re=lv==='h'?/(제\s*\d+\s*조(?:\s*의\s*\d+)?\s*)?제\s*(\d+)\s*항/g:/(제\s*\d+\s*조(?:\s*의\s*\d+)?\s*)?(?:제\s*(\d+)\s*항\s*)?제\s*(\d+)\s*호/g;
+    N.forEach(u=>{ if(lv==='ho'&&u.h!==h) return; for(const m of u.text.matchAll(re)){ const k=+(lv==='h'?m[2]:m[3]);
+      if(m[1]&&m[1].replace(/\s+/g,'')!==L) continue;                                     // 다른 조 인용은 빼고(같은 조를 “제5조제2항”으로 적은 것은 넣는다)
+      if(lv==='ho'&&m[2]!=null&&+m[2]!==h) continue;                                       // “제1항제2호”는 같은 항일 때만
+      if(!moved.has(k)) continue;
       const w=`${par}: ${own(k)}${raJosa(own(k),['이','가'])} ${own(moved.get(k))}${raRo(own(moved.get(k)))} 밀렸는데 “${m[0]}” 인용이 그대로입니다. 새 번호로 고칠지 확인하세요.`; if(!warns.includes(w)) warns.push(w); } });
     return {head:`${sh.join(', ')} 하고, ${same}에 ${nms}${raEul(nms)} ${ins.length>1?'각각 ':''}다음과 같이 신설한다.`, lines:ins.flatMap(x=>x.text.split('\n')), warns};
   }
@@ -2269,7 +2272,9 @@ function raAmendSentences(oldA, ch){
   const DEL=/^[<＜〔\[]?\s*삭\s*제\s*(?:[<＜(（][^>＞)）]{0,30}[>＞)）])?\s*[>＞〕\]]?\s*$/;
   const subs=[], delU=[]; let bodyWhole=false;         // [{lbl, a, b, ord}] 같은 a→b는 “각각”으로 묶는다
   const ws=t=>t.replace(/\s+/g,' ').trim();                         // 띄어쓰기만 다른 단위는 고치지 않은 것으로 본다(raChanged 와 같게)
-  O.forEach((u,i)=>{ const v=nk.get(raUKey(u)); if(!v||ws(v.text)===ws(u.text)) return;
+  const isDel=u=>!!u&&u.lv!=='b'&&RA_DELMARK.test(u.text.trim());   // 이미 “② 삭제 <2020. 1. 1.>”인 항·호
+  const stale=u=>{ const v=nk.get(raUKey(u)); return isDel(u)&&(!v||isDel(v)); };   // 그 줄을 지우거나 표기만 바꾼 것 — 다시 “삭제한다”고 쓰지 않는다
+  O.forEach((u,i)=>{ const v=nk.get(raUKey(u)); if(!v||ws(v.text)===ws(u.text)||stale(u)) return;
     const lbl=raULbl(ch.no,u,O), ob=raUBody(u), nb=raUBody(v);
     if(u.lv!=='b'&&DEL.test(nb.trim())){ const l2=lbl.replace(/ 각 [호목] 외의 부분$/,''); add(`${l2}${raEul(l2)} 삭제한다.`,null,i); delU.push(u); return; }   // 항·호를 “삭제”로 바꿈
     const d=ob.search(/(^|\s)다만[,，]/), dn=nb.search(/(^|\s)다만[,，]/);
@@ -2291,7 +2296,7 @@ function raAmendSentences(oldA, ch){
     add(g.b?`${join(g.lbls)} 중 “${A.trim()}”${raEul(A)} ${each}“${B}”${raRo(B)} 한다.`:`${join(g.lbls)} 중 “${A.trimStart()}”${raEul(A)} 삭제한다.`, null, g.ord); });
   const under=(u,p)=>p!==u&&((p.lv==='h'&&u.lv!=='h'&&u.h===p.h)||(p.lv==='ho'&&u.lv==='mk'&&u.h===p.h&&u.ho===p.ho));
   const sub=u=>removed.some(p=>under(u,p))||delU.some(p=>under(u,p));   // 지우거나 “삭제”로 바꾼 항·호 아래 단위는 함께 지워진 것이라 따로 쓰지도 세지도 않는다
-  removed.filter(u=>!sub(u))
+  removed.filter(u=>!sub(u)&&!stale(u))
     .forEach(u=>{ const lbl=raULbl(ch.no,u,O).replace(/ 각 [호목] 외의 부분$/,''); add(`${lbl}${raEul(lbl)} 삭제한다.`,null,O.indexOf(u)); });
   // 덧붙인 단위: 부모별로 묶어 “같은 조에 제4항 및 제5항을 각각 다음과 같이 신설한다.”
   const par=u=>u.lv==='h'?L:u.lv==='ho'?(L+(u.h?`제${u.h}항`:'')):(L+(u.h?`제${u.h}항`:'')+`제${u.ho}호`);
@@ -2301,7 +2306,7 @@ function raAmendSentences(oldA, ch){
     add(`${g.p}에 ${nm}${raEul(nm)} ${g.us.length>1?'각각 ':''}다음과 같이 신설한다.`, g.us.flatMap(u=>u.text.split('\n')), O.length+N.indexOf(g.us[0])); });
   S.sort((x,y)=>x.ord-y.ord);
   if(!S.length) return {head:'', lines:[]};
-  const touched=O.filter(u=>{ const v=nk.get(raUKey(u)); return (!v||ws(v.text)!==ws(u.text))&&!(!v&&delU.some(p=>under(u,p))); }).length;   // 고치거나 지운 현행 단위(“삭제”로 바꾼 항의 호는 빼고)
+  const touched=O.filter(u=>{ const v=nk.get(raUKey(u)); return (!v||ws(v.text)!==ws(u.text))&&!stale(u)&&!(!v&&delU.some(p=>under(u,p))); }).length;   // 고치거나 지운 현행 단위(“삭제”로 바꾼 항의 호는 빼고)
   if(S.length>4 || (O.length>2 && S.length>1 && touched>=Math.ceil(O.length*0.6))) return whole();
   // 한 문장으로 잇기: “…하고, 같은 조 제3항 중 …”
   const hangOf=t=>(t.match(new RegExp('^'+L+'(제\\d+항)'))||[])[1]||'';
@@ -2318,7 +2323,7 @@ function raAmendSentences(oldA, ch){
 // raAmendSentences·raDocLaw 가 쓰는 문형만 읽는다. 못 읽는 문장은 errors 에 남긴다
 // ══════════════════════════════════════════════════════════════════════════
 const RA_UMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.\s|[가-하]\.\s)/;
-const RA_DELMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.|[가-하]\.)\s*삭제(?:\s*[<＜(（〔\[][^>＞)）〕\]]{0,30}[>＞)）〕\]])?$/;   // “3. 삭제”·“③ 삭제 <2026. 1. 1.>”
+const RA_DELMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.|[가-하]\.)\s*삭\s*제(?:\s*[<＜(（〔\[][^>＞)）〕\]]{0,30}[>＞)）〕\]])?$/;   // “3. 삭제”·“② 삭 제”·“③ 삭제 <2026. 1. 1.>”
 // 머리 문장을 낱 문장으로: “…하고, 같은 조 …” / “…하며, …” — 따옴표 안은 자르지 않는다
 function raRtSplit(head){
   const out=[]; let dq=0, buf='';
@@ -2402,7 +2407,8 @@ function raApplyAmend(arts, text, appendix){
       const mNo=s.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?/); if(mNo){ L=`제${mNo[1]}조`+(mNo[2]?`의${mNo[2]}`:''); }
       let mm;
       // 1) 제목
-      if((mm=s.match(/^(제\S*?조(?:의\d+)?)의 제목 “(.*?)”(?:을|를) “(.*?)”(?:으로|로) 한다$/))){ const a=findA(mm[1]); if(!a){ errors.push(s); return; } a.title=dq(mm[3]); return; }
+      if((mm=s.match(/^(제\S*?조(?:의\d+)?)의 제목 “(.*?)”(?:을|를) “(.*?)”(?:으로|로) 한다$/))){ const a=findA(mm[1]); if(!a){ errors.push(s); return; }
+        a.title=String(a.title||'').trim()===mm[2]?mm[3]:dq(mm[3]); return; }   // 현행 제목이 작은따옴표 그대로면 작은따옴표로(큰따옴표를 바꿔 적은 것일 때만 되돌린다 — subst 와 같게)
       // 2) 번호 밀기: “제5조제4항을 제5항으로, 제3항을 제4항으로”
       if((mm=s.match(/^(제\S*?조(?:의\d+)?(?:제\d+항)?)(제\d+[항호])(?:을|를) (제\d+[항호])(?:으로|로)((?:, 제\d+[항호](?:을|를) 제\d+[항호](?:으로|로))*)(?: 한다)?$/))){
         const base=raRtLabel(mm[1]); const a=base&&findA(base.no); if(!a){ errors.push(s); return; }
@@ -2471,7 +2477,7 @@ function raRtNorm(a){
   const D=RA_DELMARK;
   for(let i=us.length-1;i>=0;i--){ const u=us[i], nx=us[i+1];       // 조 끝의 항, 각 항 끝의 호(다음 항이 이어져도)
     if(us.length>1&&D.test(u.t)&&(u.lv==='ho'?!nx||(nx.lv!=='ho'&&nx.lv!=='mk'):!nx)) us.splice(i,1); }
-  us.forEach(u=>{ if(D.test(u.t)) u.t=u.t.replace(/\s*[<＜(（〔\[][^>＞)）〕\]]{0,30}[>＞)）〕\]]$/,''); });   // 가운데 “② 삭제 <2024. 1. 1.>”의 날짜 표기는 개정문이 쓰지 않는 편집 표기 — “② 삭제”와 같게 본다
+  us.forEach(u=>{ if(D.test(u.t)) u.t=u.t.replace(/\s*[<＜(（〔\[][^>＞)）〕\]]{0,30}[>＞)）〕\]]$/,'').replace(/\s*삭\s*제$/,' 삭제'); });   // 가운데 “② 삭제 <2024. 1. 1.>”의 날짜 표기는 개정문이 쓰지 않는 편집 표기 — “② 삭제”와 같게 본다
   return n(a.title)+'|'+us.map(u=>u.t).join('\n');
 }
 // 지금 수정안으로 만든 개정문을 현행에 적용해 수정안과 견준다 → {ok, n, nx, diffs:[{no, exp, got}], errors}
@@ -2802,7 +2808,7 @@ function raSubNeeds(mode){ const a=(RA.proc&&RA.proc.ans)||{}; const y=k=>a[k]==
   return {answered:['minor','public','multi','impact','burden'].some(k=>a[k]), minor, notice:y('public')&&!minor, staff:!minor, agree:y('multi'), corrupt:y('impact'), regul:y('burden'), level:a.level||''}; }
 function raSubmitDefaults(mode){ const n=raSubNeeds(mode); return ['request','agenda','law',...(mode==='enact'?[]:['cmp']),'reason','opinion',...(n.regul?['regul']:[]),...(n.corrupt?['corrupt']:[]),'review'].filter(k=>RA_DOCS[mode].some(x=>x[0]===k)); }
 // 부칙 첫 문장에서 시행일만 — 공문서 본문 표기(“2027. 1. 1.”)로
-function raEffOf(c){ const t=(raAddendaLines(c.addenda)[0]||'').replace(/^(?:제\d+조\([^)]*\)|[①-⑳]\s*(?:\([^)]*\))?)\s*/,''); const m=t.match(/(?:은|는)\s+(.+?)부터\s*시행/);
+function raEffOf(c){ const t=(raAddendaLines(c.addenda)[0]||'').replace(/^(?:제\d+조\([^)]*\)|[①-⑳㉑-㉟㊱-㊿]\s*(?:\([^)]*\))?)\s*/,''); const m=t.match(/(?:은|는)\s+(.+?)부터\s*시행/);
   return (m?m[1].trim():(t||'발령한 날')).replace(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/g,(x,y,mo,d)=>`${y}. ${+mo}. ${+d}.`); }
 const RA_WD='일월화수목금토';
 function raYmdP(v){ const m=String(v||'').match(/(\d{4})-(\d{2})-(\d{2})/); return m?new Date(+m[1],+m[2]-1,+m[3]):null; }
@@ -2990,7 +2996,7 @@ function raOpinionBlocks(c, mode){
 // 규제성 조문 후보: 의무·허가·제출·제한·금지 표현 — 기관(농진원·원장·부서·위원회) 자신의 의무는 규제가 아니다
 const RA_REGUL_RE=/(하여야\s*한다|제출하여야|받아야\s*한다|허가|승인|신고|등록하여야|제한|금지|할\s*수\s*없다|아니\s*된다|의무|부담|수수료|과태료|제재|불이익)/;
 function raRegulSelf(x){ const own=[RA_ORG.org_short,RA_ORG.org_name,RA_ORG.head,RA_ORG.deputy,'기관','주무부서','부서장','부서의 장','내규관리부서','위원회','위원장','간사','감사'].filter(Boolean).map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
-  return new RegExp('^\\s*(?:[①-⑳]|\\d{1,2}\\.)?\\s*(?:'+own.join('|')+')(?:은|는|이|가)\\s').test(x); }
+  return new RegExp('^\\s*(?:[①-⑳㉑-㉟㊱-㊿]|\\d{1,2}\\.)?\\s*(?:'+own.join('|')+')(?:은|는|이|가)\\s').test(x); }
 function raRegulAuto(c){
   // 개정은 새로 쓰거나 바뀐 항·호만 본다(그대로 둔 의무 조항은 신설·강화된 규제가 아니다)
   const parts=c.mode==='enact'?c.arts.map(a=>({a, t:a.body||''})):raArr(c.changes).filter(x=>x.type!=='delete').map(ch=>{
@@ -3623,10 +3629,26 @@ async function raHealthLoad(){
   if(_raBusy.health) return; _raBusy.health=true;
   try{ await _raHealthLoad(); } finally{ _raBusy.health=false; }
 }
+// 진단 기다리기 — 서버 한도(60초)보다 조금 길게 기다리고, 넘으면 끝없이 돌지 않고 다시 시도 버튼을 보인다
+const RA_HEALTH_MS=65000, RA_HEALTH_SLOW=5;
+// 대기 문구: 5초가 지나면 걸린 시간과 “조금 더 걸립니다” 안내(처음 진단만 오래 걸리고 다음부터는 바로 열린다)
+function raHealthWaitMsg(sec, n){
+  const base=`${RA_ORG.reg_word} ${n||''}건을 진단하는 중…`;
+  return sec<RA_HEALTH_SLOW?base:`${base} ${sec}초 — 처음 진단은 조금 더 걸립니다. 다음부터는 바로 열립니다.`;
+}
+function raHealthFetch(body, ms){
+  let to=0; const late=new Promise(res=>{ to=setTimeout(()=>res({success:false,timeout:true,
+    error:'진단이 너무 오래 걸려 기다리기를 멈췄습니다. 서버가 바쁠 수 있으니 잠시 뒤 다시 시도하세요.'}), ms||RA_HEALTH_MS); });
+  return Promise.race([raPost('/api/regagent/health',body), late]).finally(()=>clearTimeout(to));
+}
+function raHealthErr(msg){ return raErr(msg)+`<div class="ra-row"><button class="svc-btn sm" onclick="raHealthLoad()">${raIc('check')}다시 시도</button></div>`; }
 async function _raHealthLoad(){
-  const H=RA.health; const box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(`${RA_ORG.reg_word} ${RA_ORG._count||''}건을 진단하는 중…`);
-  const d=await raPost('/api/regagent/health',{law_info:H.law||{}});
-  if(!d.success){ if(box) box.innerHTML=raErr(d.error||'진단 실패'); return; }
+  const H=RA.health, n=RA_ORG._count||'', t0=Date.now();
+  let box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(raHealthWaitMsg(0,n));
+  const tick=setInterval(()=>{ const el=document.querySelector('#raHealth .assist-loading span'); if(el) el.textContent=raHealthWaitMsg(Math.floor((Date.now()-t0)/1000),n); },1000);
+  let d; try{ d=await raHealthFetch({law_info:H.law||{}}); } finally{ clearInterval(tick); }
+  box=document.getElementById('raHealth');
+  if(!d.success){ if(box) box.innerHTML=raHealthErr(d.error||'진단 실패'); return; }
   _raHealth=d; _raHealthAt=Date.now(); raRerender('health');
 }
 let _raHealth=null, _raHealthAt=0;
@@ -3852,7 +3874,7 @@ function raRegsOpen(slug, view){ const S=RA.regs; view=view||'arts'; if(S.open==
 function raRegsShowArt(slug, no){ const S=RA.regs; if(S.open!==slug||S.view==='rel'){ S.open=slug; S.view='arts'; } S.art=S.art===no?'':no; _raSave(); raRegsRedraw();
   const el=document.getElementById('raRegArtBody'); if(el) el.scrollIntoView({block:'nearest',behavior:'smooth'}); }
 function raRegArtBody(r, a){
-  const body=_e(a.body||'').replace(/\n/g,'<br>').replace(/([①-⑳])/g,'<br>$1').replace(/^<br>/,'');
+  const body=_e(a.body||'').replace(/\n/g,'<br>').replace(/([①-⑳㉑-㉟㊱-㊿])/g,'<br>$1').replace(/^<br>/,'');
   const q=String(RA.regs.q||'').trim();
   return `<div class="ra-regs-ab" id="raRegArtBody"><div class="ra-regs-abh"><b>${_e(raLbl(a.no))}${a.title?`(${_e(a.title)})`:''}</b>`+
     `<button class="svc-btn sm" onclick="raRegsAmendArt('${_a(r.slug)}','${_a(r.title)}','${_a(a.no)}')">${raIc('amend')}이 조문 개정</button>`+

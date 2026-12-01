@@ -23,7 +23,6 @@ import requests as req_lib
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 # ── 기관 설정 — 에이전트와 같은 org_config.json(ORG_CONFIG 로 다른 파일)을 읽는다 ──
@@ -207,9 +206,11 @@ def _make_session(verify: bool = True) -> req_lib.Session:
 
 # 기본 세션은 TLS 인증서를 검증한다(GitHub 토큰·Google API 키 전송에 사용).
 _SESSION = _make_session()
-# 법제처(law.go.kr)는 인증서 체인 문제가 있어 이 호출에만 검증을 끈다.
-# 민감한 토큰을 보내는 GitHub/Google 세션과 분리해 노출을 막는다.
-_LAW_SESSION = _make_session(verify=False)
+# 법제처(law.go.kr)는 중간 인증서를 보내지 않는다 — 검증을 끄지 않고 그 중간 인증서를 더한 묶음으로 검증한다(law_tls).
+# REQUESTS_CA_BUNDLE 등 환경변수가 세션 값을 덮지 않게 요청마다 verify 를 넘긴다.
+from law_tls import law_ca_bundle as _law_ca_bundle  # noqa: E402
+_LAW_CA = _law_ca_bundle()
+_LAW_SESSION = _make_session(verify=_LAW_CA)
 
 # 최근 검색어·즐겨찾기는 각 사용자 브라우저(localStorage)에만 저장한다.
 # (예전 서버 메모리 목록은 모든 사용자가 공유돼 다른 사람의 검색어가 보였으므로 제거)
@@ -250,7 +251,7 @@ def _law_get_json(params: dict, timeout=None) -> dict:
             r = _LAW_SESSION.get(
                 f"{BASE}/lawSearch.do",
                 params={**params, "OC": OC, "type": "JSON"},
-                timeout=timeout,
+                timeout=timeout, verify=_LAW_CA,
             )
             r.raise_for_status()
             return json.loads(_decode(r.content))
@@ -271,7 +272,7 @@ def _law_get_xml(endpoint: str, params: dict, timeout=None) -> ET.Element:
             r = _LAW_SESSION.get(
                 f"{BASE}/{endpoint}",
                 params={**params, "OC": OC, "type": "XML"},
-                timeout=timeout,
+                timeout=timeout, verify=_LAW_CA,
             )
             r.raise_for_status()
             text = _decode(r.content).strip().lstrip("\ufeff")
@@ -5047,6 +5048,12 @@ def _att_items(reg: dict, kind: str) -> dict:
     규정만 본문 평문(_reg_annexes)으로 채운다. 항목: kind·no·ref·label·title·basis·revision·deleted·text·tables."""
     try:
         import reg_attach
+        try:
+            d = _derived_current(build=False)          # 저장 색인이 있으면 HTML 을 다시 파싱하지 않는다
+            if d is not None:
+                _derived_prime(d, reg.get("slug", ""))
+        except Exception as e:                         # noqa: BLE001
+            print(f"[derived] 별표 저장본 사용 실패: {type(e).__name__}: {e}")
         items = reg_attach.attachments(reg.get("slug", ""))[kind]
     except Exception as e:
         print(f"[annex] 별표·별지 읽기 실패: {e}")
@@ -6163,7 +6170,7 @@ def debug_law_xml():
         for param in ("MST", "ID"):
             r = req_lib.get(f"{BASE}/lawService.do",
                             params={"OC": OC, "target": "law", "type": "XML", param: mst},
-                            headers=HEADERS, timeout=15, verify=False)
+                            headers=HEADERS, timeout=15, verify=_LAW_CA)
             text = _decode(r.content)
             if "없습니다" not in text:
                 return Response(text, mimetype="text/xml; charset=utf-8")
@@ -6195,13 +6202,25 @@ _ASK_SYSTEM = (
 )
 
 
+def _build_ask_chunks(rc) -> list:
+    """조문 검색 색인 — (규정명, 조문 번호, 조문 제목, 글) 목록(상용구 조문 제외). rc 는 naegyu_chunks(또는 그 사본)."""
+    return [(c["title"], str(c["no"]), c["art_title"] or "", c["text"])
+            for c in rc.iter_chunks(max_chars=4000) if not c["boiler"]]
+
+
 def _ask_chunks() -> list:
     global _ASK_CHUNKS
     if _ASK_CHUNKS is None:
         try:
+            d = _derived_current(build=True)         # 저장해 둔 색인(규정 파일 지문이 같을 때만) — 없으면 만들고 저장
+            if d is not None and _ASK_CHUNKS is None:
+                _ASK_CHUNKS = d["chunks"]
+        except Exception as e:                       # noqa: BLE001 — 저장본을 못 쓰면 예전처럼 그 자리에서 만든다
+            print(f"[derived] 저장 색인 사용 실패: {type(e).__name__}: {e}")
+    if _ASK_CHUNKS is None:
+        try:
             import naegyu_chunks as reg_chunks
-            _ASK_CHUNKS = [(c["title"], str(c["no"]), c["art_title"] or "", c["text"])
-                           for c in reg_chunks.iter_chunks(max_chars=4000) if not c["boiler"]]
+            _ASK_CHUNKS = _build_ask_chunks(reg_chunks)
         except Exception as e:
             print(f"[ask] 조문 색인 실패: {e}")
             _ASK_CHUNKS = []
@@ -6834,31 +6853,268 @@ _LEGAL_TAIL_RE = re.compile(r"(법|령|규칙|규정|지침|요령|세칙|허가
                             r"과태료|벌칙|의무|조건|요건|대상|기간|방법|제도|계약|보상|지원)$")
 
 
+def _reg_query_tokens(reg_dir: str, man: list, rc) -> set:
+    """내규 제목·본문(text.txt, 없으면 조문 청크)의 낱말 집합 — _query_tokens 의 내규 몫(저장 색인에도 넣는다)."""
+    parts = []
+    have = set()
+    for m in man:
+        parts.append(m.get("title", ""))
+        slug = m.get("slug", "")
+        tp = os.path.join(reg_dir, slug, "text.txt")
+        if slug and os.path.exists(tp):
+            have.add(slug)
+            with open(tp, encoding="utf-8", errors="ignore") as f:
+                parts.append(f.read())
+    for ch in rc.iter_chunks():                  # text.txt 가 없는 규정은 조문 청크로 보충
+        if ch.get("slug") not in have:
+            parts.append(ch.get("text", ""))
+    return set(re.findall(r"[가-힣A-Za-z0-9]{2,}", " ".join(map(str, parts)).lower()))
+
+
+def _law_query_tokens() -> set:
+    return set(re.findall(r"[가-힣A-Za-z0-9]{2,}", " ".join(map(str, globals().get("CANDIDATE_LAWS") or [])).lower()))
+
+
 def _query_tokens() -> list:
     """내규 제목·본문 + 법령명의 낱말 목록(정렬) — 검색어 낱말이 규정 낱말의 앞부분인지 확인용."""
     if _QUERY_CORPUS["tokens"] is None:
-        parts = []
+        reg = None
         try:
-            man = _load_reg_manifest()
-            have = set()
-            for m in man:
-                parts.append(m.get("title", ""))
-                slug = m.get("slug", "")
-                tp = os.path.join(REG_DIR, slug, "text.txt")
-                if slug and os.path.exists(tp):
-                    have.add(slug)
-                    with open(tp, encoding="utf-8", errors="ignore") as f:
-                        parts.append(f.read())
-            import naegyu_chunks as _rc          # text.txt 가 없는 규정은 조문 청크로 보충
-            for ch in _rc.iter_chunks():
-                if ch.get("slug") not in have:
-                    parts.append(ch.get("text", ""))
-        except Exception as e:
-            print(f"[stats] 검색어 사전 구성 일부 실패: {e}")
-        parts.extend(globals().get("CANDIDATE_LAWS") or [])
-        toks = set(re.findall(r"[가-힣A-Za-z0-9]{2,}", " ".join(map(str, parts)).lower()))
-        _QUERY_CORPUS["tokens"] = sorted(toks)
+            d = _derived_current(build=False)    # 저장해 둔 색인이 있으면 그 낱말 사전(없으면 아래에서 만든다)
+            if d is not None:
+                reg = set(d["tokens"])
+        except Exception as e:                   # noqa: BLE001
+            print(f"[derived] 저장 낱말 사전 사용 실패: {type(e).__name__}: {e}")
+        if reg is None:
+            try:
+                import naegyu_chunks as _rc
+                reg = _reg_query_tokens(REG_DIR, _load_reg_manifest(), _rc)
+            except Exception as e:
+                print(f"[stats] 검색어 사전 구성 일부 실패: {e}")
+                reg = set()
+        _QUERY_CORPUS["tokens"] = sorted(reg | _law_query_tokens())
     return _QUERY_CORPUS["tokens"]
+
+
+# ── 저장 색인(derived) — 새 서버(콜드 스타트)마다 다시 만들던 검색 구조를 규정 폴더 옆 파일에 둔다 ─────────
+# 별표·별지 목록(reg_attach.attachments — HTML 파싱이 첫 검색 시간의 대부분), 조문 검색 색인(_ASK_CHUNKS),
+# 검색어 낱말 사전(_query_tokens 의 내규 몫). 파일은 <REG_DIR>.derived.json.gz(저장소 내규면
+# regulations.derived.json.gz, 기관이면 <기관 폴더>/regulations.derived.json.gz).
+# 지문(fingerprint) = 형식 판 + 파서 소스(naegyu_chunks·reg_attach) + 목록(manifest) + 각 규정 index.html·text.txt 내용 —
+# 하나라도 다르면 그 파일은 쓰지 않는다(낡은 색인을 주지 않음). 형식은 gzip JSON(평범한 값만).
+DERIVED_V = 1                    # _build_ask_chunks·_reg_query_tokens·저장 모양을 바꾸면 올린다
+_DERIVED_LOCK = threading.RLock()
+_DERIVED_MEMO: "OrderedDict[str, tuple]" = OrderedDict()   # REG_DIR → (목록 키, 불러온 색인|None) — 서버(프로세스) 안
+_DERIVED_MEMO_MAX = 4
+_DERIVED_CODE: dict = {}
+
+
+def derived_path(reg_dir: str) -> str:
+    """저장 색인 파일 자리 — 규정 폴더(reg_dir) 바로 옆."""
+    reg_dir = os.path.abspath(reg_dir).rstrip(os.sep)
+    return os.path.join(os.path.dirname(reg_dir), os.path.basename(reg_dir) + ".derived.json.gz")
+
+
+def _derived_manifest_path(reg_dir: str) -> str:
+    """reg_dir 의 목록 파일 — 기관 폴더면 <기관>/manifest.json, 저장소 내규면 regulations_manifest.json."""
+    reg_dir = os.path.abspath(reg_dir).rstrip(os.sep)
+    org = os.path.join(os.path.dirname(reg_dir), "manifest.json")
+    if os.path.isfile(org):
+        return org
+    return os.path.join(os.path.dirname(reg_dir), os.path.basename(reg_dir) + "_manifest.json")
+
+
+def _derived_code_hash() -> str:
+    if "h" not in _DERIVED_CODE:
+        import hashlib
+        import naegyu_chunks
+        import reg_attach
+        h = hashlib.blake2b(f"v{DERIVED_V}".encode(), digest_size=16)
+        for mod in (naegyu_chunks, reg_attach):
+            with open(mod.__file__, "rb") as f:
+                h.update(f.read())
+        _DERIVED_CODE["h"] = h.hexdigest()
+    return _DERIVED_CODE["h"]
+
+
+def _derived_slugs(man: list, chunk_man: list) -> list:
+    return sorted({m.get("slug") for m in list(man) + list(chunk_man) if m.get("slug")})
+
+
+def _derived_fingerprint(reg_dir: str, man: list, manifest_path: str, chunk_man: list) -> tuple:
+    """(지문, {slug: [index.html 크기, mtime(초)]}) — 크기·시각은 이 프로세스에서 별표 캐시 키를 맞추는 데만 쓴다."""
+    import hashlib
+    h = hashlib.blake2b(digest_size=20)
+    h.update(_derived_code_hash().encode())
+    h.update(json.dumps(man, ensure_ascii=False, sort_keys=True).encode())
+    h.update(json.dumps(chunk_man, ensure_ascii=False, sort_keys=True).encode())
+    stat = {}
+    for slug in _derived_slugs(man, chunk_man):
+        h.update(b"\0slug\0" + slug.encode())
+        for fn in ("index.html", "text.txt"):
+            fp = os.path.join(reg_dir, slug, fn)
+            try:
+                st = os.stat(fp)
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except OSError:
+                h.update(b"\0-" + fn.encode())
+                continue
+            h.update(b"\0" + fn.encode() + b"\0" + str(len(data)).encode() + b"\0")
+            h.update(data)
+            if fn == "index.html":
+                stat[slug] = [st.st_size, int(st.st_mtime)]
+    return h.hexdigest(), stat
+
+
+def _derived_build(reg_dir: str, man: list, ra, rc) -> dict:
+    """색인 만들기 — ra·rc 는 그 reg_dir 을 가리키는 reg_attach·naegyu_chunks(사본일 수 있음)."""
+    attach = {}
+    for m in man:
+        slug = m.get("slug") or ""
+        if slug and slug not in attach:
+            attach[slug] = ra.attachments(slug)
+    return {"attach": attach, "chunks": _build_ask_chunks(rc), "tokens": sorted(_reg_query_tokens(reg_dir, man, rc))}
+
+
+def _derived_read(path: str, fp: str):
+    import gzip
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        d = json.loads(gzip.decompress(raw).decode("utf-8"))
+    except (OSError, ValueError, EOFError):
+        return None
+    if not isinstance(d, dict) or d.get("v") != DERIVED_V or d.get("fp") != fp:
+        return None                              # 다른 판·낡은 규정 파일로 만든 색인 — 쓰지 않는다
+    d["chunks"] = [tuple(c) for c in d.get("chunks") or []]
+    return d
+
+
+def _derived_write(path: str, fp: str, d: dict) -> bool:
+    """원자적 쓰기(임시 파일 → os.replace). 읽기 전용 파일 시스템(Vercel 번들 등)이면 조용히 넘어간다."""
+    import gzip
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        body = {"v": DERIVED_V, "fp": fp, "at": int(time.time()),
+                "attach": d["attach"], "chunks": [list(c) for c in d["chunks"]], "tokens": d["tokens"]}
+        raw = gzip.compress(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 6)
+        with open(tmp, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def _derived_load_modules(reg_dir: str, manifest_path: str):
+    """그 reg_dir 을 가리키는 reg_attach·naegyu_chunks 사본 — 요청이 쓰는 모듈 전역(기관마다 바꿔 끼움)을 건드리지 않는다."""
+    import importlib.util
+    import naegyu_chunks
+    import reg_attach
+    out = []
+    for mod in (reg_attach, naegyu_chunks):
+        spec = importlib.util.spec_from_file_location(f"_derived_{mod.__name__}", mod.__file__)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        out.append(m)
+    ra, rc = out
+    ra.REG_DIR = reg_dir
+    rc.REG_DIR, rc.MANIFEST = reg_dir, manifest_path
+    return ra, rc
+
+
+def build_and_save_derived(reg_dir: str, manifest_path: str | None = None, force: bool = False) -> str | None:
+    """reg_dir(규정 폴더)의 저장 색인을 (지문이 같으면 그대로 두고, 아니면) 만들어 그 옆에 쓴다.
+    기관 내규 내려받기가 끝난 뒤·KV 에서 불러온(warm) 뒤 naegyu_orgs 가 부른다 — 요청 전역을 바꾸지 않으므로
+    아무 스레드에서나 불러도 된다. manifest_path 를 안 주면 <기관>/manifest.json 또는 regulations_manifest.json.
+    반환: 파일 경로(썼거나 이미 맞는 것이 있으면), 못 쓰면 None(읽기 전용 등)."""
+    reg_dir = os.path.abspath(reg_dir)
+    manifest_path = manifest_path or _derived_manifest_path(reg_dir)
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            man = json.load(f)
+    except (OSError, ValueError):
+        man = []
+    if not isinstance(man, list):
+        man = []
+    ra, rc = _derived_load_modules(reg_dir, manifest_path)
+    fp, _st = _derived_fingerprint(reg_dir, man, manifest_path, man)
+    path = derived_path(reg_dir)
+    if not force and _derived_read(path, fp) is not None:
+        return path
+    d = _derived_build(reg_dir, man, ra, rc)
+    return path if _derived_write(path, fp, d) else None
+
+
+def _derived_mkey(man: list, manifest_path: str) -> tuple:
+    try:
+        st = os.stat(manifest_path)
+        mst = (st.st_size, st.st_mtime_ns)
+    except OSError:
+        mst = None
+    return (id(man), len(man), mst)             # 올리기·기관 새로 고침은 목록 파일을 다시 쓰거나 새 목록을 둔다
+
+
+def _derived_current(build: bool = False):
+    """지금 요청의 규정(REG_DIR — 기관이면 그 기관 것)에 맞는 저장 색인 — {attach, chunks, tokens, _stat} 또는 None.
+    파일이 없거나 낡았으면 build=True 일 때만 만들어 저장한다(읽기 전용이면 메모리에만)."""
+    import naegyu_chunks
+    reg_dir = os.path.abspath(REG_DIR)
+    man = _load_reg_manifest()
+    mpath = naegyu_chunks.MANIFEST
+    mkey = _derived_mkey(man, mpath)
+    with _DERIVED_LOCK:
+        hit = _DERIVED_MEMO.get(reg_dir)
+        if hit and hit[0] == mkey and (hit[1] is not None or not build):
+            return hit[1]
+        chunk_man = naegyu_chunks.load_manifest()
+        fp, stat = _derived_fingerprint(reg_dir, man, mpath, chunk_man)
+        path = derived_path(reg_dir)
+        d = _derived_read(path, fp)
+        if d is None and build:
+            import reg_attach
+            d = _derived_build(reg_dir, man, reg_attach, naegyu_chunks)    # 지금 모듈(별표 캐시를 함께 채움)
+            _derived_write(path, fp, d)
+        if d is not None:
+            d["_stat"] = stat
+            _derived_prime_all(d)
+        _DERIVED_MEMO[reg_dir] = (mkey, d)
+        _DERIVED_MEMO.move_to_end(reg_dir)
+        while len(_DERIVED_MEMO) > _DERIVED_MEMO_MAX:
+            _DERIVED_MEMO.popitem(last=False)
+        return d
+
+
+def _derived_prime(d: dict, slug: str) -> None:
+    """저장 색인의 별표·별지 목록을 reg_attach 캐시에 넣는다(그 규정 파일 크기·시각이 지문을 잰 때와 같을 때만)."""
+    import reg_attach
+    it = (d.get("attach") or {}).get(slug)
+    st = (d.get("_stat") or {}).get(slug)
+    if it is None or not st:
+        return
+    try:
+        cur = os.stat(os.path.join(reg_attach.REG_DIR, slug, "index.html"))
+    except OSError:
+        return
+    if [cur.st_size, int(cur.st_mtime)] != st:
+        return
+    cache = reg_attach._CACHE
+    key = (slug, st[0], st[1])
+    if key not in cache and len(cache) < 300:
+        cache[key] = it
+
+
+def _derived_prime_all(d: dict) -> None:
+    import reg_attach
+    if os.path.abspath(reg_attach.REG_DIR) != os.path.abspath(REG_DIR):
+        return
+    for slug in (d.get("attach") or {}):
+        _derived_prime(d, slug)
 
 
 def _query_vocab() -> set:
