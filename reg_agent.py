@@ -2284,7 +2284,7 @@ def ra_upper():
 _ADD_DATE = re.compile(r"(\d{4})\s*(?:년\s*|\.\s*|-)(\d{1,2})\s*(?:월\s*|\.\s*|-)(\d{1,2})\s*(?:일|\.)?\s*(?:부터|에)\s*시행")   # 2027. 3. 1. · 2027-03-01
 
 
-def _addenda_date_issues(addenda: str, today=None) -> list:
+def _addenda_date_issues(addenda: str, today=None, past: bool = True) -> list:
     """제·개정안 부칙의 시행일 점검(사람이 자주 틀리는 곳): 달력에 없는 날짜는 오류, 이미 지난 날짜는 소급 적용인지 확인.
     경과조치의 “…까지 존치” 같은 날짜는 보지 않는다 — “…부터 시행” 앞의 날짜만."""
     import datetime as _dt
@@ -2299,7 +2299,7 @@ def _addenda_date_issues(addenda: str, today=None) -> list:
             out.append({"level": "error", "code": "addate", "no": "", "msg": f"부칙의 시행일 “{shown}”은 달력에 없는 날짜입니다.",
                         "fix": "날짜를 확인하세요."})
             continue
-        if day < today:
+        if past and day < today:
             out.append({"level": "warn", "code": "addate", "no": "",
                         "msg": f"부칙의 시행일 “{shown}”이 이미 지났습니다. 소급 적용하려는 것이 아니면 앞으로의 날짜나 “발령한 날”로 고치세요.",
                         "fix": "시행일을 앞으로의 날짜로"})
@@ -2343,7 +2343,8 @@ def ra_lint():
     # 개정안 본문에는 별표·서식이 따라오지 않으므로 비교할 때는 원 내규의 것을 쓴다(“해결됨” 오표시 방지)
     iss = lint_articles(p["articles"], add, p["appendix"] or (base["appendix"] if base else ""), b.get("title", ""),
                         draft_base={a["no"]: a["body"] for a in base["articles"]} if base else {})
-    iss = (_addenda_date_issues(add) if new_add else []) + iss     # 새로 쓰는 부칙만: 없는 날짜·이미 지난 시행일
+    # 없는 날짜는 언제나 오류, 이미 지난 시행일은 새로 쓰는 부칙만(본문에 딸린 옛 부칙은 지난 날짜가 당연하다)
+    iss = _addenda_date_issues(add, past=new_add) + iss
     if not p["articles"]:
         iss.insert(0, {"level": "error", "code": "noart", "no": "",
                        "msg": "“제1조(목적)” 형식의 조문을 찾지 못했습니다.", "fix": ""})
@@ -2902,7 +2903,7 @@ def replace_term(text: str, old: str, new: str, whole: bool = True):
         # 낱말 단위(whole)일 때 짧은 용어(3자 이하)는 뒤에 한글이 바로 붙으면 다른 낱말로 본다(“이사”→“이사장”·“이사회” 제외).
         # 긴 명칭(“기획운영본부장”의 “기획운영본부”)은 파생어까지 바꾼다.
         if (whole and len(old) <= 3 and not part and after and "가" <= after <= "힣"
-                and not _NEUTRAL_JOSA.match(text, m.end())):
+                and not _NEUTRAL_JOSA.match(text, m.end()) and not re.match(r"인(?![가-힣])", text[m.end():])):   # 이사인 경우·원장인 때
             continue
         if part and after and "가" <= after <= "힣":
             # “와의·과는·로부터·으로서”처럼 조사가 겹친 경우만 조사로 보고 고친다(“이사이며”의 “이”는 그대로)
@@ -2912,7 +2913,9 @@ def replace_term(text: str, old: str, new: str, whole: bool = True):
             # 겹친 조사와 서술격 조사(“이사이며”·“부서이고”)만 받는다.
             rest = text[m.end():]
             # 서술격 조사 “이다”의 활용: 이사이며·이사이고 / 이사이라는·이사라는·이사이란·이사이거나·이사이라도
-            cop_i = part == "이" and re.match(r"(?:며|고|다|면|나|므로|지만|어야|어서|었|란|라(?:는|도|면|고|서|야)?|거나|든지|든가|어도)(?![가-힣])", rest)
+            # 이사이자·이사이면서·이사이던·이사이니·이사이지 아니한·이사이기·이사이었던(“었” 뒤는 어미가 무엇이든)
+            cop_i = part == "이" and re.match(r"(?:(?:며|고|다|면서|면|나|므로|지만|어야|어서|란|라(?:는|도|면|고|서|야)?|거나|든지|든가|어도"
+                                             r"|자|던|니|지|기)(?![가-힣])|었)", rest)
             cop_ra = part in ("이라", "라") and re.match(r"(?:는|도|면|고|서|야|며|든지|든가)(?![가-힣])", rest)
             if whole and len(old) <= 3 and not stacked and not cop_i and not cop_ra:
                 continue
@@ -3587,7 +3590,7 @@ def _cf_clauses(r: dict) -> list:
                 continue
             parts, last = [], 0
             for m in ms:
-                parts += [cl[last:m.start()], "#" + ("%" if (m.group(2) or "").strip() in ("%", "퍼센트") else re.sub(r"\s|만|천|(?<=주)일", "", m.group(2) or "분의"))]
+                parts += [cl[last:m.start()], "#" + ("%" if (m.group(2) or "").strip() in ("%", "퍼센트") else "원" if m.group(5) else re.sub(r"\s|만|천|(?<=주)일", "", m.group(2) or "분의"))]
                 last = m.end()
             parts.append(cl[last:])
             tpl = re.sub(r"^[①-⑳\d]+\.?|[\s「」『』“”\"'·ㆍ･,()（）※\-]", "", "".join(parts))
