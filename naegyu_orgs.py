@@ -42,7 +42,7 @@ LIST_TTL = 24 * 3600                    # 기관 규정 목록(ALIO)을 다시 �
 MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버에서 동시에 준비하는 기관 수(ALIO·서버 부담)
 MAX_ORGS = int(os.environ.get("NAEGYU_MAX_ORGS", "8"))             # 한 서버 임시 저장소에 두는 기관 수
 ORG_IDLE = float(os.environ.get("NAEGYU_ORG_IDLE_H", "6")) * 3600  # 이 시간 동안 안 쓴 기관은 임시 저장소에서 지운다
-PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "40"))   # 준비 한 번에 쓰는 시간(초)
+PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "36"))   # 준비 한 번에 새 파일을 시작하는 시간(초) — +GRACE·저장까지 Vercel 60초 안
 CONCURRENCY = 4
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
 KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
@@ -136,10 +136,10 @@ def reg_list(oid: str, force: bool = False) -> dict:
         if kv and time.time() - kv.get("at", 0) < LIST_TTL and kv.get("regs") is not None:
             _write_json(p, kv)
             return kv
-    org = find_org(oid)
+    A = _alio()
+    org = next((o for o in A.list_orgs() if o["id"] == oid), None)   # 연결 오류는 그대로 올린다(일시 오류 — '없는 기관'과 구별)
     if not org:
         raise ValueError("ALIO 에서 그 기관을 찾지 못했습니다.")
-    A = _alio()
     rows = A._mark_superseded(A._search_org(org, "", "", deadline=time.time() + 25))
     regs = [r for r in rows if not r.get("superseded")]
     out = {"org": {k: org.get(k, "") for k in ("id", "name", "type", "dept", "apbaType")}, "at": time.time(), "regs": regs}
@@ -313,30 +313,79 @@ def _store(oid: str, slug: str, item: dict) -> dict:
     return e
 
 
+# ── 실패 분류 — 일시 오류(연결·시간 초과·5xx)는 다음 준비 때 다시, 파일 자체 문제(첨부 없음·읽을 수 없는 형식)는 바로 실패 ──
+TEMP_TRIES = int(os.environ.get("NAEGYU_TEMP_TRIES", "3"))   # 일시 오류를 이만큼 겪은 파일은 '읽지 못한 파일'로 보인다(다시 시도로 풀림)
+START_MIN = 8.0                         # 남은 시간이 이보다 적으면 새 파일을 시작하지 않는다(받다가 끊기면 헛일)
+GRACE = 5.0                             # 마감 뒤 이미 받는 중인 파일을 이만큼 더 기다린다(운영 측정: 마감 뒤 저장·KV 에 수 초 — 36+5+여유 < 60)
+_PERM_KINDS = ("NO_FILE", "PARSE", "GONE")
+
+
+def _transient(e: BaseException) -> bool:
+    kind = getattr(e, "kind", "")
+    if kind in _PERM_KINDS:
+        return False
+    if kind in ("NETWORK", "HTTP", "TIMEOUT", "SCHEMA") or isinstance(e, (TimeoutError, ConnectionError, OSError, cf.TimeoutError)):
+        return True
+    return "시간" in str(e) or "연결" in str(e)
+
+
+def _final(v: dict) -> bool:
+    """더 이상 저절로 다시 받지 않는 실패(화면에 '읽지 못한 파일'로 보임)."""
+    return v.get("kind") != "temp" or int(v.get("tries", 0)) >= TEMP_TRIES
+
+
+def _load_failed(fp: str) -> dict:
+    return {k: v for k, v in (_read_json(fp, {}) or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
+
+
 def status(oid: str) -> dict:
     man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
     lst = _read_json(os.path.join(org_dir(oid), "list.json"))
-    failed = {k: v for k, v in (_read_json(os.path.join(org_dir(oid), "failed.json"), {}) or {}).items()
-              if isinstance(v, dict) and v.get("v") == FAIL_V}
-    total = len((lst or {}).get("regs") or [])
-    return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": len(man),
-            "failed": [{"title": v.get("title", ""), "error": v.get("error", "")} for v in failed.values()],
-            "done": bool(lst) and len(man) + len(failed) >= total}
+    failed = _load_failed(os.path.join(org_dir(oid), "failed.json"))
+    have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
+    regs = (lst or {}).get("regs") or []
+    cur = {_key(r) for r in regs}
+    final = {k: v for k, v in failed.items() if _final(v) and k in cur and k not in have}
+    retrying = sum(1 for k, v in failed.items() if not _final(v) and k in cur and k not in have)
+    total = len(regs)
+    ready_n = len([m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur]) if lst else len(man)
+    done = bool(lst) and ready_n + len(final) >= total
+    return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": ready_n,
+            "failed": [{"title": v.get("title", ""), "error": v.get("error", ""),
+                        "kind": "temp" if v.get("kind") == "temp" else "perm"} for v in final.values()],
+            "retrying": retrying, "pending": max(0, total - ready_n - len(final)),
+            "done": done, "complete": done and not final}
 
 
-def prepare(N, oid: str, budget: float | None = None) -> dict:
-    """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·실패한 것은 건너뛴다."""
-    deadline = time.time() + (budget or PREPARE_BUDGET)
+def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0) -> dict:
+    """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·더 받지 않을 실패는 건너뛴다.
+    · 같은 기관을 다른 요청이 준비하는 중이면 기다리지 않고 busy 로 답한다(화면이 잠시 뒤 다시 부른다)
+    · 일시 오류 파일은 이번에 시간이 남으면 한 번 더, 아니면 다음 준비 때 다시(TEMP_TRIES 번까지)
+    · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)"""
+    budget = budget or PREPARE_BUDGET
+    t_start = time.time()
+    deadline = t_start + budget
     touch(oid)
     evict(keep=oid)
-    with _olock(oid):
+    lk = _olock(oid)
+    if not lk.acquire(timeout=max(0.0, lock_wait)):
+        return {**status(oid), "busy": True, "same_org": True}
+    try:
         lst = reg_list(oid)
         mp = os.path.join(org_dir(oid), "manifest.json")
         fp = os.path.join(org_dir(oid), "failed.json")
         man = _read_json(mp, []) or []
-        failed = {k: v for k, v in (_read_json(fp, {}) or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
+        if not os.path.isfile(fp):                       # 새 인스턴스 — 다른 서버가 남긴 실패 기록(KV)을 이어 쓴다
+            kvf = _kv_get(N, oid, ["failed"]).get("failed")
+            failed = {k: v for k, v in (kvf or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
+        else:
+            failed = _load_failed(fp)
+        failed0 = json.dumps(failed, sort_keys=True)
+        if retry_failed:
+            failed = {}
         have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
-        todo = [r for r in lst["regs"] if _key(r) not in have and _key(r) not in failed]
+        todo = [r for r in lst["regs"] if _key(r) not in have and not (_key(r) in failed and _final(failed[_key(r)]))]
+        todo.sort(key=lambda r: _key(r) in failed)       # 처음 받는 것 먼저, 일시 오류였던 것은 뒤에
         used = {m["slug"] for m in man}
 
         def slug_for(title):
@@ -348,37 +397,86 @@ def prepare(N, oid: str, budget: float | None = None) -> dict:
             return s
 
         added = []
-        for k, item in _kv_get(N, oid, [_key(r) for r in todo]).items():   # 다른 인스턴스가 만든 것
-            added.append(_store(oid, slug_for(item["entry"]["title"]), {**item, "orig": b""}))
-        got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
-        todo = [r for r in todo if _key(r) not in got]
-        ex = cf.ThreadPoolExecutor(max_workers=CONCURRENCY)
-        futs = {}
-        for r in todo[:CONCURRENCY * 8]:                 # 시간 안에 끝날 만큼만 맡긴다(못 끝낸 것은 다음 준비 때)
-            futs[ex.submit(_convert, N, oid, r, deadline)] = r
-        done, pending = cf.wait(futs, timeout=max(1.0, deadline - time.time()))
-        for f in done:
-            r = futs[f]
+
+        def keep(r, item, put_kv):
             try:
-                item = f.result()
-            except Exception as e:                       # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
-                kind = getattr(e, "kind", "")
-                if kind in ("NETWORK", "HTTP", "TIMEOUT") or "시간" in str(e):
-                    continue                             # 일시 오류는 다음 준비 때 다시
-                failed[_key(r)] = {"title": r["title"], "error": str(e)[:120], "v": FAIL_V}
-                continue
-            added.append(_store(oid, slug_for(item["entry"]["title"]), item))
-            _kv_put(N, oid, _key(r), {k: item[k] for k in ("entry", "html", "text")})
-        ex.shutdown(wait=False, cancel_futures=True)
+                e = _store(oid, slug_for(item["entry"]["title"]), item)
+            except Exception as ex:                      # noqa: BLE001 — 디스크 오류 등: 매니페스트에 넣지 않고 다음 때 다시
+                print(f"[org] 저장 실패({oid} {_key(r)}): {type(ex).__name__}")
+                return
+            added.append(e)
+            failed.pop(_key(r), None)
+            if put_kv:
+                _kv_put(N, oid, _key(r), {k: item[k] for k in ("entry", "html", "text")})
+
+        byk = {_key(r): r for r in todo}
+        for k, item in _kv_get(N, oid, list(byk)).items():   # 다른 인스턴스가 만든 것
+            if isinstance(item, dict) and item.get("entry"):
+                keep(byk[k], {**item, "orig": b""}, False)
+        got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
+        queue = [r for r in todo if _key(r) not in got]
+        requeued: set = set()
+        started: dict = {}                               # 파일별로 시작할 때 남아 있던 시간
+
+        def temp_fail(r, msg):
+            """일시 오류 — 이번 준비의 마감에 잘렸는데 시간을 넉넉히 받지 못한 파일은 횟수를 세지 않는다(다음에 처음부터)."""
+            k = _key(r)
+            prev = failed.get(k) or {}
+            n = int(prev.get("tries", 0)) if prev.get("kind") == "temp" else 0
+            cut = time.time() >= deadline - 1.0
+            if not cut or started.get(k, 0) >= budget / 2:
+                n += 1
+            failed[k] = {"title": r["title"], "error": msg[:120], "v": FAIL_V, "kind": "temp", "tries": n, "at": time.time()}
+            return n
+
+        ex = cf.ThreadPoolExecutor(max_workers=CONCURRENCY)
+        futs: dict = {}
+        try:
+            while queue or futs:
+                while queue and len(futs) < CONCURRENCY and deadline - time.time() > START_MIN:   # 시간이 넉넉할 때만 새 파일
+                    r = queue.pop(0)
+                    futs[ex.submit(_convert, N, oid, r, deadline)] = r
+                    started[_key(r)] = deadline - time.time()
+                hard = deadline + GRACE                  # 이미 받는 중인 파일은 마감 뒤 조금 더 기다린다
+                if not futs or time.time() >= hard:
+                    break
+                done, _ = cf.wait(futs, timeout=max(0.05, min(hard - time.time(), 2.0)), return_when=cf.FIRST_COMPLETED)
+                for f in done:
+                    r = futs.pop(f)
+                    try:
+                        item = f.result()
+                    except Exception as e:               # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
+                        k = _key(r)
+                        if _transient(e):
+                            tries = temp_fail(r, str(e) or type(e).__name__)
+                            if k not in requeued and tries < TEMP_TRIES and deadline - time.time() > 2 * START_MIN:
+                                requeued.add(k)          # 시간이 넉넉하면 이번에 한 번 더(잠깐 끊긴 것)
+                                queue.append(r)
+                        else:
+                            failed[k] = {"title": r["title"], "error": str(e)[:120] or type(e).__name__, "v": FAIL_V,
+                                         "kind": "perm", "tries": 1, "at": time.time()}
+                        continue
+                    keep(r, item, True)
+            for r in futs.values():                      # 마감까지 못 끝낸 파일 — 결과를 버리고 다음 준비 때 처음부터
+                temp_fail(r, "시간 안에 받거나 바꾸지 못했습니다.")
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
         if added:
-            keep = {f"{x['idx']}:{x.get('mod', '')}" for x in lst["regs"]}
-            man = [m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in keep] + added
+            cur_keys = {f"{x['idx']}:{x.get('mod', '')}" for x in lst["regs"]}
+            man = [m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur_keys] + added
             man.sort(key=lambda m: m["title"])
             _write_json(mp, man)
             _ctx.pop(oid, None)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
             _agent["ctx"].pop(oid, None)
         _write_json(fp, failed)
-    return status(oid)
+        if json.dumps(failed, sort_keys=True) != failed0:
+            _kv_put(N, oid, "failed", failed, ttl=LIST_TTL)
+        st = status(oid)
+        if st["done"] and not os.path.isfile(mp) and st["total"]:
+            _write_json(mp, [])                          # 모두 실패한 기관도 '준비됨'으로(화면이 같은 409 를 되풀이하지 않게)
+        return {**st, "took": round(time.time() - t_start, 1)}
+    finally:
+        lk.release()
 
 
 # ── 브라우저 보관(사용자 PC) — 불러온 기관 내규를 서명한 묶음으로 브라우저에 두고, 서버가 비면 그것으로 채운다 ──
@@ -762,15 +860,22 @@ def register(app, N) -> None:
         if not oid:
             return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
         if N._stats_limited("org-prepare", 30):
-            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+            return jsonify({"success": False, "transient": True, "retry_after": 20,
+                            "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        retry = bool((b or {}).get("retry")) if isinstance(b, dict) else False
         if not _prep_sem.acquire(blocking=False):         # 다른 기관을 준비하는 중 — 화면은 잠시 뒤 다시 부른다
-            return jsonify({"success": True, "busy": True, **status(oid)})
+            return jsonify({"success": True, "busy": True, "retry_after": 5, **status(oid)})
         try:
-            return jsonify({"success": True, **prepare(N, oid)})
+            d = prepare(N, oid, retry_failed=retry)
+            if d.get("busy"):                            # 같은 기관을 다른 창·요청이 준비하는 중
+                d["retry_after"] = 3
+            return jsonify({"success": True, **d})
         except ValueError as e:
             return jsonify({"success": False, "error": str(e)}), 404
-        except Exception as e:                           # noqa: BLE001
-            return jsonify({"success": False, "error": f"ALIO 에서 받지 못했습니다({type(e).__name__}). 잠시 후 다시 시도하세요."}), 502
+        except Exception as e:                           # noqa: BLE001 — ALIO 연결·응답 오류: 화면이 잠시 뒤 이어서 부른다
+            print(f"[org] 준비 실패({oid}): {type(e).__name__}: {str(e)[:120]}")
+            return jsonify({"success": False, "transient": True, "retry_after": 10, **status(oid),
+                            "error": "ALIO 응답이 늦거나 끊겼습니다. 받은 내규는 그대로 두고 잠시 뒤 이어서 받습니다."}), 503
         finally:
             _prep_sem.release()
 

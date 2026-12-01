@@ -108,7 +108,8 @@ def _request(method: str, path: str, *, json_body=None, binary=False, retries=2,
                 last = AlioError("NETWORK", f"알리오 응답 오류(HTTP {r.status_code})")
                 continue
             if r.status_code != 200:
-                raise AlioError("HTTP", f"알리오 응답 오류(HTTP {r.status_code})")
+                # 404·410 은 다시 받아도 같다(지운 공시·옮긴 파일) — 일시 오류(HTTP)와 따로 둔다
+                raise AlioError("GONE" if r.status_code in (404, 410) else "HTTP", f"알리오 응답 오류(HTTP {r.status_code})")
             try:                               # 받는 도중 끊김(ChunkedEncodingError·ReadTimeout 등)도 연결 실패로 다룬다
                 if binary:
                     buf = io.BytesIO()
