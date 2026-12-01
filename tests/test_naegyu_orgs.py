@@ -1,0 +1,111 @@
+"""범용 내규똑똑 — 화면에서 ALIO 기관을 고르면 그 기관 공시 내규로 조회한다(naegyu_orgs.py).
+
+ALIO 는 흉내 낸다: 기관 하나(시험공단)에 내규 셋 — HWPX 둘(저장소의 보수규정·재무회계규정 원본), 본문을 읽을 수 없는 파일 하나.
+"""
+import json
+import os
+import pathlib
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OID = "C9999"
+
+
+@pytest.fixture(scope="module")
+def ng(tmp_path_factory):
+    os.environ["NAEGYU_ORG_DIR"] = str(tmp_path_factory.mktemp("orgs"))
+    import naegyu_orgs
+    naegyu_orgs.ORG_ROOT = os.environ["NAEGYU_ORG_DIR"]
+    import naegyu_server as N
+    return N
+
+
+@pytest.fixture
+def fake_alio(monkeypatch):
+    import alio
+    org = {"id": OID, "name": "시험공단", "type": "준정부기관", "dept": "시험부", "apbaType": "A"}
+    rows = [{"org": "시험공단", "orgId": OID, "title": t, "category": "K1400", "categoryName": "기타", "enf": enf, "mod": enf,
+             "idx": str(i), "table": "COMM_RULE", "idxName": "RULE_NO", "superseded": False}
+            for i, (t, enf) in enumerate([("보수규정", "20261023"), ("재무회계규정", "20260818"), ("깨진규정", "20260101")], 1)]
+    files = {"1": (ROOT / "regulations/보수규정/original.hwpx").read_bytes(),
+             "2": (ROOT / "regulations/재무회계규정/original.hwpx").read_bytes(), "3": b"\x00\x01 not a document"}
+    monkeypatch.setattr(alio, "list_orgs", lambda deadline=None: [org, {"id": "C0001", "name": "다른공사", "type": "", "dept": "", "apbaType": ""}])
+    monkeypatch.setattr(alio, "_search_org", lambda o, kw, cat, deadline=None: [dict(r) for r in rows])
+    monkeypatch.setattr(alio, "rule_files", lambda r, deadline=None: [{"fileNo": r["idx"], "fileName": f"{r['title']}.hwpx" if r["idx"] != "3" else "깨진규정.bin"}])
+    monkeypatch.setattr(alio, "pick_latest", lambda fs: fs[0] if fs else None)
+
+    class _R:
+        headers = {"content-type": "application/octet-stream"}
+    monkeypatch.setattr(alio, "_request", lambda m, path, **k: (_R(), files[path.rsplit("=", 1)[1]]))
+    return rows
+
+
+def _prep(c):
+    for _ in range(5):
+        d = c.post("/api/org/prepare", json={"org": OID}).get_json()
+        if d.get("done"):
+            return d
+    return d
+
+
+def test_search_and_prepare_and_swap(ng, fake_alio):
+    c = ng.app.test_client()
+    d = c.get("/api/org/search", query_string={"q": "시험"}).get_json()
+    assert d["success"] and d["orgs"][0]["id"] == OID and d["orgs"][0]["name"] == "시험공단"
+    assert c.get("/api/org/search", query_string={"q": ""}).get_json()["orgs"] == []
+
+    c.set_cookie(key="ng_org", value=OID)
+    # 준비 전: 데이터 요청은 409(org_not_ready) — 화면이 준비를 돌린다
+    r = c.get("/api/internal/list")
+    assert r.status_code == 409 and r.get_json()["org_not_ready"]
+    d = _prep(c)
+    assert d["done"] and d["total"] == 3 and d["ready"] == 2 and d["failed"][0]["title"] == "깨진규정"
+
+    # 그 기관 내규로 답한다(저장소 번들 내규는 안 보인다)
+    lst = c.get("/api/internal/list").get_json()
+    assert lst.get("count") == 2, lst
+    doc = c.get("/api/internal/doc", query_string={"name": "보수규정"}).get_json()
+    assert doc["success"] and "제1조" in doc["text"] and doc.get("revision") == "2026년도 10월 시행"
+    assert c.get("/api/internal/doc", query_string={"name": "여비규정"}).get_json().get("success") is not True
+    s = c.get("/api/internal/search", query_string={"query": "보수규정 제1조"}).get_json()
+    assert (s.get("structured") or [{}])[0].get("title") == "보수규정"
+
+    # 원문 페이지는 /org-regs/<기관>/… (번들 /regulations/ 와 섞이지 않게), 경로 벗어나기는 막는다
+    orig = c.get("/api/internal/original", query_string={"name": "보수규정"}).get_json()
+    url = orig.get("html_url", "")
+    assert url.startswith(f"/org-regs/{OID}/"), orig
+    r = c.get(url)
+    assert r.status_code == 200 and "script-src 'none'" in r.headers["Content-Security-Policy"]
+    assert c.get(f"/org-regs/{OID}/../list.json").status_code == 404
+
+    # 요청이 끝나면 기본(저장소 번들) 데이터로 돌아온다
+    c2 = ng.app.test_client()
+    assert c2.get("/api/internal/list").get_json().get("count", 0) > 100
+    assert ng.REG_URL_PREFIX == "/regulations" and len(ng._load_reg_manifest()) > 100
+
+    # 첫 화면은 고른 기관 이름으로
+    page = c.get("/").get_data(as_text=True)
+    assert "시험공단" in page and '"mode": "org"' in page
+
+    # 업로드·삭제는 막는다
+    assert c.post("/api/regs/upload", data={}).status_code == 403
+
+
+def test_require_pick(ng, monkeypatch):
+    monkeypatch.setenv("NAEGYU_REQUIRE_ORG", "1")
+    c = ng.app.test_client()
+    r = c.get("/api/internal/list")
+    assert r.status_code == 409 and r.get_json()["need_org"]
+    st = c.get("/api/org/status").get_json()
+    assert st["require_pick"] and st["mode"] == "pick" and not st["done"]
+    page = c.get("/").get_data(as_text=True)
+    assert '"require_pick": true' in page and "한국농업기술진흥원" not in page.split("window.__ORG__", 1)[1][:400]
+
+
+def test_bad_org_ids(ng):
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value="../../etc")
+    assert c.get("/api/internal/list").status_code == 200          # 잘못된 코드는 무시(기본 데이터)
+    assert c.post("/api/org/prepare", json={"org": "x/../y"}).status_code == 400
+    assert c.get("/org-regs/zz/../../etc/passwd").status_code == 404
