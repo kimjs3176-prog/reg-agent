@@ -19,6 +19,10 @@
 from __future__ import annotations
 
 import base64
+import io
+import gzip
+import hashlib
+import hmac
 import concurrent.futures as cf
 import copy
 import json
@@ -42,6 +46,9 @@ PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "40"))   # 준비
 CONCURRENCY = 4
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
 KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
+BUNDLE_V = 1                            # 브라우저 보관 묶음 형식 — 변환 결과 모양이 바뀌면 올린다(예전 묶음은 받지 않음)
+BUNDLE_PART = 2_500_000                 # 묶음 한 조각 크기(글자) — Vercel 응답 상한(4.5MB) 안에
+SEED_MAX = 40 * 1024 * 1024             # 브라우저가 올리는 묶음 한 번의 최대 크기(압축 푼 뒤)
 FAIL_V = 2                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
@@ -353,6 +360,104 @@ def prepare(N, oid: str, budget: float | None = None) -> dict:
     return status(oid)
 
 
+# ── 브라우저 보관(사용자 PC) — 불러온 기관 내규를 서명한 묶음으로 브라우저에 두고, 서버가 비면 그것으로 채운다 ──
+#  · 서버 부담: 새 서버 인스턴스가 ALIO 에서 다시 받고 바꾸는 대신 브라우저가 가진 묶음을 올려 몇 초 만에 채운다
+#  · 위조 방지: 항목마다 서버 비밀값(NAEGYU_SEAL_KEY)으로 HMAC 서명 — 서명이 맞고 현행 목록(ALIO)에 있는 것만 받는다
+def seal_key() -> bytes:
+    return (os.environ.get("NAEGYU_SEAL_KEY") or "").strip().encode("utf-8")
+
+
+def _sign(d: str) -> str:
+    return hmac.new(seal_key(), d.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def bundle_items(oid: str) -> list:
+    """그 기관의 준비된 내규 → [{k, d(JSON 글), s(서명)}]. 원본 파일은 싣지 않는다(크기)."""
+    d = org_dir(oid)
+    out = []
+    for m in _read_json(os.path.join(d, "manifest.json"), []) or []:
+        base = os.path.join(d, "regulations", m.get("slug", ""))
+        try:
+            with open(os.path.join(base, "index.html"), encoding="utf-8") as f:
+                html = f.read()
+        except OSError:
+            continue
+        try:
+            with open(os.path.join(base, "text.txt"), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        key = f"{m.get('alio_idx')}:{m.get('alio_mod', '')}"
+        entry = {k: v for k, v in m.items() if k not in ("slug", "html", "pdf", "original")}
+        body = json.dumps({"v": BUNDLE_V, "oid": oid, "key": key, "entry": entry, "html": html, "text": text},
+                          ensure_ascii=False, separators=(",", ":"))
+        out.append({"k": key, "d": body, "s": _sign(body)})
+    return out
+
+
+def bundle_parts(items: list) -> list:
+    parts, cur, size = [], [], 0
+    for it in items:
+        n = len(it["d"]) + 100
+        if cur and size + n > BUNDLE_PART:
+            parts.append(cur)
+            cur, size = [], 0
+        cur.append(it)
+        size += n
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def seed(N, oid: str, items: list) -> dict:
+    """브라우저가 올린 묶음으로 채운다 → {accepted, rejected, skipped, ...status}. 서명이 틀리면 rejected."""
+    key = seal_key()
+    if not key:
+        raise PermissionError("브라우저 보관을 쓰지 않는 서버입니다(NAEGYU_SEAL_KEY 없음).")
+    touch(oid)
+    evict(keep=oid)
+    acc = rej = skip = 0
+    with _olock(oid):
+        lst = reg_list(oid)
+        cur_keys = {_key(r) for r in lst["regs"]}
+        mp = os.path.join(org_dir(oid), "manifest.json")
+        man = _read_json(mp, []) or []
+        have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
+        used = {m["slug"] for m in man}
+        added = []
+        for it in items[:400]:
+            d, sig = (it or {}).get("d"), (it or {}).get("s")
+            if not isinstance(d, str) or not isinstance(sig, str) or not hmac.compare_digest(_sign(d), sig):
+                rej += 1
+                continue
+            try:
+                o = json.loads(d)
+            except ValueError:
+                rej += 1
+                continue
+            k = o.get("key")
+            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have:
+                skip += 1                                # 예전 형식·다른 기관·개정돼 바뀐 규정·이미 있는 것
+                continue
+            title = str((o.get("entry") or {}).get("title") or "")
+            s = N._reg_slug(title) or "reg"
+            base, n = s, 2
+            while s in used:
+                s, n = f"{base}_{n}", n + 1
+            used.add(s)
+            have.add(k)
+            added.append(_store(oid, s, {"entry": o.get("entry") or {}, "html": _nosur(o.get("html") or ""),
+                                         "text": _nosur(o.get("text") or ""), "orig": b""}))
+            acc += 1
+        if added:
+            man = man + added
+            man.sort(key=lambda m: m["title"])
+            _write_json(mp, man)
+            _ctx.pop(oid, None)
+            _agent["ctx"].pop(oid, None)
+    return {"accepted": acc, "rejected": rej, "skipped": skip, **status(oid)}
+
+
 # ── 요청 동안 데이터 바꿔 끼우기 ──────────────────────────────────────────────
 def _clone(v):
     """처음 캐시 모양을 새로 하나 — 상한 캐시(_LruDict)는 같은 상한의 빈 것으로."""
@@ -589,6 +694,57 @@ def register(app, N) -> None:
             return jsonify({"success": False, "error": f"ALIO 에서 받지 못했습니다({type(e).__name__}). 잠시 후 다시 시도하세요."}), 502
         finally:
             _prep_sem.release()
+
+    @app.route("/api/org/bundle")
+    def org_bundle():
+        """준비된 기관 내규를 서명한 묶음 조각으로 — 화면이 브라우저(IndexedDB)에 보관한다. ?org=&part="""
+        oid = valid_id(request.args.get("org")) or selected()
+        if not seal_key():
+            return jsonify({"success": False, "disabled": True, "error": "브라우저 보관을 쓰지 않는 서버입니다."}), 404
+        if not oid or not ready(oid):
+            return jsonify({"success": False, "error": "준비된 기관이 아닙니다."}), 404
+        try:
+            part = max(0, int(request.args.get("part", "0")))
+        except ValueError:
+            part = 0
+        if N._stats_limited("org-bundle", 120):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        parts = bundle_parts(bundle_items(oid))
+        if part >= len(parts):
+            return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": []})
+        r = jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": parts[part]})
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.route("/api/org/seed", methods=["POST"])
+    def org_seed():
+        """브라우저가 보관한 묶음으로 서버를 채운다(본문: {items:[{d,s}]} — gzip 으로 줄여 보내도 된다). ?org="""
+        oid = valid_id(request.args.get("org")) or selected()
+        if not oid:
+            return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
+        if N._stats_limited("org-seed", 60):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        raw = request.get_data(cache=False) or b""
+        try:
+            if raw[:2] == b"\x1f\x8b":
+                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                    raw = gz.read(SEED_MAX + 1)
+            if len(raw) > SEED_MAX:
+                return jsonify({"success": False, "error": "묶음이 너무 큽니다."}), 413
+            body = json.loads(raw.decode("utf-8"))
+            items = body.get("items") if isinstance(body, dict) else None
+            if not isinstance(items, list):
+                raise ValueError
+        except (ValueError, OSError, EOFError):
+            return jsonify({"success": False, "error": "묶음을 읽지 못했습니다."}), 400
+        try:
+            return jsonify({"success": True, **seed(N, oid, items)})
+        except PermissionError as e:
+            return jsonify({"success": False, "disabled": True, "error": str(e)}), 404
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": f"채우지 못했습니다({type(e).__name__})."}), 502
 
     @app.route("/org-regs/<oid>/<path:subpath>")
     def org_reg_file(oid, subpath):
