@@ -130,3 +130,49 @@ def test_old_failures_are_retried(ng, fake_alio, tmp_path, monkeypatch):
         if st["done"]:
             break
     assert st["ready"] == 2 and [f["title"] for f in st["failed"]] == ["깨진규정"]
+
+
+def test_agent_uses_selected_org(ng, fake_alio, monkeypatch):
+    """에이전트 탭(/agent/api)·에이전트 MCP(/mcp?org=)도 고른 기관 내규로 — 범용 배포(MCP_ONLY)에서도."""
+    import reg_agent
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value=OID)
+    _prep(c)
+    n_bundled = ng.app.test_client().get("/agent/api/regagent/catalog").get_json()["count"]
+    d = c.get("/agent/api/regagent/catalog").get_json()
+    assert sorted(x["title"] for x in d["regs"]) == ["보수규정", "재무회계규정"] and n_bundled > 100
+    assert ng.app.test_client().get("/agent/api/regagent/catalog").get_json()["count"] == n_bundled   # 되돌림
+    cfg = c.get("/agent/api/regagent/config").get_json()
+    assert (cfg.get("org") or {}).get("org_name") == "시험공단"
+
+    # 범용 배포: 저장소 내규는 비고(MCP_ONLY), 고른 기관이면 그 기관 내규
+    monkeypatch.setenv("MCP_ONLY", "1")
+    monkeypatch.setattr(reg_agent, "MCP_ONLY", True)
+    import naegyu_orgs
+    naegyu_orgs._agent["ctx"].clear()
+    assert ng.app.test_client().get("/agent/api/regagent/catalog").get_json()["count"] == 0
+    assert c.get("/agent/api/regagent/catalog").get_json()["count"] == 2
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    t0 = {t["name"] for t in ng.app.test_client().post("/mcp", json=rpc).get_json()["result"]["tools"]}
+    t1 = {t["name"] for t in ng.app.test_client().post(f"/mcp?org={OID}", json=rpc).get_json()["result"]["tools"]}
+    assert "search_regulations" not in t0 and "search_regulations" in t1     # 기관을 주면 등록 내규 도구까지
+
+    # 준비 안 된 기관이면 화면이 준비를 돌리게 409
+    c2 = ng.app.test_client()
+    c2.set_cookie(key="ng_org", value="C0001")
+    r = c2.get("/agent/api/regagent/catalog")
+    assert r.status_code == 409 and r.get_json()["org_not_ready"]
+
+
+def test_agent_empty_cache_shapes_match_agent():
+    """에이전트에 캐시가 새로 생기거나 모양이 바뀌면 기관 전환 목록(_AG_RA·_agent_empty)도 맞춰야 한다."""
+    import re
+    import reg_agent
+    import naegyu_orgs as o
+    e = o._agent_empty()["ra"]
+    for k, v in e.items():
+        cur = getattr(reg_agent, k)
+        assert type(cur) is type(v) and (not isinstance(v, dict) or not v or set(v) == set(cur)), k
+    src = open(reg_agent.__file__, encoding="utf-8").read()
+    used = set(re.findall(r"_cache_(?:get|put)\((_[A-Z_]+)", src))
+    assert used <= set(o._AG_RA), f"기관 전환에서 빠진 에이전트 캐시: {used - set(o._AG_RA)}"

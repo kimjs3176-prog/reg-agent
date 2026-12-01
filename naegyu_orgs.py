@@ -287,6 +287,7 @@ def prepare(N, oid: str, budget: float | None = None) -> dict:
             man.sort(key=lambda m: m["title"])
             _write_json(mp, man)
             _ctx.pop(oid, None)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
+            _agent["ctx"].pop(oid, None)
         _write_json(fp, failed)
     return status(oid)
 
@@ -358,6 +359,88 @@ def require_pick() -> bool:
     """범용 배포(MCP_ONLY 또는 NAEGYU_REQUIRE_ORG)면 기관을 골라야 내규를 본다 — 저장소 내규(특정 기관)는 싣지 않는다."""
     on = lambda k: (os.environ.get(k) or "").strip().lower() in ("1", "true", "yes", "on")
     return on("MCP_ONLY") or on("NAEGYU_REQUIRE_ORG")
+
+
+# ── 규정 제·개정 에이전트도 고른 기관 데이터로(naegyu_bridge 가 /agent/api·/mcp 요청을 이 안에서 부른다) ──
+_AG_RA = ("MCP_ONLY", "ORG", "_EXTERNAL_REGS", "_REG_CACHE", "_LAYOUT_CACHE", "_LAW_SPELL", "_DUPREG", "_CF",
+          "_GRAPH_CACHE", "_JUN_CACHE", "_HIST_CACHE", "_CORPUS_LAWS_C", "_EOJ", "_CORPUS", "_GLOSS", "_ENT",
+          "_LIVE", "_DUTY", "_DLG", "_LL")
+_AG_RC = ("REG_DIR", "MANIFEST")
+_AG_API = ("REG_DIR", "_VEC_BIN", "_VEC_META", "_VEC_CACHE")
+_agent: dict = {"mods": None, "ctx": {}}
+
+
+def agent_install() -> None:
+    """에이전트를 불러온 직후(데이터를 읽기 전) 한 번 — 처음 캐시 모양을 남겨 둔다."""
+    import api_server as agent_api
+    import reg_agent
+    import reg_chunks
+    _agent["mods"] = {"ra": (reg_agent, _AG_RA), "rc": (reg_chunks, _AG_RC), "api": (agent_api, _AG_API)}
+
+
+def _agent_empty() -> dict:
+    """에이전트 캐시의 빈 모양(이미 저장소 내규로 채워졌어도 기관 캐시는 빈 것에서 시작)."""
+    kv = lambda **x: {"key": None, **x}
+    return {"ra": {"_REG_CACHE": {"key": None, "regs": None, "cur": None}, "_LAYOUT_CACHE": {}, "_HIST_CACHE": {},
+                   "_LAW_SPELL": kv(v={}), "_DUPREG": kv(v={}), "_CF": kv(v=None), "_GRAPH_CACHE": kv(v=None),
+                   "_JUN_CACHE": kv(v=None), "_CORPUS_LAWS_C": kv(set=frozenset()), "_EOJ": kv(set=frozenset()),
+                   "_CORPUS": kv(txt=""), "_GLOSS": kv(v=None), "_ENT": kv(v=None), "_LIVE": kv(v=({}, {})),
+                   "_DUTY": kv(v=None), "_DLG": kv(v=None), "_LL": kv(v=None)},
+            "rc": {}, "api": {"_VEC_CACHE": {"loaded": False, "meta": None, "mat": None, "np": None}}}
+
+
+def _agent_fresh(oid: str) -> dict:
+    import reg_agent
+    d = org_dir(oid)
+    name = ((_read_json(os.path.join(d, "list.json")) or {}).get("org") or {}).get("name") or oid
+    v = _agent_empty()
+    v["ra"].update({"MCP_ONLY": False, "_EXTERNAL_REGS": set(),
+                    "ORG": reg_agent._OrgView(reg_agent._check_org({**copy.deepcopy(reg_agent._ORG_DEFAULT),
+                                                                    "org_name": name, "org_short": name}))})
+    v["rc"].update({"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")})
+    v["api"].update({"REG_DIR": os.path.join(d, "regulations"), "_VEC_BIN": os.path.join(d, "no_vectors.bin"),
+                     "_VEC_META": os.path.join(d, "no_vectors.json")})
+    return v
+
+
+def _agent_apply(v: dict):
+    for k, (m, _keys) in _agent["mods"].items():
+        for name, val in v[k].items():
+            setattr(m, name, val)
+
+
+def _agent_cur() -> dict:
+    return {k: _snap(m, keys) for k, (m, keys) in _agent["mods"].items()}
+
+
+def agent_org(environ) -> str:
+    """에이전트 요청의 고른 기관(쿠키 ng_org 또는 ?org=) — 저장소 내규 기관이면 ''."""
+    from http.cookies import SimpleCookie
+    from urllib.parse import parse_qs
+    oid = ""
+    try:
+        ck = SimpleCookie(environ.get("HTTP_COOKIE") or "")
+        oid = ck[COOKIE].value if COOKIE in ck else ""
+    except Exception:
+        oid = ""
+    oid = valid_id(oid or (parse_qs(environ.get("QUERY_STRING") or "").get("org") or [""])[0])
+    return "" if not oid or oid == bundled_id() else oid
+
+
+def agent_call(oid: str, fn):
+    """고른 기관 데이터로 바꿔 끼운 채 fn() 을 부른다(응답 본문까지 만든 뒤 되돌린다)."""
+    if not _agent["mods"]:
+        return fn()
+    with _swap_lock:
+        default = _agent_cur()
+        if oid not in _agent["ctx"]:
+            _agent["ctx"][oid] = _agent_fresh(oid)
+        _agent_apply(_agent["ctx"][oid])
+        try:
+            return fn()
+        finally:
+            _agent["ctx"][oid] = _agent_cur()
+            _agent_apply(default)
 
 
 _DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")

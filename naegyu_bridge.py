@@ -70,12 +70,27 @@ class AgentMount:
         if app is None:
             return _json(start_response, "503 SERVICE UNAVAILABLE",
                          '{"success":false,"error":"규정 제·개정 에이전트를 불러오지 못했습니다. 관리자에게 알려 주세요."}')
+        # 화면에서 고른 기관(쿠키 ng_org, MCP 는 ?org=)이 있으면 그 기관 내규로 답한다(naegyu_orgs)
+        import naegyu_orgs as _o
+        oid = _o.agent_org(environ)
+        if oid:
+            if not _o.ready(oid):
+                if path.startswith(PREFIX + "/api/"):
+                    return _json(start_response, "409 CONFLICT",
+                                 '{"success":false,"org_not_ready":true,"error":"기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}')
+            else:
+                return _o.agent_call(oid, lambda: list(app.wsgi_app(env, start_response)))
         return app.wsgi_app(env, start_response)
 
 
 def install(app) -> None:
     """내규똑똑 Flask 앱에 에이전트 주소를 붙인다."""
-    _load()      # 시작할 때 미리 불러온다
+    if _load() is not None:      # 시작할 때 미리 불러온다(데이터를 읽기 전 캐시 모양을 기관 선택용으로 남긴다)
+        try:
+            import naegyu_orgs
+            naegyu_orgs.agent_install()
+        except Exception as e:      # noqa: BLE001 — 기관 선택만 못 쓸 뿐 나머지는 돈다
+            print(f"[naegyu] 에이전트 기관 전환 준비 실패: {type(e).__name__}: {e}")
     app.wsgi_app = AgentMount(app.wsgi_app)
 
 
