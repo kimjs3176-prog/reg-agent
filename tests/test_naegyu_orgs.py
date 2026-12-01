@@ -217,3 +217,60 @@ def test_upstash_env_any_prefix(ng, monkeypatch):
     monkeypatch.delenv("STORAGE_REST_API_TOKEN")
     monkeypatch.setenv("STORAGE_URL", "rediss://default:p%40ss@abc-1.upstash.io:6379")
     assert ng._stats_env() == ("https://abc-1.upstash.io", "p@ss")
+
+
+def test_evict_idle_and_too_many(ng, tmp_path, monkeypatch):
+    """서버 부담 줄이기: 오래 안 쓴 기관·기관 수 상한을 넘는 가장 오래된 기관은 임시 저장소에서 지운다."""
+    import time as _t
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    monkeypatch.setattr(o, "MAX_ORGS", 3)
+    monkeypatch.setattr(o, "ORG_IDLE", 3600)
+    now = _t.time()
+    for i, age in enumerate([10, 20, 30, 40, 7200]):           # C0001(최근) … C0005(2시간 전)
+        oid = f"C000{i + 1}"
+        os.makedirs(o.org_dir(oid))
+        open(os.path.join(o.org_dir(oid), ".used"), "w").close()
+        os.utime(os.path.join(o.org_dir(oid), ".used"), (now - age, now - age))
+    gone = o.evict(keep="C0001")
+    assert set(gone) == {"C0005", "C0004"} and sorted(os.listdir(tmp_path)) == ["C0001", "C0002", "C0003"]   # 상한 3개
+
+
+def test_prepare_busy_when_too_many_at_once(ng, fake_alio, monkeypatch):
+    """한 서버에서 동시에 준비하는 기관 수를 넘으면 기다리라고(busy) 답한다 — 화면은 잠시 뒤 다시 부른다."""
+    import threading
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "_prep_sem", threading.BoundedSemaphore(1))
+    o._prep_sem.acquire()
+    try:
+        d = ng.app.test_client().post("/api/org/prepare", json={"org": OID}).get_json()
+        assert d["success"] and d["busy"]
+    finally:
+        o._prep_sem.release()
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "if(d.busy){" in html and "if(d.busy) await" in html
+
+
+def test_org_list_shared_through_kv(ng, fake_alio, tmp_path, monkeypatch):
+    """기관 규정 목록은 KV 에 두어 다른 서버가 ALIO 를 다시 부르지 않는다."""
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    store = {}
+    monkeypatch.setattr(ng, "_STATS_URL", "https://kv.test")
+
+    def fake_redis(cmds):
+        out = []
+        for c in cmds:
+            if c[0] == "SET":
+                store[c[1]] = c[2]; out.append("OK")
+            else:
+                out.append(store.get(c[1]))
+        return out
+    monkeypatch.setattr(ng, "_redis", fake_redis)
+    a = o.reg_list(OID)
+    assert f"ng:{OID}:list" in store
+    import alio
+    monkeypatch.setattr(alio, "_search_org", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ALIO 를 다시 부름")))
+    import shutil
+    shutil.rmtree(o.org_dir(OID))                       # 다른 서버(임시 저장소 없음)인 셈
+    assert [r["title"] for r in o.reg_list(OID)["regs"]] == [r["title"] for r in a["regs"]]

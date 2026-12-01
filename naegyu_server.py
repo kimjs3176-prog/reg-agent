@@ -61,8 +61,8 @@ if _origins_env:
 else:
     _cors_origins = [
         # 운영 주소와 이 팀(kimjs3176-5164s-projects)의 미리보기 주소만 — 다른 주소는 ALLOWED_ORIGINS 로 더한다
-        re.compile(r"^https://reg-agent(?:-mcp)?\.vercel\.app$"),
-        re.compile(r"^https://reg-agent(?:-mcp)?-git-[a-z0-9-]+-kimjs3176-5164s-projects\.vercel\.app$"),
+        re.compile(r"^https://reg-agent\.vercel\.app$"),
+        re.compile(r"^https://reg-agent-git-[a-z0-9-]+-kimjs3176-5164s-projects\.vercel\.app$"),
         re.compile(r"^http://localhost(:\d+)?$"),
         re.compile(r"^http://127\.0\.0\.1(:\d+)?$"),
     ]
