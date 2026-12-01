@@ -1721,13 +1721,18 @@ _reg_agent.register(
     vec_ready=lambda: _vec_load()["mat"] is not None,
     hwpx_base_bytes=_hwpx_base_bytes,
     hwpx_full_border=_hwpx_full_border,
-    law_info=lambda name: _lookup_law(name, "law"),
+    law_info=lambda name: _law_mcp.or_lookup(_lookup_law, name, bool(OC)),
     rule_info=_lookup_rule,
     law_xml=_law_get_xml,
     law_ready=lambda: bool(OC),
+    law_fallback=lambda: _law_mcp.enabled(),
     compat_ready=_compat_ready,
     compat_label=lambda: _compat_conf()["label"],
 )
+
+# 법제처 Open API(LAW_OC)가 실패·미설정이면 법제처 공식 MCP 로 조문을 보완한다(law_mcp.py)
+import law_mcp as _law_mcp  # noqa: E402
+_law_mcp.install(app, OC, articles_view="get_law_articles")
 
 from mcp_server import remote as _mcp_remote  # noqa: E402
 app.register_blueprint(_mcp_remote.bp)  # 원격 MCP(/mcp) — claude.ai·ChatGPT 커넥터 등에 주소만 넣어 도구로 쓴다(docs/MCP.md)

@@ -3905,7 +3905,8 @@ def ra_health_laws():
     look_law = _CTX.get("law_info")
     if not look_law:
         return jsonify({"success": False, "error": "법령 조회를 사용할 수 없습니다."}), 503
-    if not law_ready():
+    fb = _CTX.get("law_fallback")
+    if not law_ready() and not (fb and fb()):                # 아이디가 없어도 법제처 공식 MCP 로 법령은 찾는다
         return jsonify({"success": False, "error": LAW_OC_MISSING, "law_oc_missing": True}), 503
     look_rule = _CTX.get("rule_info") or look_law
     out = {}

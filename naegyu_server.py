@@ -7084,6 +7084,9 @@ _mcp_server.register(app, _sys.modules[__name__])
 # ── 규정 제·개정 에이전트(이 저장소의 api_server) — /agent/api/…·/mcp 를 같은 배포에서 받는다(naegyu_bridge.py) ──
 import naegyu_bridge as _agent_bridge  # noqa: E402
 _agent_bridge.install(app)
+# ── 법제처 Open API(LAW_OC) 실패·미설정 → 법제처 공식 MCP 로 보완(law_mcp.py) ──
+import law_mcp as _law_mcp  # noqa: E402
+_law_mcp.install(app, OC, articles_view="get_law_articles", search_view="search_laws", check_view="law_check")
 # ── 기관 선택(범용) — ALIO 기관을 고르면 그 기관 공시 내규로(naegyu_orgs.py) ──
 _naegyu_orgs.register(app, _sys.modules[__name__])
 

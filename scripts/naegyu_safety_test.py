@@ -44,6 +44,7 @@ os.environ["REG_UPLOAD_MAX_MB"] = "1"
 # 시험은 X-Forwarded-For 로 접속 주소를 바꿔 가며 상한·잠금을 확인한다 — 앞에 프록시 1단이 있는 배치로 둔다
 # (Vercel 밖에서는 이 설정이 없으면 X-Forwarded-For 를 믿지 않고 remote_addr 를 쓴다: 54절에서 확인)
 os.environ["TRUSTED_PROXY_HOPS"] = "1"
+os.environ["LAW_MCP_OFF"] = "1"          # 법제처 공식 MCP 보완은 밖으로 나간다 — 이 시험에서는 끈다
 os.environ.pop("VERCEL", None)
 socket.setdefaulttimeout(0.3)
 

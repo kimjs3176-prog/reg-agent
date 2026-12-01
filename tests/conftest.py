@@ -10,6 +10,8 @@ if not os.environ.get("LAW_OC"):                 # 빈 값으로 내보낸 셸�
     os.environ["LAW_OC"] = "test-oc"
 # 시험은 한 주소(127.0.0.1)에서 1분에 수백 번 MCP 를 부른다 — 분당 상한은 따로 시험하고(test_mcp_remote) 나머지에서는 넉넉히
 os.environ.setdefault("MCP_PER_MIN", "1000000")
+# 법제처 공식 MCP 보완(law_mcp)은 밖으로 나가므로 시험에서는 끈다 — test_law_mcp 가 가짜 응답으로 켜서 시험한다
+os.environ["LAW_MCP_OFF"] = "1"
 
 
 @pytest.fixture(scope="session")
