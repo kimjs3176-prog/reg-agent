@@ -4153,8 +4153,11 @@ def citation_graph() -> dict:
         if nm in memo:
             return memo[nm]
         k = _nk(nm)
+        ko = next((k[len(_nk(t)):] for t in own[:2] if _nk(t) and k.startswith(_nk(t)) and k[len(_nk(t)):] in idx), None)
         if k in idx:
             res = (idx[k], False, "")
+        elif ko:                               # 「한국임업진흥원 일상감사 실시지침」처럼 기관명을 앞에 붙인 우리 내규
+            res = (idx[ko], False, "")
         else:
             cur = nm
             for old, new in _stale_terms():
@@ -4175,7 +4178,8 @@ def citation_graph() -> dict:
     for i, r in enumerate(regs):
         txt = _reg_text(r)
         for m in _QUOTED_NAME.finditer(txt):
-            nm = m.group(1).strip()
+            nm = re.sub(r"\s*\n\s*", "", m.group(1)).strip()     # PDF 줄바꿈으로 갈린 이름(“일상감\n사”)
+            nm = re.sub(r"\s+", " ", nm)
             # 「보안업무규정」(대통령령)·「…규정」(이하 “영”이라 한다)처럼 국가 법령으로 밝힌 인용은 외부 규범
             # — 다만 우리 내규(「감사규정」(이하 “규정”이라 한다))는 인용으로 센다
             if re.match(r"\s*\(\s*(?:대통령령|총리령|[가-힣]+부령|이하\s*[“\"‘']?(?:영|시행령|규정)[”\"’']?)", txt[m.end():m.end() + 24]) \

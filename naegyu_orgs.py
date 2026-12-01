@@ -531,6 +531,36 @@ def ready(oid: str) -> bool:
     return os.path.isfile(os.path.join(org_dir(oid), "manifest.json"))
 
 
+_warm_fail: dict = {}
+
+
+def warm(oid: str, budget: float = 20.0) -> bool:
+    """이 서버에 기관 데이터가 없을 때 — 다른 서버가 KV 에 남긴 목록·변환본이 있으면 그 자리에서 불러온다.
+    ALIO 에서 새로 받아야 하는 기관(처음 고른 기관)은 여기서 하지 않는다(화면의 준비 창이 맡는다)."""
+    if ready(oid):
+        return True
+    N = _mods.get("server")
+    if N is None or not _kv_on(N) or time.time() - _warm_fail.get(oid, 0) < 60:
+        return False
+    try:
+        kv = _kv_get(N, oid, ["list"]).get("list")
+        if not kv or kv.get("regs") is None or time.time() - kv.get("at", 0) >= LIST_TTL:
+            _warm_fail[oid] = time.time()
+            return False
+        if not _prep_sem.acquire(timeout=budget):        # 이 서버가 이미 다른 기관을 준비하느라 바쁘면 기다리다 그만둔다
+            return False
+        try:
+            _write_json(os.path.join(org_dir(oid), "list.json"), kv)
+            prepare(N, oid, budget=budget)
+        finally:
+            _prep_sem.release()
+    except Exception as e:                               # noqa: BLE001 — 못 하면 예전처럼 409(화면이 준비 창을 연다)
+        print(f"[org] 자동 불러오기 실패({oid}): {type(e).__name__}")
+    if not ready(oid):
+        _warm_fail[oid] = time.time()
+    return ready(oid)
+
+
 def bundled_id() -> str:
     """저장소에 실린 내규(org_config.json 의 alio.apba_id)를 그대로 쓸 수 있는 기관(범용 MCP 전용 배포에서는 없음)."""
     if require_pick():
@@ -576,6 +606,34 @@ def _agent_empty() -> dict:
             "rc": {}, "api": {"_VEC_CACHE": {"loaded": False, "meta": None, "mat": None, "np": None}}}
 
 
+_HEADS = ("이사장", "사장", "원장", "총장", "회장", "청장")
+_RULES_T = re.compile(r"^(?:내규|사규|제규정|규정|규칙)\s*(?:의\s*)?(?:관리|제정|운영)")
+
+
+def infer_org(d: str, name: str) -> dict:
+    """기관 내규 글에서 기관장 직위·부기관장·내규 관리 근거 규정 이름을 짐작한다(모르면 기본값 그대로)."""
+    out = {}
+    man = _read_json(os.path.join(d, "manifest.json"), []) or []
+    cnt: dict = {}
+    for m in man:
+        try:
+            with open(os.path.join(d, "regulations", m.get("slug", ""), "text.txt"), encoding="utf-8") as f:
+                t = f.read()
+        except OSError:
+            continue
+        for w in re.findall(r"(?<![가-힣])(부?(?:" + "|".join(_HEADS) + r"))(?=[은는이가을를의에께과와으및·,\s)])", t):
+            cnt[w] = cnt.get(w, 0) + 1
+    heads = sorted(((cnt.get(h, 0), h) for h in _HEADS), reverse=True)
+    if heads[0][0] >= 10 and heads[0][0] >= 2 * heads[1][0]:          # 한 직위가 뚜렷이 많을 때만
+        out["head"] = heads[0][1]
+        if cnt.get("부" + heads[0][1], 0) >= 3:
+            out["deputy"] = "부" + heads[0][1]
+    rules = [m.get("title", "") for m in man if _RULES_T.search(re.sub(r"\s+", "", m.get("title", "")))]
+    if rules:
+        out["rules_name"] = min(rules, key=len)
+    return out
+
+
 def _agent_fresh(oid: str) -> dict:
     import reg_agent
     d = org_dir(oid)
@@ -583,7 +641,7 @@ def _agent_fresh(oid: str) -> dict:
     v = _agent_empty()
     v["ra"].update({"MCP_ONLY": False, "_EXTERNAL_REGS": set(),
                     "ORG": reg_agent._OrgView(reg_agent._check_org({**copy.deepcopy(reg_agent._ORG_DEFAULT),
-                                                                    "org_name": name, "org_short": name}))})
+                                                                    "org_name": name, "org_short": name, **infer_org(d, name)}))})
     v["rc"].update({"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")})
     v["api"].update({"REG_DIR": os.path.join(d, "regulations"), "_VEC_BIN": os.path.join(d, "no_vectors.bin"),
                      "_VEC_META": os.path.join(d, "no_vectors.json")})
@@ -644,7 +702,7 @@ def _before():
         if require_pick():
             return jsonify({"success": False, "need_org": True, "error": "먼저 기관을 고르세요."}), 409
         return None
-    if not ready(oid):
+    if not ready(oid) and not warm(oid):
         return jsonify({"success": False, "org_not_ready": True, "org": oid,
                         "error": "기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}), 409
     if request.method != "GET" and p.startswith("/api/regs/"):

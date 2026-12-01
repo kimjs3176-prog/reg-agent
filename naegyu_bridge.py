@@ -74,7 +74,7 @@ class AgentMount:
         import naegyu_orgs as _o
         oid = _o.agent_org(environ)
         if oid:
-            if not _o.ready(oid):
+            if not _o.ready(oid) and not _o.warm(oid):         # 다른 서버가 KV 에 남긴 것이 있으면 그 자리에서 불러온다
                 if path.startswith(PREFIX + "/api/"):
                     return _json(start_response, "409 CONFLICT",
                                  '{"success":false,"org_not_ready":true,"error":"기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}')
