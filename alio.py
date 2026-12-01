@@ -364,6 +364,60 @@ def pdf_reflow(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(merged)).strip()
 
 
+_CIRC = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+_SC_ART = re.compile(r"^제 조(의)? ([^()]+?)\s?(\d+)(?:\s+(\d+))?\s*\(\s*[·ㆍ,]?\s*\)\s*(.*)$")
+_SC_ART2 = re.compile(r"^제 조\s?(\d+)(?:\s*의\s*(\d+))?\s*\(([^()]+)\)\s*(.*)$")          # “제 조4 (인증심사 신청 접수)”
+_SC_ART3 = re.compile(r"^제(\d+)조(?:의(\d+))? ([^()\s]+(?: [^()\s]+)*?)\s*\(\s*([^()]*?)\s*\)\s*(.*)$")  # “제6조 인증( 심사팀 구성)”
+_SC_CH = re.compile(r"^제 장 (.+?)\s*(\d+)$")
+
+
+def pdf_scrambled(text: str) -> bool:
+    """한/글에서 인쇄한 PDF 는 번호·괄호 글꼴이 줄 끝으로 밀려 “제 조 목적1 ( )”처럼 뽑힌다(제1조(목적))."""
+    bad = len(re.findall(r"^제 조(?:의)? [^()]+?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*\)", text or "", re.M))
+    good = len(re.findall(r"^제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\(", text or "", re.M))
+    return bad >= 2 and bad > good
+
+
+def pdf_unscramble(text: str) -> str:
+    """pdf_scrambled 인 글의 조·장 머리와 줄 끝으로 밀린 항(①)·호(1.) 번호를 제자리로. 그 밖의 글은 그대로."""
+    if not pdf_scrambled(text):
+        return text
+    out = []
+    for ln in text.split("\n"):
+        lead = ""
+        m = re.search(r"\s*([" + _CIRC + r"])$", ln)              # 줄 끝의 항 번호 → 줄 머리
+        if m and not ln.lstrip().startswith(m.group(1)):
+            lead, ln = m.group(1), ln[:m.start()].rstrip()
+        a = _SC_ART.match(ln)
+        if a:
+            br = f"의{a.group(4)}" if a.group(1) and a.group(4) else ""
+            rest = a.group(5).strip()
+            ln = f"제{a.group(3)}조{br}({a.group(2).strip()})" + (" " + lead if lead else "") + (" " + rest if rest else "")
+            out.append(ln)
+            continue
+        a = _SC_ART2.match(ln) or _SC_ART3.match(ln)
+        if a:
+            if a.re is _SC_ART2:
+                no, br, title, rest = a.group(1), a.group(2), a.group(3).strip(), a.group(4).strip()
+            else:
+                no, br, title, rest = a.group(1), a.group(2), f"{a.group(3)} {a.group(4)}".strip(), a.group(5).strip()
+            ln = f"제{no}조" + (f"의{br}" if br else "") + f"({title})" + (" " + lead if lead else "") + (" " + rest if rest else "")
+            out.append(ln)
+            continue
+        c = _SC_CH.match(ln)
+        if c:
+            t = c.group(1).strip()
+            if all(len(w) == 1 for w in t.split()):           # 글자마다 띄운 장 제목(“총 칙”) → 붙여 쓴다
+                t = t.replace(" ", "")
+            out.append(f"제{c.group(2)}장 {t}")
+            continue
+        h = re.match(r"^(.*\S)\s+(\d{1,2})\.$", ln)          # 줄 끝의 호 번호(“인력 현황 1.”) → 줄 머리
+        if h and not lead and not re.search(r"\d\.\s*\d", ln[-6:]):
+            ln = f"{h.group(2)}. {h.group(1)}"
+        out.append((lead + " " + ln) if lead else ln)
+    return "\n".join(out)
+
+
 def file_text(name: str, raw: bytes, depth: int = 0) -> str:
     import hwp5
     import reg_import
@@ -387,7 +441,7 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
             t = hwp5.pdf_text(raw)
             if not t:
                 raise AlioError("PARSE", "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).")
-            return pdf_reflow(t)
+            return pdf_unscramble(pdf_reflow(t))
     except AlioError:
         raise
     except (ValueError, zipfile.BadZipFile) as e:

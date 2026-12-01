@@ -18,8 +18,11 @@ def test_health_unread_reg_has_no_score(ra):
 def test_health_endpoint_excludes_unread_from_average(client):
     d = client.get("/api/regagent/health").get_json()
     assert d["success"] and "unread" in d and "?" in d["grades"]
-    unread = [x for x in d["rows"] if x["score"] is None]
+    unread = [x for x in d["rows"] if x["score"] is None and x["grade"] == "?"]
     assert len(unread) == d["unread"] == d["grades"]["?"]
+    noart = [x for x in d["rows"] if x["grade"] == "-"]        # 조 체계가 아닌 문서(헌장 등) — 점검 제외, 목록 끝
+    assert len(noart) == d["noart"] and all(x["score"] is None and not x["reasons"] for x in noart)
+    assert not noart or d["rows"][-len(noart):] == noart
     if unread:                                                  # 읽지 못한 내규는 맨 앞, 평균에는 넣지 않는다
         assert d["rows"][0]["score"] is None
         scored = [x["score"] for x in d["rows"] if x["score"] is not None]

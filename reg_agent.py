@@ -533,7 +533,9 @@ def all_regs() -> list:
             regs.append({"slug": slug, "title": m.get("title") or slug.replace("_", " "),
                          "category": m.get("category", ""), "revision": m.get("revision", ""),
                          "articles": p["articles"], "chapters": p["chapters"],
-                         "addenda": p["addenda"], "appendix": p["appendix"]})
+                         "addenda": p["addenda"], "appendix": p["appendix"],
+                         # 헌장·선언문처럼 처음부터 조(제N조) 체계가 아닌 문서 — “읽지 못함”과 구별한다
+                         "noart": not p["articles"] and not re.search(r"^\s*제\s*\d*\s*조", raw, re.M)})
         gen = (_REG_CACHE["cur"] or (None, 0))[1] + 1
         _REG_CACHE.update({"key": key, "regs": regs, "cur": (regs, gen)})
         return regs
@@ -3744,7 +3746,13 @@ def health_row(r: dict, law_info: dict, today: str) -> dict:
                        f"내규 개정 뒤 시행된 상위법·행정규칙 {len(stale_laws)}건")
     score = max(0, 100 - pen)
     grade = next(g for g, cut in _H_GRADE if score >= cut)
-    if not any(not a["deleted"] for a in r["articles"]):
+    if r.get("noart"):
+        # 조 체계가 아닌 문서(헌장·선언문 등) — 점검 대상이 아니므로 점수 없이 목록 끝에 두고 정비 우선순위에서 뺀다
+        score, grade, reasons = None, "-", []
+        iss = [{"level": "info", "code": "noart", "no": "", "term": "",
+                "msg": "조(제N조) 체계가 아닌 문서(헌장·매뉴얼 등)라 조문 점검에서 뺐습니다."}]
+        cnt = {"noart": 1}
+    elif not any(not a["deleted"] for a in r["articles"]):
         # 원문에서 조문을 하나도 읽지 못했다 — 점검할 수 없는 내규를 “100점 A”로 보이지 않게 점수를 비우고 따로 알린다
         score, grade = None, "?"
         reasons.insert(0, "조문을 읽지 못함")
@@ -3772,10 +3780,11 @@ def ra_health():
     law_info = b.get("law_info") if isinstance(b.get("law_info"), dict) else {}
     today = _kst_today()
     rows = [health_row(r, law_info, today) for r in all_regs()]
-    rows.sort(key=lambda x: (-1 if x["score"] is None else x["score"], -(x["age"] or 0)))   # 읽지 못한 내규는 맨 앞
+    rows.sort(key=lambda x: (1000 if x["grade"] == "-" else -1 if x["score"] is None else x["score"], -(x["age"] or 0)))   # 읽지 못한 내규는 맨 앞, 조 체계가 아닌 문서는 맨 끝
     scored = [x for x in rows if x["score"] is not None]
     grades = {g: sum(1 for x in rows if x["grade"] == g) for g in "ABCDE"}
-    grades["?"] = len(rows) - len(scored)
+    grades["-"] = sum(1 for x in rows if x["grade"] == "-")
+    grades["?"] = len(rows) - len(scored) - grades["-"]
     all_laws = sorted({nm for x in rows for nm in x["laws"]})
     spell = {}                                               # 같은 규범의 여러 표기 중 가장 많이 쓴(같으면 띄어쓰기가 덜 깨진) 것 하나로 조회
     for x in rows:
@@ -3784,7 +3793,7 @@ def ra_health():
             spell[_nk(nm)][nm] += 1
     all_rules = sorted(max(v, key=lambda t: (v[t], -t.count(" "))) for v in spell.values())
     n = len(scored) or 1
-    return jsonify({"success": True, "today": today, "count": len(rows), "unread": len(rows) - len(scored),
+    return jsonify({"success": True, "today": today, "count": len(rows), "unread": grades["?"], "noart": grades["-"],
                     "rules": {"weights": _H_W, "grades": _H_GRADE,
                               "age": "2년 -4 · 3년 -8 · 5년 이상 -15", "law": "상위법·행정규칙 건당 -8(최대 -32)"},
                     "avg": round(sum(x["score"] for x in scored) / n, 1), "grades": grades,
