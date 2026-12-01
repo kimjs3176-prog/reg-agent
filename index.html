@@ -161,6 +161,12 @@ a.sm-item{text-decoration:none;}
 .op-bar i{display:block;height:100%;background:#3b82f6;transition:width .4s}
 .op-stat{font-size:13px;margin-top:8px}
 .op-err{font-size:13px;color:#b42318;margin:10px 0 0}
+.op-pc{margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)}
+.op-pc-note{margin-top:8px;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf)}
+.op-pc-h{font-size:12px;font-weight:700;margin:4px 0 6px}
+.op-pc-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0}
+.op-pc-row em{font-style:normal;color:var(--tx2,#666);font-size:12px}
+.op-pc-row .op-back{margin-top:0;padding:4px 10px;font-size:12px}
 .wp-note{font-size:12px;color:var(--mu);margin-bottom:12px;line-height:1.6;}
 .wp-note.chg{color:var(--color-danger-ink);font-weight:600;}
 .wp-btn{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:var(--radius-ctl);padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);text-decoration:none;display:inline-flex;align-items:center;transition:var(--t-state);}
@@ -8218,7 +8224,9 @@ function openOrgPicker(){
   const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
   _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
     <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
-    <div id="opList" class="op-list" role="listbox" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div>${back}`);
+    <div id="opList" class="op-list" role="listbox" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div>${back}
+    ${_pcOn()?`<div class="op-pc"><p class="op-note">${_PC_NOTE}</p><div id="opPcList"></div></div>`:''}`);
+  if(_pcOn()) _pcListView();
   setTimeout(()=>{ const q=document.getElementById('opQ'); if(q) q.focus(); },30);
 }
 let _opTimer=null, _opSeq=0;
@@ -8243,6 +8251,8 @@ async function _orgPick(id, name){
   await _orgPrepare(id, name);
 }
 let _orgPrepping=false;
+const _PC_NOTE='불러온 내규는 다음에 빨리 열리도록 <b>이 브라우저에도 저장</b>됩니다(기관 3곳까지). 공개된 내규 본문만 저장하고 개인정보는 저장하지 않으며, 브라우저의 사이트 데이터를 지우면 함께 지워집니다.';
+const _pcOn=()=>!!(window.__ORG__||{}).pc_store;
 // ── 사용자 PC 보관 — 불러온 기관 내규(서버가 서명한 묶음)를 이 브라우저(IndexedDB)에 두었다가, 서버가 비어 있으면 올려서 채운다 ──
 // ALIO 에서 다시 받고 바꾸는 서버 일을 줄인다. 위조한 묶음은 서버가 서명으로 걸러 낸다. 브라우저에는 기관 3곳까지 둔다.
 const _PC_DB='naegyu-pc', _PC_KEEP=3;
@@ -8263,7 +8273,7 @@ async function _pcPut(id, val){
   }catch(e){ return false; }
 }
 // 서버에서 서명한 묶음을 받아 이 PC 에 둔다(이미 같은 건수가 있으면 넘어감)
-async function _pcSave(id, count){
+async function _pcSave(id, count, name){
   const cur=await _pcGet(id); if(cur && cur.items && cur.items.length===count){ cur.at=Date.now(); _pcPut(id,cur); return true; }
   const items=[];
   for(let part=0, parts=1; part<parts && part<60; part++){
@@ -8271,8 +8281,20 @@ async function _pcSave(id, count){
     if(!d || !d.success) return false;
     parts=d.parts||0; (d.items||[]).forEach(x=>items.push({k:x.k,d:x.d,s:x.s}));
   }
-  return items.length ? _pcPut(id,{v:1, at:Date.now(), items}) : false;
+  const o=window.__ORG__||{};
+  return items.length ? _pcPut(id,{v:1, at:Date.now(), name:name||(o.id===id?o.name:'')||(cur&&cur.name)||id, items}) : false;
 }
+// 이 PC 에 저장된 기관 — 기관 고르기 창에 보여 주고 지울 수 있게
+async function _pcListView(){
+  const box=document.getElementById('opPcList'); if(!box) return;
+  let rows=[]; try{ const keys=await _pcTx('readonly', st=>_pcReq(st.getAllKeys()));
+    for(const k of keys||[]){ const v=await _pcGet(k); if(v) rows.push({id:k, name:v.name||k, n:(v.items||[]).length, at:v.at||0}); } }catch(e){}
+  if(!rows.length){ box.innerHTML='<div class="op-empty">이 브라우저에 저장된 기관 내규가 없습니다.</div>'; return; }
+  rows.sort((a,b)=>b.at-a.at);
+  box.innerHTML=`<div class="op-pc-h">이 브라우저에 저장된 기관</div>`+rows.map(r=>`<div class="op-pc-row"><span>${escHtml(r.name)} <em>${r.n}개 · ${new Date(r.at).toLocaleDateString('ko-KR')}</em></span><button type="button" class="op-back" onclick="_pcDel('${argAttr(r.id)}').then(_pcListView)">지우기</button></div>`).join('')+
+    (rows.length>1?`<button type="button" class="op-back" onclick="_pcClearAll()">모두 지우기</button>`:'');
+}
+async function _pcClearAll(){ try{ const keys=await _pcTx('readonly', st=>_pcReq(st.getAllKeys())); for(const k of keys||[]) await _pcDel(k); }catch(e){} _pcListView(); }
 // 이 PC 에 둔 묶음으로 서버를 채운다 → 채운 건수(없거나 못 쓰면 0)
 async function _pcSeed(id, onStat){
   const cur=await _pcGet(id); if(!cur || !(cur.items||[]).length) return 0;
@@ -8304,7 +8326,7 @@ async function _orgPrepareQuiet(id){
 }
 async function _orgPrepare(id, name){
   if(_orgPrepping) return; _orgPrepping=true;
-  const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>
+  const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
     <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…(보통 1~2분)</div><div id="opErr"></div>`);
   let tries=0, last=-1, still=0, t0=0, n0=0;
   const PER=0.6;                                   // 운영 측정: 내규 1건에 약 0.6초(122건 약 70초)
@@ -8343,7 +8365,7 @@ async function _orgPrepare(id, name){
       const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1~2분)';
       if(d.done && !d.ready){ fail(tot?'내규 파일을 하나도 읽지 못했습니다.':'이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
       if(d.done){ end=0; if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
-        await _pcSave(id, d.ready);
+        await _pcSave(id, d.ready, name);
         if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
       if(n===last){ if(++still>=4){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; } } else { last=n; still=0; }
     }

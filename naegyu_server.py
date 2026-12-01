@@ -921,7 +921,7 @@ def _org_page(fname: str):
     pub = {k: org[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
     pub = {k: ([_org_val(x) for x in v] if isinstance(v, list) else _org_val(v)) for k, v in pub.items()}
     pub.update({"id": _org_val(org.get("id", "")), "mode": org.get("mode", "bundled"),
-                "require_pick": bool(_naegyu_orgs.require_pick())})
+                "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key())})
     boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
     html = html.replace("</head>", boot + "\n</head>", 1)
     return Response(html, mimetype="text/html; charset=utf-8")
