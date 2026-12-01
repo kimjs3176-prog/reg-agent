@@ -342,3 +342,64 @@ def test_bundle_parts_fit_response_limit(ng, fake_alio, tmp_path, monkeypatch):
     r = c.get(f"/api/org/bundle?org={OID}&part=0")
     assert r.status_code == 200 and len(r.data) < 4_000_000 and b"\\uc81c" not in r.data
     assert o.BUNDLE_PART <= 1_000_000
+
+
+def test_cold_server_warms_from_kv(ng, fake_alio, tmp_path, monkeypatch):
+    """새 서버 인스턴스: 다른 서버가 KV 에 남긴 기관 데이터가 있으면 409 없이 그 자리에서 불러와 답한다."""
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    store = {}
+    monkeypatch.setattr(ng, "_STATS_URL", "https://kv.test")
+
+    def fake_redis(cmds):
+        out = []
+        for c in cmds:
+            if c[0] == "SET":
+                store[c[1]] = c[2]; out.append("OK")
+            else:
+                out.append(store.get(c[1]))
+        return out
+    monkeypatch.setattr(ng, "_redis", fake_redis)
+    o.prepare(ng, OID, budget=60)                       # 첫 서버가 준비(KV 에 남김)
+    import shutil
+    shutil.rmtree(o.org_dir(OID))                       # 새 서버(임시 저장소 비어 있음)
+    o._ctx.pop(OID, None); o._agent["ctx"].pop(OID, None); o._warm_fail.clear()
+    import alio
+    monkeypatch.setattr(alio, "_request", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ALIO 를 다시 부름")))
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value=OID)
+    r = c.get("/agent/api/regagent/catalog")
+    assert r.status_code == 200 and r.get_json()["count"] == 2
+    # KV 에도 없는 기관은 예전처럼 409(화면의 준비 창이 맡는다)
+    c2 = ng.app.test_client()
+    c2.set_cookie(key="ng_org", value="C0001")
+    assert c2.get("/agent/api/regagent/catalog").status_code == 409
+
+
+def test_infer_org_from_texts(tmp_path):
+    """기관장 직위·내규 관리 근거 규정을 그 기관 내규 글에서 짐작한다."""
+    import naegyu_orgs as o
+    man = []
+    for i, (title, body) in enumerate([("내규관리규정", "제1조(목적) 원장은 내규를 관리한다. " * 6),
+                                       ("인사규정", "제1조(목적) 원장이 임명한다. 부원장은 보좌한다. 이사장의 승인 " * 3),
+                                       ("문서관리규정", "제1조(목적) 원장은 문서를 관리한다.")]):
+        d = tmp_path / "regulations" / f"r{i}"
+        d.mkdir(parents=True)
+        (d / "text.txt").write_text(body, encoding="utf-8")
+        man.append({"slug": f"r{i}", "title": title})
+    (tmp_path / "manifest.json").write_text(json.dumps(man, ensure_ascii=False), encoding="utf-8")
+    assert o.infer_org(str(tmp_path), "시험원") == {"head": "원장", "deputy": "부원장", "rules_name": "내규관리규정"}
+    (tmp_path / "manifest.json").write_text("[]", encoding="utf-8")
+    assert o.infer_org(str(tmp_path), "시험원") == {}
+
+
+def test_graph_org_prefixed_and_wrapped_citations(ra, monkeypatch):
+    """「한국임업진흥원 일상감사 실시지침」(기관명을 붙인 우리 내규)·PDF 줄바꿈으로 갈린 이름도 같은 내규로 잇는다."""
+    regs = [{"slug": "감사규정", "title": "감사규정", "category": "", "revision": "", "articles": [], "addenda": "", "appendix": ""},
+            {"slug": "일상감사_실시지침", "title": "일상감사 실시지침", "category": "", "revision": "", "articles": [], "addenda": "", "appendix": ""}]
+    monkeypatch.setattr(ra, "all_regs", lambda: regs)
+    monkeypatch.setattr(ra, "_reg_text", lambda r: "「시험원 일상감\n사 실시지침」에 따른다." if r["slug"] == "감사규정" else "")
+    monkeypatch.setattr(ra, "ORG", {**dict(ra.ORG), "org_name": "시험원", "org_short": "시험원"})
+    monkeypatch.setattr(ra, "_GRAPH_CACHE", {"key": None, "v": None})
+    g = ra.citation_graph()
+    assert not g["broken"] and g["edges"]
