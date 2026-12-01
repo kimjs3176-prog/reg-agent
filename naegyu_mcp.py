@@ -320,7 +320,11 @@ def register(app, A):
         return f"{proto}://{host}" if host else ""
 
     def _link(q: str) -> str:
-        return f"{_base_url()}/?q={quote(q)}&mode=internal"
+        # 고른 기관(/regs/mcp?org=)으로 부른 결과면 링크도 그 기관 화면으로 연다
+        import naegyu_orgs
+        oid = naegyu_orgs.selected()
+        org = f"&org={oid}" if oid and oid != naegyu_orgs.bundled_id() else ""
+        return f"{_base_url()}/?q={quote(q)}&mode=internal{org}"
 
     def _art_label(no: str) -> str:
         m = re.match(r"^(\d+)의(\d+)$", str(no))

@@ -176,3 +176,17 @@ def test_agent_empty_cache_shapes_match_agent():
     src = open(reg_agent.__file__, encoding="utf-8").read()
     used = set(re.findall(r"_cache_(?:get|put)\((_[A-Z_]+)", src))
     assert used <= set(o._AG_RA), f"기관 전환에서 빠진 에이전트 캐시: {used - set(o._AG_RA)}"
+
+
+def test_regs_mcp_links_carry_org(ng, fake_alio):
+    import json as _j
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value=OID)
+    _prep(c)
+    r = ng.app.test_client().post(f"/regs/mcp?org={OID}", data=_j.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": "get_article", "arguments": {"regulation": "보수규정", "article": "1"}}}),
+                                  content_type="application/json", headers={"Accept": "application/json, text/event-stream"})
+    txt = "".join(x.get("text", "") for x in r.get_json()["result"]["content"])
+    assert f"&org={OID}" in txt
+    html = open(os.path.join(str(ROOT), "index.html"), encoding="utf-8").read()
+    assert "u.searchParams.get('org')" in html            # 화면은 ?org= 를 쿠키로 받아 그 기관으로 연다

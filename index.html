@@ -8281,6 +8281,8 @@ async function _orgPrepare(id, name){
     }
     return r;
   };
+  try{ const u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();   // MCP 결과 링크 등 ?org=기관코드
+    if(/^[A-Z]\d{3,6}$/.test(q) && q!==(window.__ORG__||{}).id){ _orgCookie(q); u.searchParams.delete('org'); location.replace(u.toString()); return; } }catch(e){}
   const start=()=>{ const o=window.__ORG__||{};
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{ if(d && d.mode==='org' && !d.done) _orgPrepare(o.id,o.name); }).catch(()=>{});
