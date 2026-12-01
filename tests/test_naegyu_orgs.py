@@ -317,7 +317,7 @@ def test_browser_bundle_seed_roundtrip(ng, fake_alio, tmp_path, monkeypatch):
 def test_pc_storage_in_page():
     """화면: 다 불러오면 이 PC(IndexedDB)에 저장, 서버가 비어 있으면 먼저 이 PC 보관본으로 채운다."""
     html = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "indexedDB.open(_PC_DB,1)" in html and "async function _pcSeed(id, onStat)" in html and "await _pcSave(id, d.ready);" in html
+    assert "indexedDB.open(_PC_DB,1)" in html and "async function _pcSeed(id, onStat)" in html and "await _pcSave(id, d.ready, name);" in html
     assert "const seeded=await _pcSeed(id," in html and "CompressionStream('gzip')" in html
 
 
