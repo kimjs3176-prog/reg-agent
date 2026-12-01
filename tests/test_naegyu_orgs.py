@@ -329,3 +329,16 @@ def test_pc_storage_notice(ng, monkeypatch):
     assert '"pc_store": true' in ng.app.test_client().get("/").get_data(as_text=True)
     monkeypatch.delenv("NAEGYU_SEAL_KEY")
     assert '"pc_store": false' in ng.app.test_client().get("/").get_data(as_text=True)
+
+
+def test_bundle_parts_fit_response_limit(ng, fake_alio, tmp_path, monkeypatch):
+    """묶음 조각은 Vercel 응답 상한(4.5MB) 안 — 한글을 풀지 않고 UTF-8 로, 조각은 100만 글자 이하."""
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    monkeypatch.setenv("NAEGYU_SEAL_KEY", "k")
+    c = ng.app.test_client()
+    c.set_cookie(key="ng_org", value=OID)
+    _prep(c)
+    r = c.get(f"/api/org/bundle?org={OID}&part=0")
+    assert r.status_code == 200 and len(r.data) < 4_000_000 and b"\\uc81c" not in r.data
+    assert o.BUNDLE_PART <= 1_000_000
