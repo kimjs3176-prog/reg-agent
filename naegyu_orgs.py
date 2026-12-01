@@ -47,7 +47,7 @@ CONCURRENCY = 4
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
 KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
 BUNDLE_V = 1                            # 브라우저 보관 묶음 형식 — 변환 결과 모양이 바뀌면 올린다(예전 묶음은 받지 않음)
-BUNDLE_PART = 2_500_000                 # 묶음 한 조각 크기(글자) — Vercel 응답 상한(4.5MB) 안에
+BUNDLE_PART = 1_000_000                 # 묶음 한 조각 크기(글자) — 한글 3바이트라 응답 약 3MB, Vercel 응답 상한(4.5MB) 안에
 SEED_MAX = 40 * 1024 * 1024             # 브라우저가 올리는 묶음 한 번의 최대 크기(압축 푼 뒤)
 FAIL_V = 2                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도
 
@@ -712,7 +712,9 @@ def register(app, N) -> None:
         parts = bundle_parts(bundle_items(oid))
         if part >= len(parts):
             return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": []})
-        r = jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": parts[part]})
+        # 한글을 \\uXXXX 로 풀면 3배로 커진다 — 그대로(UTF-8) 보낸다
+        r = Response(json.dumps({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": parts[part]},
+                                ensure_ascii=False, separators=(",", ":")), mimetype="application/json")
         r.headers["Cache-Control"] = "no-store"
         return r
 
