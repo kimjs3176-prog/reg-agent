@@ -8243,6 +8243,16 @@ async function _orgPick(id, name){
   await _orgPrepare(id, name);
 }
 let _orgPrepping=false;
+// 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
+async function _orgPrepareQuiet(id){
+  if(_orgPrepping) return; _orgPrepping=true;
+  try{
+    for(let i=0;i<20;i++){
+      let d; try{ d=await (await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){ return; }
+      if(!d || !d.success || d.done) return;
+    }
+  } finally { _orgPrepping=false; }
+}
 async function _orgPrepare(id, name){
   if(_orgPrepping) return; _orgPrepping=true;
   const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>
@@ -8299,7 +8309,11 @@ async function _orgPrepare(id, name){
     if(/^[A-Z]\d{3,6}$/.test(q) && q!==(window.__ORG__||{}).id){ _orgCookie(q); u.searchParams.delete('org'); location.replace(u.toString()); return; } }catch(e){}
   const start=()=>{ const o=window.__ORG__||{};
     if(o.require_pick && o.mode!=='org') openOrgPicker();
-    else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{ if(d && d.mode==='org' && !d.done) _orgPrepare(o.id,o.name); }).catch(()=>{});
+    else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
+      if(!d || d.mode!=='org' || d.done) return;
+      if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
+      else _orgPrepare(o.id,o.name);                   // 이 서버엔 아직 없음 — 진행률 창
+    }).catch(()=>{});
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

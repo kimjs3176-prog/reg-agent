@@ -197,3 +197,9 @@ def test_prepare_dialog_shows_eta():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     assert "const PER=0.6;" in html and "남은 시간 약 " in html and "(보통 1~2분)" in html
     assert "setInterval(()=>{ const st=document.getElementById('opStat')" in html and "clearInterval(tick)" in html
+
+
+def test_reopen_continues_quietly():
+    """다시 연 화면의 서버에 그 기관 내규가 일부 있으면 진행률 창 없이 뒤에서 이어 받는다(창이 계속 떠 있던 문제)."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "async function _orgPrepareQuiet(id)" in html and "if(d.ready>0) _orgPrepareQuiet(o.id);" in html
