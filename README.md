@@ -31,7 +31,7 @@
 
 ## 🌐 웹 화면 — 내규똑똑
 
-[reg-agent-mcp.vercel.app](https://reg-agent-mcp.vercel.app) 첫 화면은 **내규똑똑**입니다. 브라우저에서 바로 씁니다.
+[reg-agent.vercel.app](https://reg-agent.vercel.app) 첫 화면은 **내규똑똑**입니다. 브라우저에서 바로 씁니다.
 
 | | 할 수 있는 일 |
 |:---:|---|
@@ -54,7 +54,7 @@
 ### 커넥터 주소
 
 ```
-https://reg-agent-mcp.vercel.app/mcp
+https://reg-agent.vercel.app/mcp
 ```
 
 인증은 필요 없습니다. 주소를 브라우저로 열면 아래 연결 안내가 나옵니다.
@@ -96,13 +96,13 @@ https://reg-agent-mcp.vercel.app/mcp
 **Claude Code**
 
 ```bash
-claude mcp add --transport http reg-agent https://reg-agent-mcp.vercel.app/mcp
+claude mcp add --transport http reg-agent https://reg-agent.vercel.app/mcp
 ```
 
 **VS Code · Cursor** — `.vscode/mcp.json`
 
 ```json
-{ "servers": { "reg-agent": { "type": "http", "url": "https://reg-agent-mcp.vercel.app/mcp" } } }
+{ "servers": { "reg-agent": { "type": "http", "url": "https://reg-agent.vercel.app/mcp" } } }
 ```
 
 </details>

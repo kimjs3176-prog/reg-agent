@@ -2383,8 +2383,8 @@ def _t54_7():
     def _acao(origin):
         return c.get("/api/law/suggest?q=x", headers={"Origin": origin}).headers.get("Access-Control-Allow-Origin")
     check(_acao("https://agro-law-attacker.vercel.app") is None, "(7) 남의 agro-law-attacker.vercel.app 은 CORS 거부")
-    check(_acao("https://reg-agent-mcp.vercel.app") == "https://reg-agent-mcp.vercel.app", "(7) 운영 주소 reg-agent-mcp.vercel.app 허용")
-    pv = "https://reg-agent-mcp-git-main-kimjs3176-5164s-projects.vercel.app"
+    check(_acao("https://reg-agent.vercel.app") == "https://reg-agent.vercel.app", "(7) 운영 주소 reg-agent.vercel.app 허용")
+    pv = "https://reg-agent-git-main-kimjs3176-5164s-projects.vercel.app"
     check(_acao(pv) == pv, "(7) 이 팀 미리보기 주소 허용")
     check(_acao("https://agro-law-git-x-otherteam.vercel.app") is None, "(7) 다른 팀 미리보기는 거부")
     check(_acao("http://localhost:5000") == "http://localhost:5000", "(7) 로컬 개발은 그대로 허용")
