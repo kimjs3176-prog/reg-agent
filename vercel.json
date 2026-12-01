@@ -11,7 +11,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
-      "includeFiles": "{assets/**,certs/**,mcp_server/**,regulations/**,samples/**,org_config.json,regulations_manifest.json,regulations_vectors.json,regulations_vectors.bin}"
+      "includeFiles": "{assets/**,certs/**,mcp_server/**,regulations/**,samples/**,tools/**,org_config.json,regulations_manifest.json,regulations_vectors.json,regulations_vectors.bin,index.html,upload.html,ontology.json}"
     }
   },
   "routes": [

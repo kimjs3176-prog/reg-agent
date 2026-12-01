@@ -127,5 +127,8 @@
         {"t": "각종 위원회를 거쳐 고친 내규는 내규관리부서와 반드시 공유합니다."}
       ]
     }
-  }
+  },
+  "naegyu": {"_comment": "내규똑똑 화면의 기관 문구·링크(brand=머리 영문 약칭, home=기관 홈페이지, secretary_url=서무비서 링크·비우면 메뉴 숨김, law_keywords=법령 조회 바로 찾기). 비운 항목은 org_name·org_short 로 채운다.",
+    "brand": "KOAT", "home": "https://www.koat.or.kr", "secretary_url": "https://koat-workplace-1.vercel.app/",
+    "law_keywords": ["농지법", "종자산업법", "농촌진흥법", "농약관리법", "비료관리법", "축산법", "식물방역법", "발명진흥법", "특허법"]}
 }

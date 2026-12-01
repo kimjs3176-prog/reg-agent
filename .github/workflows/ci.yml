@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,6 +29,11 @@ jobs:
         run: node --check assets/reg_agent.js
       - name: 엔진 로직 테스트
         run: node --test tests/js/*.test.mjs
+      # 내규똑똑(첫 화면·내규/법령 조회·내규 MCP /regs/mcp) — naegyu_server.py·index.html
+      - name: 내규똑똑 안전성 회귀 시험
+        run: python scripts/naegyu_safety_test.py
+      - name: 내규똑똑 자동완성 시험
+        run: node scripts/naegyu_autocomplete_test.mjs
       # 내규똑똑(agro-law)은 이 코드를 Python 3.11 로 돌린다 — 3.12 전용 문법(f-string 안 \ 등)이 들어오지 않게
       - uses: actions/setup-python@v5
         with:
