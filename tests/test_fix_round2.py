@@ -55,9 +55,10 @@ def test_bulk_includes_appendix(client):
     g = next(x for x in d["regs"] if x["reg"] == "직제규정 시행세칙")
     assert g["appx"] and sum(x["count"] for x in g["appx"]) >= 9
     assert "별표 6 중 “기획조정실”을 각각 “경영기획실”로 한다." in g["amend_text"]
-    assert any(x["reg"] == "재무회계규정 시행세칙" and not x["articles"] and x["appx"] for x in d["regs"])   # 별표에만 있는 내규도
+    d2 = client.post("/api/regagent/bulk", json={"old": "기획운영본부", "new": "경영기획본부"}).get_json()
+    assert any(x["reg"] == "인사규정 시행세칙" and not x["articles"] and x["appx"] for x in d2["regs"])   # 별표에만 있는 내규도
     d = client.post("/api/regagent/bulk", json={"old": "기획운영본부", "new": "경영기획본부"}).get_json()
-    assert d["reg_count"] == 25 and d["total"] == 35
+    assert d["reg_count"] == 24 and d["total"] == 33
 
 
 def test_review_regressions_round2(ra, client):

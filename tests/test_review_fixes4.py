@@ -51,10 +51,19 @@ def test_advise_ai_gets_gap_caveat(client, monkeypatch):
 
 
 def test_dup_regs_and_health():
-    d = ra.dup_regs()
-    assert any(o["slug"] == "직업창업규칙" for o in d.get("직원창업규칙", []))
-    row = ra.health_row(ra.find_reg("직업창업규칙"), {}, "20261025")
-    assert row["counts"].get("dupreg") == 1 and row["issues"][-1]["other"] == "직원창업규칙"   # 기존 문제 순번(화면 고른 상태)을 밀지 않게 뒤에
+    # 파일명 오타로 같은 내규가 두 번 등록된 경우(예: “직업창업규칙” ↔ 「직원창업규칙」) — 데이터에서 오타본이 정리돼 시험용으로 넣는다.
+    # 번들 목록 객체에 넣어야 파생 색인 캐시를 쓴다(다른 목록이면 매번 다시 만들어 느리다)
+    real = ra.all_regs()
+    src = next(r for r in real if r["slug"] == "직원창업규칙")
+    twin = {**src, "slug": "직업창업규칙", "title": "직업창업규칙"}
+    real.append(twin)
+    try:
+        d = ra.dup_regs()
+        assert any(o["slug"] == "직업창업규칙" for o in d.get("직원창업규칙", []))
+        row = ra.health_row(twin, {}, "20261025")
+        assert row["counts"].get("dupreg") == 1 and row["issues"][-1]["other"] == "직원창업규칙"   # 기존 문제 순번(화면 고른 상태)을 밀지 않게 뒤에
+    finally:
+        real.remove(twin)
 
 
 def test_law_official_and_lint():
