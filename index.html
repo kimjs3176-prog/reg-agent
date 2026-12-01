@@ -8216,7 +8216,7 @@ function openOrgPicker(){
   const o=window.__ORG__||{};
   const cur=o.mode==='org'?`<div class="op-cur">지금: <b>${escHtml(o.name||'')}</b></div>`:'';
   const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
-  _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분 걸립니다.</p>
+  _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
     <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
     <div id="opList" class="op-list" role="listbox" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div>${back}`);
   setTimeout(()=>{ const q=document.getElementById('opQ'); if(q) q.focus(); },30);
@@ -8243,12 +8243,32 @@ async function _orgPick(id, name){
   await _orgPrepare(id, name);
 }
 let _orgPrepping=false;
+// 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
+async function _orgPrepareQuiet(id){
+  if(_orgPrepping) return; _orgPrepping=true;
+  try{
+    for(let i=0;i<20;i++){
+      let d; try{ d=await (await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){ return; }
+      if(!d || !d.success || d.done) return;
+    }
+  } finally { _orgPrepping=false; }
+}
 async function _orgPrepare(id, name){
   if(_orgPrepping) return; _orgPrepping=true;
   const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>
-    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…</div><div id="opErr"></div>`);
-  let tries=0, last=-1, still=0;
-  const fail=(msg)=>{ const el=document.getElementById('opErr');
+    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…(보통 1~2분)</div><div id="opErr"></div>`);
+  let tries=0, last=-1, still=0, t0=0, n0=0;
+  const PER=0.6;                                   // 운영 측정: 내규 1건에 약 0.6초(122건 약 70초)
+  const fmtT=sec=>{ sec=Math.max(5,Math.round(sec/5)*5); return sec<60?`${sec}초`:`${Math.floor(sec/60)}분${sec%60?` ${sec%60}초`:''}`; };
+  let end=0, label='';
+  const eta=(n,tot)=>{ const left=tot-n; if(left<=0){ end=0; return ''; }
+    const now=Date.now()/1000, done=n-n0;
+    const rate=(t0 && done>=8)?done/Math.max(1,now-t0):1/PER;   // 8건 넘게 받으면 실제 속도로
+    end=now+left/rate; return `남은 시간 약 ${fmtT(left/rate)}`; };
+  // 준비 요청(약 20초) 사이에도 남은 시간이 1초마다 줄어들게
+  const tick=setInterval(()=>{ const st=document.getElementById('opStat'); if(!st||!document.getElementById('opBar')){ clearInterval(tick); return; }
+    if(end&&label){ const r=end-Date.now()/1000; st.textContent=label+(r>3?` · 남은 시간 약 ${fmtT(r)}`:' · 거의 다 됐습니다'); } },1000);
+  const fail=(msg)=>{ end=0; const el=document.getElementById('opErr');
     if(el) el.innerHTML=`<p class="op-err">${escHtml(msg)}</p><button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">다시 시도</button> <button type="button" class="op-back" onclick="_orgPick('','')">기관 선택 지우기</button>`; };
   try{
     for(;;){
@@ -8261,12 +8281,16 @@ async function _orgPrepare(id, name){
       tries=0;
       const tot=d.total||0, n=(d.ready||0)+((d.failed||[]).length), pct=tot?Math.round(n/tot*100):0;
       const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); }
-      const st=document.getElementById('opStat'); if(st) st.textContent=tot?`${n} / ${tot}개 내규${(d.failed||[]).length?` (읽지 못한 파일 ${(d.failed||[]).length}개)`:''}`:'목록을 받는 중…';
+      const fl=(d.failed||[]).length;
+      label=tot?`${n} / ${tot}개 내규${fl?` (읽지 못한 파일 ${fl}개)`:''}`:'';
+      if(tot && !t0){ t0=Date.now()/1000; n0=n; }
+      const et=tot?eta(n,tot):'';
+      const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1~2분)';
       if(d.done && !d.ready){ fail(tot?'내규 파일을 하나도 읽지 못했습니다.':'이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
-      if(d.done){ if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),600); return; }
+      if(d.done){ end=0; if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),600); return; }
       if(n===last){ if(++still>=4){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; } } else { last=n; still=0; }
     }
-  } finally { _orgPrepping=false; }
+  } finally { _orgPrepping=false; clearInterval(tick); }
 }
 // 서버가 '아직 준비 안 됨'(새 서버 인스턴스)·'기관을 먼저 고르세요'로 답하면 알아서 준비하거나 고르기 창을 연다
 (function(){
@@ -8285,7 +8309,11 @@ async function _orgPrepare(id, name){
     if(/^[A-Z]\d{3,6}$/.test(q) && q!==(window.__ORG__||{}).id){ _orgCookie(q); u.searchParams.delete('org'); location.replace(u.toString()); return; } }catch(e){}
   const start=()=>{ const o=window.__ORG__||{};
     if(o.require_pick && o.mode!=='org') openOrgPicker();
-    else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{ if(d && d.mode==='org' && !d.done) _orgPrepare(o.id,o.name); }).catch(()=>{});
+    else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
+      if(!d || d.mode!=='org' || d.done) return;
+      if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
+      else _orgPrepare(o.id,o.name);                   // 이 서버엔 아직 없음 — 진행률 창
+    }).catch(()=>{});
   };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
