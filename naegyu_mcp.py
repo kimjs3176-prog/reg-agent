@@ -706,7 +706,8 @@ def register(app, A):
 
     def _annex_rows() -> list:
         man = A._load_reg_manifest()
-        key = (len(man), sum(len(m.get("revision", "")) for m in man))
+        # 기관마다 규정 폴더가 다르다(naegyu_orgs 가 REG_DIR·목록을 바꿔 끼움) — 같은 건수의 다른 기관 표를 주지 않게
+        key = (A.REG_DIR, id(man), len(man), sum(len(m.get("revision", "")) for m in man))
         if _ANNEX_IDX["key"] != key:
             rows = []
             for m in man:

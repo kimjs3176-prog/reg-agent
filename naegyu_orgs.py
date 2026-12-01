@@ -477,6 +477,8 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         if st["done"] and (added or not os.path.isfile(os.path.join(org_dir(oid), HEALTH_KEY + ".json"))) \
                 and time.time() - t_start < budget + GRACE + 4:
             health_precompute(oid)                       # 첫 건강검진이 수 초 걸리지 않게(새 인스턴스는 KV 에 남긴 것을 읽는다)
+            if time.time() - t_start < budget + GRACE + 8:
+                derived_precompute(oid)                  # 첫 검색도(새 인스턴스는 KV 에 남긴 색인을 받는다)
         return {**st, "took": round(time.time() - t_start, 1)}
     finally:
         lk.release()
@@ -579,6 +581,7 @@ def seed(N, oid: str, items: list) -> dict:
             _agent["ctx"].pop(oid, None)
             if status(oid)["done"]:
                 health_precompute(oid)                   # 브라우저 묶음으로 채운 서버도 첫 건강검진을 바로
+                derived_restore(oid) or derived_precompute(oid)
     return {"accepted": acc, "rejected": rej, "skipped": skip, **status(oid)}
 
 
@@ -661,6 +664,8 @@ def warm(oid: str, budget: float = 20.0) -> bool:
         print(f"[org] 자동 불러오기 실패({oid}): {type(e).__name__}")
     if not ready(oid):
         _warm_fail[oid] = time.time()
+    else:
+        derived_restore(oid)                             # KV 에서 채운 서버는 검색 색인도 받아 둔다(첫 검색을 빠르게)
     return ready(oid)
 
 
@@ -790,6 +795,65 @@ def health_store(oid: str) -> dict:
             _kv_put(N, oid, HEALTH_KEY, d)
 
     return {"load": load, "save": save}
+
+
+# ── 검색 색인 보관 — 내규똑똑 검색(조문 청크·별표/서식 목록·낱말표)을 기관 내규 준비가 끝나면 한 번 만들어
+#  기관 폴더(<org>/regulations.derived.json.gz)와 KV 에 둔다. 새 인스턴스는 KV 에서 받아 쓰므로 첫 검색이 수 초 걸리지 않는다.
+#  파일은 이미 gzip 이라 KV 값 상한(KV_MAX)을 넘으면 조각으로 나눠 둔다. 내용이 맞는지는 서버 쪽 지문이 다시 확인한다.
+DERIVED_KEY = "derived"
+
+
+def derived_precompute(oid: str) -> bool:
+    N = _mods.get("server")
+    if N is None or not hasattr(N, "build_and_save_derived") or not ready(oid):
+        return False
+    try:
+        reg_dir = os.path.join(org_dir(oid), "regulations")
+        path = N.build_and_save_derived(reg_dir, os.path.join(org_dir(oid), "manifest.json"))
+        if not path or not os.path.isfile(path) or not _kv_on(N):
+            return bool(path)
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        b64 = base64.b64encode(raw).decode()
+        parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
+        if len(parts) > 8:                               # 너무 큰 기관은 KV 에 두지 않는다(파일만)
+            return True
+        meta = {"parts": len(parts), "sha": hashlib.sha256(raw).hexdigest(), "at": time.time()}
+        ttl = str(int(30 * 86400))
+        N._redis([["SET", f"ng:{oid}:{DERIVED_KEY}:{i}", v, "EX", ttl] for i, v in enumerate(parts)])
+        _kv_put(N, oid, DERIVED_KEY, meta)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
+        return True
+    except Exception as e:                               # noqa: BLE001 — 못 해도 검색은 첫 요청 때 만든다
+        print(f"[org] 검색 색인 미리 만들기 실패({oid}): {type(e).__name__}")
+        return False
+
+
+def derived_restore(oid: str) -> bool:
+    """이 서버에 기관 검색 색인 파일이 없으면 KV 에 둔 것을 받아 둔다(맞지 않으면 서버가 다시 만든다)."""
+    N = _mods.get("server")
+    if N is None or not hasattr(N, "derived_path") or not _kv_on(N):
+        return False
+    try:
+        path = N.derived_path(os.path.join(org_dir(oid), "regulations"))
+        if os.path.isfile(path):
+            return True
+        meta = _kv_get(N, oid, [DERIVED_KEY]).get(DERIVED_KEY)
+        if not isinstance(meta, dict) or not 0 < int(meta.get("parts") or 0) <= 8:
+            return False
+        res = N._redis([["GET", f"ng:{oid}:{DERIVED_KEY}:{i}"] for i in range(int(meta["parts"]))])
+        if any(not v for v in res):
+            return False
+        raw = base64.b64decode("".join(res))
+        if hashlib.sha256(raw).hexdigest() != meta.get("sha"):
+            return False
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        os.replace(tmp, path)
+        return True
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] 검색 색인 받기 실패({oid}): {type(e).__name__}")
+        return False
 
 
 def health_precompute(oid: str) -> bool:
