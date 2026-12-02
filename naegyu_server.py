@@ -925,7 +925,17 @@ def _org_page(fname: str):
                 "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key())})
     boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
     html = html.replace("</head>", boot + "\n</head>", 1)
-    return Response(html, mimetype="text/html; charset=utf-8")
+    # 화면 틀(약 0.9MB)은 기관이 같으면 매번 같다 — ETag 로 다시 받지 않게(바뀌면 새로 받는다)
+    import hashlib as _hl
+    etag = '"' + _hl.sha256(html.encode("utf-8")).hexdigest()[:20] + '"'
+    if etag in (request.headers.get("If-None-Match") or ""):
+        r = Response(status=304)
+    else:
+        r = Response(html, mimetype="text/html; charset=utf-8")
+    r.headers["ETag"] = etag
+    r.headers["Cache-Control"] = "no-cache"                  # 쓸 때마다 확인(304 면 본문 없이)
+    r.headers["Vary"] = "Cookie"                             # 고른 기관(쿠키)마다 다른 화면
+    return r
 
 
 def _normalize_admrul(item: dict) -> dict:
