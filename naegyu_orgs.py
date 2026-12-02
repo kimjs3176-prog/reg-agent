@@ -38,6 +38,7 @@ from flask import Response, g, jsonify, request
 ORG_ROOT = os.environ.get("NAEGYU_ORG_DIR") or os.path.join(tempfile.gettempdir(), "naegyu-orgs")
 COOKIE = "ng_org"
 _ID_RE = re.compile(r"^[A-Z]\d{3,6}$")
+LIST_KEEP = 30 * 86400                  # KV 에 목록을 남겨 두는 기간(변환본과 같게) — 하루 지난 목록으로도 새 서버를 채우고 뒤에서 새로 받는다
 LIST_TTL = 24 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기 — KV 에 두어 서버끼리 같이 쓴다
 MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버에서 동시에 준비하는 기관 수(ALIO·서버 부담)
 MAX_ORGS = int(os.environ.get("NAEGYU_MAX_ORGS", "8"))             # 한 서버 임시 저장소에 두는 기관 수
@@ -165,7 +166,7 @@ def reg_list(oid: str, force: bool = False) -> dict:
     out = {"org": {k: org.get(k, "") for k in ("id", "name", "type", "dept", "apbaType")}, "at": time.time(), "regs": regs}
     _write_json(p, out)
     if N is not None:
-        _kv_put(N, oid, "list", out, ttl=LIST_TTL)
+        _kv_put(N, oid, "list", out, ttl=LIST_KEEP)        # 새것인지는 저장 시각(at)으로 본다 — 하루 지난 목록도 남겨 두어야 새 서버가 그것으로 채운다
     return out
 
 
