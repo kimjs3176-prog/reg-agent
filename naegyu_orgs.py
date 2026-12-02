@@ -706,7 +706,8 @@ def _current() -> dict:
 def selected() -> str:
     """고른 기관 — 쿠키(화면), X-Org 머리글, ?org=(MCP 주소 등)."""
     try:
-        return valid_id(request.cookies.get(COOKIE) or request.headers.get("X-Org") or request.args.get("org") or "")
+        return valid_id(g.get("_path_org") or request.cookies.get(COOKIE) or request.headers.get("X-Org")
+                        or request.args.get("org") or "")
     except RuntimeError:                                 # 요청 밖
         return ""
 

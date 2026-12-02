@@ -1,0 +1,69 @@
+"""기관 주소 — /C0046 처럼 기관 번호가 붙은 주소로 열면 그 기관 화면이 바로 나온다(공유용)."""
+import json
+import pathlib
+import re
+import subprocess
+
+from test_naegyu_orgs import OID, fake_alio, ng  # noqa: F401  (픽스처)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _boot(html: str) -> dict:
+    return json.loads(re.search(r"window\.__ORG__=(\{.*?\});</script>", html).group(1))
+
+
+def test_org_path_opens_that_org_and_sets_cookie(ng, fake_alio):
+    c = ng.app.test_client()
+    for path in (f"/{OID}", f"/{OID}/", f"/{OID.lower()}/agent", f"/{OID}/law/", f"/{OID}/policy"):
+        r = c.get(path)
+        assert r.status_code == 200, path
+        o = _boot(r.get_data(as_text=True))
+        assert o["id"] == OID and o["mode"] == "org" and o["name"] == "시험공단", path
+        assert f"ng_org={OID}" in r.headers.get("Set-Cookie", ""), path
+
+
+def test_org_path_wins_over_cookie(ng, fake_alio):
+    c = ng.app.test_client()
+    c.set_cookie("ng_org", "C0001")
+    o = _boot(c.get(f"/{OID}").get_data(as_text=True))
+    assert o["id"] == OID                                 # 공유받은 주소의 기관이 먼저
+
+
+def test_non_org_paths_unaffected(ng, fake_alio):
+    c = ng.app.test_client()
+    assert c.get("/upload").status_code == 200
+    assert c.get("/agent").status_code == 200
+    for bad in ("/favicon.ico", "/robots.txt", "/C12", "/C0046/xyz", "/hello"):
+        assert c.get(bad).status_code == 404, bad
+    r = c.get("/C8888")                                    # 모르는 기관 번호 — 보통 화면, 쿠키는 그대로
+    assert r.status_code == 200 and "ng_org=" not in r.headers.get("Set-Cookie", "")
+
+
+def _run_js(path: str, body: str) -> str:
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    head = re.search(r"<script>/\* 기관 주소:.*?</script>", html, re.S).group(0)[len("<script>"):-len("</script>")]
+    js = f"""
+const calls=[]; global.location={{pathname:{json.dumps(path)}, search:'', hash:''}};
+global.document={{documentElement:{{classList:{{add(c){{calls.push('class:'+c)}}}}}}}};
+global.history={{state:null, pushState(s,t,u){{calls.push(u)}}, replaceState(s,t,u){{calls.push(u)}}}};
+global.window=global;
+{head}
+{body}
+console.log(JSON.stringify(calls));"""
+    return subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+
+
+def test_prefix_kept_on_in_app_navigation():
+    out = json.loads(_run_js("/C0046/policy", "calls.push(_locPath()); history.pushState({},'','/agent'); "
+                                              "history.pushState({},'','/?tool=x'); history.replaceState({},'','/C0046/law');"))
+    assert out == ["class:policy-only", "/policy", "/C0046/agent", "/C0046/?tool=x", "/C0046/law"]
+    out = json.loads(_run_js("/agent", "calls.push(_locPath()); history.pushState({},'','/law');"))
+    assert out == ["/agent", "/law"]                       # 번호 없는 주소는 그대로
+
+
+def test_pick_moves_to_org_url():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "function _orgSetUrl(id)" in html
+    assert re.search(r"async function _orgPick\(id, name\)\{\s*_orgCookie\(id\);\s*_orgSetUrl\(id\);", html)
+    assert "if(o0.mode==='org' && o0.id && (window.__ORG_PREFIX__||'')!=='/'+o0.id){ _orgSetUrl(o0.id); }" in html
