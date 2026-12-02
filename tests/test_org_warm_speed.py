@@ -186,3 +186,22 @@ def test_stale_list_with_missing_items_is_not_marked_ready(kv):
     assert not O.warm(OID)
     assert not O.ready(OID)                                  # 빠진 채로 '준비됨'이 되지 않는다(화면이 준비를 이어 받는다)
     assert kv["refreshed"] == []
+
+
+def test_list_kept_in_kv_longer_than_refresh_period(monkeypatch, tmp_path):
+    # 목록을 하루(LIST_TTL)만 KV 에 두면 하루 뒤 새 서버가 채울 목록이 없어 409 — 30일 두고 새것인지는 저장 시각으로 본다
+    import alio
+    import naegyu_orgs as O
+    import naegyu_server as N
+    monkeypatch.setattr(O, "ORG_ROOT", str(tmp_path))
+    sets = []
+    monkeypatch.setattr(N, "_STATS_URL", "https://kv.example")
+    monkeypatch.setattr(N, "_redis", lambda cmds: [sets.append(c) or "OK" for c in cmds])
+    org = {"id": "C9995", "name": "시험공단", "type": "", "dept": "", "apbaType": ""}
+    monkeypatch.setattr(alio, "list_orgs", lambda deadline=None: [org])
+    monkeypatch.setattr(alio, "_search_org", lambda o, kw, cat, deadline=None: [])
+    monkeypatch.setattr(alio, "_mark_superseded", lambda rows: rows)
+    monkeypatch.setitem(O._mods, "server", N)
+    O.reg_list("C9995", force=True)
+    ex = [int(c[c.index("EX") + 1]) for c in sets if c[0] == "SET" and c[1] == "ng:C9995:list"]
+    assert ex and ex[0] >= 7 * 86400 and O.LIST_KEEP > O.LIST_TTL
