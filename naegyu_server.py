@@ -882,6 +882,21 @@ def index():
     return _org_page("index.html")
 
 
+@app.route("/<oid>")           # 기관 주소 — /C0046 처럼 기관 번호로 열면 그 기관 화면(공유한 주소로 바로 연다)
+@app.route("/<oid>/")
+@app.route("/<oid>/<any(policy, agent, law):view>")
+@app.route("/<oid>/<any(policy, agent, law):view>/")
+def org_index(oid, view=""):
+    if not re.match(r"^[A-Za-z]\d{3,6}$", oid or ""):
+        return Response("Not Found", status=404, mimetype="text/plain")
+    from flask import g
+    g._path_org = oid.upper()
+    r = _org_page("index.html")
+    if _page_org().get("id") == g._path_org:           # 아는 기관이면 쿠키도 그 기관으로(이후 API 요청이 이 기관으로)
+        r.set_cookie(_naegyu_orgs.COOKIE, g._path_org, max_age=31536000, path="/", samesite="Lax")
+    return r
+
+
 def _org_val(v) -> str:
     """화면 틀에 넣는 기관 문구 — HTML 속성·JS 문자열 어디에 들어가도 깨지지 않게 위험 글자를 뺀다."""
     return re.sub(r"[<>\"'`\\]", "", str(v or ""))[:200]

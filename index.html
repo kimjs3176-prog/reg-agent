@@ -3,7 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<script>/* /policy: 규정조회 전용 화면 */ if(/^\/policy\/?$/.test(location.pathname)) document.documentElement.classList.add('policy-only');</script>
+<script>/* 기관 주소: /C0046/… 처럼 맨 앞에 기관 번호가 붙으면 그 기관 화면 — 화면 안의 길(/agent·/law·/policy·?tool=)은 번호를 뗀 _locPath() 로 본다 */
+(function(){ var m=location.pathname.match(/^\/([A-Za-z]\d{3,6})(?=\/|$)/); window.__ORG_PREFIX__=m?'/'+m[1].toUpperCase():''; })();
+function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; return b && p.toUpperCase().indexOf(b)===0 ? (p.slice(b.length)||'/') : p; }
+/* 화면이 주소를 바꿀 때(/agent·/?tool= 등)도 기관 번호를 앞에 붙인다 */
+(function(){ ['pushState','replaceState'].forEach(function(k){ var f=history[k]; if(!f) return;
+  history[k]=function(st, t, url){ var b=window.__ORG_PREFIX__||'';
+    if(b && typeof url==='string' && url.charAt(0)==='/' && url.toUpperCase().indexOf(b+'/')!==0 && url.toUpperCase()!==b) url=b+(url==='/'?'':url);
+    return f.call(history, st, t, url); }; }); })();
+/* /policy: 규정조회 전용 화면 */ if(/^\/policy\/?$/.test(_locPath())) document.documentElement.classList.add('policy-only');</script>
 <title>AI내규똑똑 · {{ORG_BRAND}}</title>
 <meta name="description" content="{{ORG_NAME}} 내규(규정·규칙·세칙·예규)와 국가법령을 규정명·조문·질문으로 찾고, 조문 근거로 답을 받는 검색 서비스">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -8247,8 +8255,12 @@ function _orgSearch(q){
     box.innerHTML=d.orgs.map(x=>`<button type="button" class="op-item" role="option" onclick="_orgPick('${argAttr(x.id)}','${argAttr(x.name)}')"><b>${escHtml(x.name)}</b><span>${escHtml([x.type,x.dept].filter(Boolean).join(' · '))}</span></button>`).join('');
   },250);
 }
+// 기관 주소로 옮긴다(공유하면 그 기관이 바로 열린다) — id 가 없으면 번호를 뗀 주소
+function _orgSetUrl(id){ const rest=_locPath(); window.__ORG_PREFIX__=id?'/'+id:'';
+  try{ history.replaceState(history.state, '', (id?'/'+id:'')+(rest==='/'&&id?'':rest)+location.search+location.hash); }catch(e){} }
 async function _orgPick(id, name){
   _orgCookie(id);
+  _orgSetUrl(id);
   if(!id){ location.reload(); return; }
   await _orgPrepare(id, name);
 }
@@ -8434,7 +8446,9 @@ async function _orgPrepare(id, name, retryFailed){
     return r;
   };
   try{ const u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();   // MCP 결과 링크 등 ?org=기관코드
-    if(/^[A-Z]\d{3,6}$/.test(q) && q!==(window.__ORG__||{}).id){ _orgCookie(q); u.searchParams.delete('org'); location.replace(u.toString()); return; } }catch(e){}
+    if(/^[A-Z]\d{3,6}$/.test(q)){ _orgCookie(q); u.searchParams.delete('org'); location.replace('/'+q+(_locPath()==='/'?'':_locPath())+u.search+u.hash); return; } }catch(e){}
+  // 기관이 정해진 화면은 주소에 기관 번호를 붙여 둔다(그대로 복사해 공유하면 그 기관이 열린다)
+  try{ const o0=window.__ORG__||{}; if(o0.mode==='org' && o0.id && (window.__ORG_PREFIX__||'')!=='/'+o0.id){ _orgSetUrl(o0.id); } }catch(e){}
   const start=()=>{ const o=window.__ORG__||{};
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
@@ -12420,7 +12434,7 @@ function _histUrl(q, m){
   if(q) p.set('q', q);
   if(q && m && m!=='internal') p.set('mode', m);
   const s=p.toString();
-  return location.pathname+(s?'?'+s:'');
+  return _locPath()+(s?'?'+s:'');
 }
 function _histSame(st, q, m){ return !!st && st.q===q && (st.mode||'internal')===(m||'internal'); }
 function _histPush(q){
@@ -12856,7 +12870,7 @@ function _hostOpenRegAgent(orig){
         if(_raEntering) RA.tab=_raLookupTab; else { setAppMode('agent',{push:true,instant:true}); return; }
       }
       if(_raLookup && _RA_LOOKUP.includes(RA.tab)){ _raLookupTab=RA.tab;
-        const url='/?tool='+RA.tab; try{ if(!_histRestoring && location.pathname+location.search!==url) history.replaceState({q:'', mode:'internal', app:'internal', tool:RA.tab, ws:0}, '', url); }catch(e){} }
+        const url='/?tool='+RA.tab; try{ if(!_histRestoring && _locPath()+location.search!==url) history.replaceState({q:'', mode:'internal', app:'internal', tool:RA.tab, ws:0}, '', url); }catch(e){} }
       _raPanelSet=_raLookup?'lookup':'agent';
       return orig(RA.tab);
     }
@@ -12887,7 +12901,7 @@ function openLookupTool(k, opts){
   _lookupUi(true);
   if(opts.push && !_histRestoring){
     const url='/?tool='+k;
-    try{ if(location.pathname+location.search!==url) history.pushState({q:'', mode:'internal', app:'internal', tool:k, ws:0}, '', url); }catch(e){}
+    try{ if(_locPath()+location.search!==url) history.pushState({q:'', mode:'internal', app:'internal', tool:k, ws:0}, '', url); }catch(e){}
   }
   if(!was) window.scrollTo({top:0});
   if(_agentState===2){ _raEntering=!was; try{ openRegAgent(k); } finally{ _raEntering=false; } } else _agentBoot();
@@ -12902,7 +12916,7 @@ const _APP_MODES={
 };
 function _appModeFromUrl(){
   let m=''; try{ m=new URLSearchParams(location.search).get('mode')||''; }catch(e){}
-  const p=location.pathname.replace(/\/+$/,'');
+  const p=_locPath().replace(/\/+$/,'');
   if(p==='/agent'||m==='agent') return _POLICY?'internal':'agent';
   if(p==='/law'||m==='law') return 'law';
   return 'internal';
@@ -12967,7 +12981,7 @@ function setAppMode(m, opts){
   };
   if(opts.push && !_histRestoring){
     const url=_appModeUrl(m);
-    try{ if(location.pathname+location.search!==url) history.pushState({q:'', mode:m==='agent'?(mode||'internal'):m, app:m, ws:0}, '', url); }catch(e){}
+    try{ if(_locPath()+location.search!==url) history.pushState({q:'', mode:m==='agent'?(mode||'internal'):m, app:m, ws:0}, '', url); }catch(e){}
   }
   // 기능이 바뀔 때: 무대(.main-content)를 잠깐 흐리게 내렸다가 새 내용으로 다시 올린다
   clearTimeout(_modeFadeT);
