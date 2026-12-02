@@ -97,6 +97,26 @@ def _write_json(path, obj):
 
 
 # ── ALIO ─────────────────────────────────────────────────────────────────────
+class _Timer:
+    """NAEGYU_TIMING=1 이면 단계별 걸린 시간을 찍는다(새 인스턴스 첫 요청이 어디서 느린지 보기)."""
+
+    def __init__(self, label: str):
+        self.label, self.t0 = label, time.perf_counter()
+        self.last, self.parts = self.t0, []
+
+    def mark(self, name: str) -> None:
+        now = time.perf_counter()
+        self.parts.append((name, now - self.last))
+        self.last = now
+
+    def done(self, **extra) -> None:
+        if os.environ.get("NAEGYU_TIMING") != "1":
+            return
+        body = " ".join(f"{n}={d * 1000:.0f}ms" for n, d in self.parts)
+        more = " ".join(f"{k}={v}" for k, v in extra.items())
+        print(f"[timing] {self.label} total={(time.perf_counter() - self.t0) * 1000:.0f}ms {body} {more}".rstrip(), flush=True)
+
+
 def _alio():
     import alio                       # 에이전트의 ALIO 모듈(기관 목록·규정 목록·파일 받기·HWP/PDF 본문 추출)
     return alio
@@ -212,23 +232,68 @@ def _kv_on(N) -> bool:
     return bool(getattr(N, "_STATS_URL", ""))
 
 
+KV_BATCH = 20                           # 파이프라인 한 번에 읽는 키 수(값 하나 수십 KB — 응답이 1MB 를 넘지 않게)
+KV_WORKERS = int(os.environ.get("NAEGYU_KV_WORKERS", "8"))   # KV 를 동시에 부르는 수(새 인스턴스 첫 요청 — 왕복 지연을 겹친다)
+
+
+def _pool_map(fn, args: list) -> list:
+    """fn 을 args 마다 동시에(최대 KV_WORKERS) — 결과 순서는 args 그대로. 하나라도 예외면 그 예외를 올린다."""
+    if len(args) <= 1:
+        return [fn(a) for a in args]
+    with cf.ThreadPoolExecutor(max_workers=max(1, min(KV_WORKERS, len(args)))) as ex:
+        return list(ex.map(fn, args))
+
+
 def _kv_get(N, oid: str, keys: list) -> dict:
     if not keys or not _kv_on(N):
         return {}
     out = {}
-    try:
-        for i in range(0, len(keys), 20):
-            part = keys[i:i + 20]
-            res = N._redis([["GET", f"ng:{oid}:{k}"] for k in part])
-            for k, v in zip(part, res):
-                if v:
-                    try:
-                        out[k] = json.loads(zlib.decompress(base64.b64decode(v)).decode("utf-8"))
-                    except Exception:
-                        pass
-    except Exception as e:
-        print(f"[org] KV 읽기 실패: {type(e).__name__}")
+
+    def one(part):
+        try:
+            return part, N._redis([["GET", f"ng:{oid}:{k}"] for k in part])
+        except Exception as e:                           # noqa: BLE001 — 한 묶음을 못 읽어도 나머지는 쓴다(없는 것은 다음에)
+            print(f"[org] KV 읽기 실패: {type(e).__name__}")
+            return part, []
+
+    for part, res in _pool_map(one, [keys[i:i + KV_BATCH] for i in range(0, len(keys), KV_BATCH)]):
+        for k, v in zip(part, res or []):
+            if v:
+                try:
+                    out[k] = json.loads(zlib.decompress(base64.b64decode(v)).decode("utf-8"))
+                except Exception:
+                    pass
     return out
+
+
+def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float = 30 * 86400) -> dict | None:
+    """큰 값(이미 압축한 바이트)을 KV_MAX 조각으로 나눠 둔다 — 조각마다 따로(Upstash 요청 1MB), 동시에. → {parts, sha} | None(너무 큼)."""
+    b64 = base64.b64encode(raw).decode()
+    parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
+    if len(parts) > max_parts:
+        return None
+    t = str(int(ttl))
+    _pool_map(lambda iv: N._redis([["SET", f"ng:{oid}:{base}:{iv[0]}", iv[1], "EX", t]]), list(enumerate(parts)))
+    return {"parts": len(parts), "sha": hashlib.sha256(raw).hexdigest()}
+
+
+def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
+    """_kv_put_parts 로 둔 조각을 동시에 받아 이어 붙인다. 빠지거나 지문(sha)이 다르면 None."""
+    try:
+        n = int((meta or {}).get("parts") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if not isinstance(meta, dict) or not 0 < n <= max_parts or not meta.get("sha"):
+        return None
+    try:
+        res = _pool_map(lambda i: N._redis([["GET", f"ng:{oid}:{base}:{i}"]])[0], list(range(n)))
+        if any(not v for v in res):
+            return None
+        raw = base64.b64decode("".join(res))
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] KV 조각 읽기 실패({base}): {type(e).__name__}")
+        return None
+    return raw if hashlib.sha256(raw).hexdigest() == meta.get("sha") else None
 
 
 def _kv_put(N, oid: str, k: str, item: dict, ttl: float = 30 * 86400) -> None:
@@ -354,7 +419,8 @@ def status(oid: str) -> dict:
             "failed": [{"title": v.get("title", ""), "error": v.get("error", ""),
                         "kind": "temp" if v.get("kind") == "temp" else "perm"} for v in final.values()],
             "retrying": retrying, "pending": max(0, total - ready_n - len(final)),
-            "done": done, "complete": done and not final}
+            "done": done, "complete": done and not final,
+            "stale": bool(lst) and time.time() - float((lst or {}).get("at") or 0) >= LIST_TTL}
 
 
 def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0) -> dict:
@@ -364,6 +430,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
     · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)"""
     budget = budget or PREPARE_BUDGET
     t_start = time.time()
+    tm = _Timer(f"prepare {oid}")
     deadline = t_start + budget
     touch(oid)
     evict(keep=oid)
@@ -372,6 +439,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         return {**status(oid), "busy": True, "same_org": True}
     try:
         lst = reg_list(oid)
+        tm.mark("list")
         mp = os.path.join(org_dir(oid), "manifest.json")
         fp = os.path.join(org_dir(oid), "failed.json")
         man = _read_json(mp, []) or []
@@ -414,6 +482,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             if isinstance(item, dict) and item.get("entry"):
                 keep(byk[k], {**item, "orig": b""}, False)
         got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
+        tm.mark("kv_items")
         queue = [r for r in todo if _key(r) not in got]
         requeued: set = set()
         started: dict = {}                               # 파일별로 시작할 때 남아 있던 시간
@@ -461,6 +530,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                 temp_fail(r, "시간 안에 받거나 바꾸지 못했습니다.")
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
+        tm.mark("convert")
         if added:
             cur_keys = {f"{x['idx']}:{x.get('mod', '')}" for x in lst["regs"]}
             man = [m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur_keys] + added
@@ -471,17 +541,24 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         _write_json(fp, failed)
         if json.dumps(failed, sort_keys=True) != failed0:
             _kv_put(N, oid, "failed", failed, ttl=LIST_TTL)
+        tm.mark("manifest")
         st = status(oid)
         if st["done"] and not os.path.isfile(mp) and st["total"]:
             _write_json(mp, [])                          # 모두 실패한 기관도 '준비됨'으로(화면이 같은 409 를 되풀이하지 않게)
         if st["done"] and (added or not os.path.isfile(os.path.join(org_dir(oid), HEALTH_KEY + ".json"))) \
                 and time.time() - t_start < budget + GRACE + 4:
             health_precompute(oid)                       # 첫 건강검진이 수 초 걸리지 않게(새 인스턴스는 KV 에 남긴 것을 읽는다)
+            tm.mark("health")
             if time.time() - t_start < budget + GRACE + 8:
                 derived_precompute(oid)                  # 첫 검색도(새 인스턴스는 KV 에 남긴 색인을 받는다)
+                tm.mark("derived")
+        if st["done"] and added and time.time() - t_start < budget + GRACE + 10:
+            pack_save(N, oid)                            # 새 인스턴스가 왕복 몇 번에 채우도록 묶음으로도 둔다
+            tm.mark("pack_save")
         return {**st, "took": round(time.time() - t_start, 1)}
     finally:
         lk.release()
+        tm.done()
 
 
 # ── 브라우저 보관(사용자 PC) — 불러온 기관 내규를 서명한 묶음으로 브라우저에 두고, 서버가 비면 그것으로 채운다 ──
@@ -639,33 +716,256 @@ def ready(oid: str) -> bool:
 
 _warm_fail: dict = {}
 
+# ── KV 묶음(pack) — 준비가 끝난 기관의 변환본 전체를 큰 압축 조각 몇 개로 KV 에 둔다 ──
+#  새 인스턴스의 첫 요청(warm)이 규정마다 키를 읽는 대신 조각 몇 개를 동시에 받아(왕복 1~2번) 채운다.
+#  조각 키에 내용 지문을 넣어(ng:<기관>:pack:<sha12>:<i>) 다 쓴 뒤 목차를 바꾸므로 반쯤 쓴 묶음을 읽지 않는다.
+#  묶음이 없거나·깨졌거나·현행 목록의 일부가 빠졌으면 빠진 것만 규정별 키에서 받는다(예전 길).
+PACK_KEY = "pack"
+PACK_V = 1
+PACK_MAX_PARTS = 48                     # 900KB × 48 ≈ 43MB(base64) — 이보다 큰 기관은 규정별 키로만
+
+
+def _man_key(m: dict) -> str:
+    return f"{m.get('alio_idx')}:{m.get('alio_mod', '')}"
+
+
+def _pack_raw(oid: str) -> tuple:
+    """기관 폴더의 준비된 내규 → (gzip 바이트, 항목 수). 원본 파일·폴더 이름(slug)은 싣지 않는다(받는 쪽이 정한다)."""
+    d = org_dir(oid)
+    man = _read_json(os.path.join(d, "manifest.json"), []) or []
+    items = []
+    for m in sorted(man, key=lambda m: (m.get("title", ""), _man_key(m))):
+        base = os.path.join(d, "regulations", m.get("slug", ""))
+        try:
+            with open(os.path.join(base, "index.html"), encoding="utf-8") as f:
+                html = f.read()
+        except OSError:
+            continue
+        try:
+            with open(os.path.join(base, "text.txt"), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        entry = {k: v for k, v in m.items() if k not in ("slug", "html", "pdf", "original")}
+        items.append({"k": _man_key(m), "e": entry, "h": html, "t": text})
+    body = json.dumps({"v": PACK_V, "oid": oid, "items": items}, ensure_ascii=False, separators=(",", ":"))
+    return gzip.compress(body.encode("utf-8"), 6, mtime=0), len(items)
+
+
+def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
+    """준비가 끝난 기관을 KV 묶음으로 둔다(같은 내용이 이미 있으면 그대로 — force 면 조각이 깨졌을 수 있어 다시 쓴다).
+    실패해도 준비는 그대로."""
+    if N is None or not _kv_on(N) or not ready(oid):
+        return False
+    try:
+        raw, n = _pack_raw(oid)
+        if not n:
+            return False
+        sha = hashlib.sha256(raw).hexdigest()
+        if prev is None:
+            prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
+        if not force and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
+            return True
+        base = f"{PACK_KEY}:{sha[:12]}"
+        meta = _kv_put_parts(N, oid, base, raw, PACK_MAX_PARTS)
+        if not meta:
+            return False
+        _kv_put(N, oid, PACK_KEY, {**meta, "v": PACK_V, "base": base, "n": n, "at": time.time()})
+        if isinstance(prev, dict) and isinstance(prev.get("base"), str) and prev.get("base") != base \
+                and prev["base"].startswith(PACK_KEY + ":"):
+            try:                                         # 예전 묶음 조각 — 지금 읽는 중인 서버는 지문이 안 맞아 규정별 키로 넘어간다
+                N._redis([["DEL", f"ng:{oid}:{prev['base']}:{i}"] for i in range(min(int(prev.get("parts") or 0), PACK_MAX_PARTS))])
+            except Exception:                            # noqa: BLE001 — 못 지워도 TTL 로 사라진다
+                pass
+        return True
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] KV 묶음 저장 실패({oid}): {type(e).__name__}")
+        return False
+
+
+def _pack_load(N, oid: str, meta) -> dict:
+    """KV 묶음 → {키: {entry, html, text}}. 없거나 깨졌으면 {}."""
+    if not isinstance(meta, dict) or meta.get("v") != PACK_V or not isinstance(meta.get("base"), str) \
+            or not meta["base"].startswith(PACK_KEY + ":"):
+        return {}
+    raw = _kv_get_parts(N, oid, meta["base"], meta, PACK_MAX_PARTS)
+    if not raw:
+        return {}
+    try:
+        body = json.loads(gzip.decompress(raw).decode("utf-8"))
+    except (OSError, ValueError, EOFError):
+        return {}
+    if not isinstance(body, dict) or body.get("v") != PACK_V or body.get("oid") != oid or not isinstance(body.get("items"), list):
+        return {}
+    out = {}
+    for it in body["items"]:
+        if isinstance(it, dict) and isinstance(it.get("k"), str) and isinstance(it.get("e"), dict) \
+                and isinstance(it.get("h"), str) and isinstance(it.get("t"), str) and it["e"].get("title"):
+            out[it["k"]] = {"entry": it["e"], "html": it["h"], "text": it["t"]}
+    return out
+
+
+_refreshing: set = set()
+
+
+def _refresh_list_bg(oid: str) -> None:
+    """오래된(LIST_TTL 지난) 목록으로 채운 기관 — 뒤에서 ALIO 목록을 다시 받아 둔다(개정·새 규정은 화면의 준비가 이어 받는다).
+    못 받으면 list.json 이 그대로 오래된 채라 다음 준비(prepare → reg_list)가 다시 받는다."""
+    if os.environ.get("NAEGYU_STALE_REFRESH", "1") == "0" or oid in _refreshing:
+        return
+    _refreshing.add(oid)
+
+    def run():
+        lk = _olock(oid)
+        try:
+            if lk.acquire(blocking=False):
+                try:
+                    reg_list(oid, force=True)
+                finally:
+                    lk.release()
+        except Exception as e:                           # noqa: BLE001
+            print(f"[org] 목록 새로 받기 실패({oid}): {type(e).__name__}")
+        finally:
+            _refreshing.discard(oid)
+
+    threading.Thread(target=run, name=f"org-list-{oid}", daemon=True).start()
+
+
+def _warm_restore(N, oid: str, head: dict, tm) -> str:
+    """KV(묶음 → 규정별 키)에서 기관 폴더를 채운다. → "done"(다 채움) | "partial"(빠진 것 있음, 목록·manifest 는 씀)
+    | "stale_partial"(오래된 목록인데 빠진 것 있음 — 아무것도 '준비됨'으로 두지 않음). 호출한 쪽이 _olock 을 잡고 있다."""
+    kv = head["list"]
+    stale = time.time() - float(kv.get("at") or 0) >= LIST_TTL
+    regs = kv.get("regs") or []
+    cur = {_key(r): r for r in regs}
+    failed = {k: v for k, v in (head.get("failed") or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
+    final = {k for k, v in failed.items() if _final(v) and k in cur}
+
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:     # 묶음 조각과 검색 색인 조각을 한꺼번에(왕복 한 번)
+        f_pack = ex.submit(_pack_load, N, oid, head.get(PACK_KEY))
+        f_der = ex.submit(_kv_get_parts, N, oid, DERIVED_KEY, head.get(DERIVED_KEY), DERIVED_MAX_PARTS)
+        got = {k: v for k, v in f_pack.result().items() if k in cur}
+        der_raw = f_der.result()
+    tm.mark("kv_pack")
+    from_pack = set(got)
+    miss = [k for k in cur if k not in got and k not in final]
+    if miss:                                             # 묶음에 없는 것만 규정별 키에서
+        for k, item in _kv_get(N, oid, miss).items():
+            if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title"):
+                got[k] = item
+        tm.mark("kv_items")
+    done = all(k in got or k in final for k in cur)
+    if stale and not done:
+        return "stale_partial"
+
+    d = org_dir(oid)
+    reg_root = os.path.join(d, "regulations")
+    os.makedirs(reg_root, exist_ok=True)
+    used: set = set()
+    man = []
+    for k in sorted(got, key=lambda k: (str(got[k]["entry"].get("title", "")), k)):   # 어느 길로 채워도 같은 폴더 이름·목록
+        item = got[k]
+        s = N._reg_slug(item["entry"]["title"]) or "reg"
+        base, n = s, 2
+        while s in used:
+            s, n = f"{base}_{n}", n + 1
+        used.add(s)
+        try:
+            if k in from_pack:                           # 묶음은 이미 고쳐 저장한 파일에서 만든 것 — 다시 고치지 않는다
+                rd = os.path.join(reg_root, s)
+                os.makedirs(rd, exist_ok=True)
+                with open(os.path.join(rd, "index.html"), "w", encoding="utf-8") as f:
+                    f.write(item["html"])
+                if item["text"]:
+                    with open(os.path.join(rd, "text.txt"), "w", encoding="utf-8") as f:
+                        f.write(item["text"])
+                e = dict(item["entry"])
+                e.update({"slug": s, "html": f"/org-regs/{oid}/{s}/index.html", "pdf": ""})
+            else:
+                e = _store(oid, s, {"entry": item["entry"], "html": _nosur(item.get("html") or ""),
+                                    "text": _nosur(item.get("text") or ""), "orig": b""})
+        except Exception as ex_:                         # noqa: BLE001 — 디스크 오류: 빠진 것으로(다음 준비가 다시)
+            print(f"[org] 저장 실패({oid} {k}): {type(ex_).__name__}")
+            done = False
+            continue
+        man.append(e)
+    tm.mark("write_files")
+    if stale and not done:
+        return "stale_partial"
+    man.sort(key=lambda m: m["title"])
+    _write_json(os.path.join(d, "list.json"), kv)        # 오래된 목록이면 'at' 이 그대로라 다음 준비가 ALIO 에서 새로 받는다
+    _write_json(os.path.join(d, "failed.json"), failed)
+    hd = head.get(HEALTH_KEY)
+    if isinstance(hd, dict) and hd.get("fp") and isinstance(hd.get("rows"), list):
+        try:
+            _write_json(os.path.join(d, HEALTH_KEY + ".json"), hd)   # 건강검진은 읽기만(지문이 맞으면 첫 요청이 바로 씀)
+        except OSError:
+            pass
+    if der_raw:
+        derived_restore(oid, raw=der_raw)                # '준비됨' 전에 — 그 사이 검색이 색인을 따로 만들지 않게
+    _write_json(os.path.join(d, "manifest.json"), man)  # 마지막에 — 이것이 생기면 '준비됨'
+    _ctx.pop(oid, None)
+    _agent["ctx"].pop(oid, None)
+    tm.mark("write_meta")
+    if not derived_valid(oid):                           # KV 색인이 없거나 이 목록과 안 맞을 때만 새로 만든다(그리고 KV 에 둔다)
+        derived_precompute(oid)
+        tm.mark("derived_build")
+    else:
+        tm.mark("derived_restore")
+    if done and from_pack != set(cur) - final:           # 묶음이 없거나 모자랐다 — 다음 인스턴스를 위해 새로 둔다
+        pack_save(N, oid, prev=head.get(PACK_KEY), force=True)
+        tm.mark("pack_save")
+    if stale:
+        _refresh_list_bg(oid)
+    return "done" if done else "partial"
+
 
 def warm(oid: str, budget: float = 20.0) -> bool:
     """이 서버에 기관 데이터가 없을 때 — 다른 서버가 KV 에 남긴 목록·변환본이 있으면 그 자리에서 불러온다.
-    ALIO 에서 새로 받아야 하는 기관(처음 고른 기관)은 여기서 하지 않는다(화면의 준비 창이 맡는다)."""
+    ALIO 에서 새로 받아야 하는 기관(처음 고른 기관)은 여기서 하지 않는다(화면의 준비 창이 맡는다).
+    · KV 를 한 번(목록·묶음 목차·색인 목차·건강검진·실패 기록) 읽고, 묶음·색인 조각을 동시에 받아 채운다
+    · 목록이 LIST_TTL 보다 오래됐어도 변환본이 다 있으면 그것으로 채우고 목록은 뒤에서(또는 다음 준비가) 새로 받는다"""
     if ready(oid):
         return True
     N = _mods.get("server")
     if N is None or not _kv_on(N) or time.time() - _warm_fail.get(oid, 0) < 60:
         return False
+    tm = _Timer(f"warm {oid}")
+    res = ""
+    t0 = time.time()
     try:
-        kv = _kv_get(N, oid, ["list"]).get("list")
-        if not kv or kv.get("regs") is None or time.time() - kv.get("at", 0) >= LIST_TTL:
-            _warm_fail[oid] = time.time()
-            return False
         if not _prep_sem.acquire(timeout=budget):        # 이 서버가 이미 다른 기관을 준비하느라 바쁘면 기다리다 그만둔다
             return False
         try:
-            _write_json(os.path.join(org_dir(oid), "list.json"), kv)
-            prepare(N, oid, budget=budget)
+            lk = _olock(oid)
+            if not lk.acquire(timeout=min(budget, 5.0)):  # 같은 기관을 다른 요청이 채우는 중(warm 은 1초 남짓) — 끝나면 그것을 쓴다
+                return ready(oid)
+            try:
+                if ready(oid):
+                    return True
+                head = _kv_get(N, oid, ["list", PACK_KEY, DERIVED_KEY, HEALTH_KEY, "failed"])
+                tm.mark("kv_head")
+                kv = head.get("list")
+                if not isinstance(kv, dict) or not isinstance(kv.get("regs"), list):
+                    res = "no_list"
+                else:
+                    touch(oid)
+                    evict(keep=oid)
+                    res = _warm_restore(N, oid, head, tm)
+            finally:
+                lk.release()
+            if res == "partial":                         # 목록은 새것인데 KV 에 빠진 규정이 있다 — 예전처럼 준비를 이어 간다
+                prepare(N, oid, budget=max(5.0, budget - (time.time() - t0)))
+                tm.mark("prepare")
         finally:
             _prep_sem.release()
     except Exception as e:                               # noqa: BLE001 — 못 하면 예전처럼 409(화면이 준비 창을 연다)
+        res = res or "error"
         print(f"[org] 자동 불러오기 실패({oid}): {type(e).__name__}")
+    finally:
+        tm.done(result=res or "-")
     if not ready(oid):
         _warm_fail[oid] = time.time()
-    else:
-        derived_restore(oid)                             # KV 에서 채운 서버는 검색 색인도 받아 둔다(첫 검색을 빠르게)
     return ready(oid)
 
 
@@ -801,6 +1101,7 @@ def health_store(oid: str) -> dict:
 #  기관 폴더(<org>/regulations.derived.json.gz)와 KV 에 둔다. 새 인스턴스는 KV 에서 받아 쓰므로 첫 검색이 수 초 걸리지 않는다.
 #  파일은 이미 gzip 이라 KV 값 상한(KV_MAX)을 넘으면 조각으로 나눠 둔다. 내용이 맞는지는 서버 쪽 지문이 다시 확인한다.
 DERIVED_KEY = "derived"
+DERIVED_MAX_PARTS = 8
 
 
 def derived_precompute(oid: str) -> bool:
@@ -814,13 +1115,10 @@ def derived_precompute(oid: str) -> bool:
             return bool(path)
         with open(path, "rb") as fh:
             raw = fh.read()
-        b64 = base64.b64encode(raw).decode()
-        parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
-        if len(parts) > 8:                               # 너무 큰 기관은 KV 에 두지 않는다(파일만)
+        meta = _kv_put_parts(N, oid, DERIVED_KEY, raw, DERIVED_MAX_PARTS)
+        if not meta:                                     # 너무 큰 기관은 KV 에 두지 않는다(파일만)
             return True
-        meta = {"parts": len(parts), "sha": hashlib.sha256(raw).hexdigest(), "at": time.time()}
-        ttl = str(int(30 * 86400))
-        N._redis([["SET", f"ng:{oid}:{DERIVED_KEY}:{i}", v, "EX", ttl] for i, v in enumerate(parts)])
+        meta["at"] = time.time()
         _kv_put(N, oid, DERIVED_KEY, meta)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
         return True
     except Exception as e:                               # noqa: BLE001 — 못 해도 검색은 첫 요청 때 만든다
@@ -828,8 +1126,9 @@ def derived_precompute(oid: str) -> bool:
         return False
 
 
-def derived_restore(oid: str) -> bool:
-    """이 서버에 기관 검색 색인 파일이 없으면 KV 에 둔 것을 받아 둔다(맞지 않으면 서버가 다시 만든다)."""
+def derived_restore(oid: str, meta=None, raw: bytes | None = None) -> bool:
+    """이 서버에 기관 검색 색인 파일이 없으면 KV 에 둔 것을 받아 둔다(맞지 않으면 서버가 다시 만든다).
+    warm 은 목차(meta)·조각(raw)을 다른 KV 읽기와 함께 미리 받아 넘긴다(왕복을 줄이려고)."""
     N = _mods.get("server")
     if N is None or not hasattr(N, "derived_path") or not _kv_on(N):
         return False
@@ -837,22 +1136,38 @@ def derived_restore(oid: str) -> bool:
         path = N.derived_path(os.path.join(org_dir(oid), "regulations"))
         if os.path.isfile(path):
             return True
-        meta = _kv_get(N, oid, [DERIVED_KEY]).get(DERIVED_KEY)
-        if not isinstance(meta, dict) or not 0 < int(meta.get("parts") or 0) <= 8:
+        if raw is None:
+            if meta is None:
+                meta = _kv_get(N, oid, [DERIVED_KEY]).get(DERIVED_KEY)
+            raw = _kv_get_parts(N, oid, DERIVED_KEY, meta, DERIVED_MAX_PARTS)
+        if not raw:
             return False
-        res = N._redis([["GET", f"ng:{oid}:{DERIVED_KEY}:{i}"] for i in range(int(meta["parts"]))])
-        if any(not v for v in res):
-            return False
-        raw = base64.b64decode("".join(res))
-        if hashlib.sha256(raw).hexdigest() != meta.get("sha"):
-            return False
-        tmp = f"{path}.{os.getpid()}.tmp"
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
         with open(tmp, "wb") as fh:
             fh.write(raw)
         os.replace(tmp, path)
         return True
     except Exception as e:                               # noqa: BLE001
         print(f"[org] 검색 색인 받기 실패({oid}): {type(e).__name__}")
+        return False
+
+
+def derived_valid(oid: str) -> bool:
+    """기관 폴더의 검색 색인 파일이 지금 규정 파일·목록과 맞는가(서버가 쓸 수 있는가) — 다시 만들지 않고 보기만."""
+    N = _mods.get("server")
+    if N is None or not all(hasattr(N, a) for a in ("derived_path", "_derived_fingerprint", "_derived_read")):
+        return False
+    try:
+        reg_dir = os.path.abspath(os.path.join(org_dir(oid), "regulations"))
+        path = N.derived_path(reg_dir)
+        if not os.path.isfile(path):
+            return False
+        mp = os.path.join(org_dir(oid), "manifest.json")
+        man = _read_json(mp, [])
+        man = man if isinstance(man, list) else []
+        fp, _st = N._derived_fingerprint(reg_dir, man, mp, man)
+        return N._derived_read(path, fp) is not None
+    except Exception:                                    # noqa: BLE001
         return False
 
 
@@ -915,6 +1230,8 @@ def _before():
     p = request.path or ""
     if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
         return None
+    if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/(?:api/)?regs/mcp/?$", p):
+        return None                                      # MCP 연결 안내 화면·CORS 확인 — 기관 내규 채우기를 기다리지 않는다
     oid = selected()
     if oid and oid == bundled_id():
         oid = ""                                         # 저장소 내규 그대로(의미 검색 색인까지 있는 판)

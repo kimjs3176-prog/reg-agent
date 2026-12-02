@@ -37,3 +37,13 @@ def test_ping_and_guide_do_not_wait_for_org_warm(monkeypatch):
     assert called == []                                                   # 채우기를 부르지 않음
     r = c.post("/agent/api/regagent/health", json={})                       # 기관 내규가 필요한 요청은 그대로
     assert called == ["C0046"] and r.status_code == 409
+
+
+def test_regs_mcp_get_does_not_wait_for_org_warm(monkeypatch):
+    import naegyu_orgs as O
+    N, c = _app()
+    called = []
+    monkeypatch.setattr(O, "ready", lambda oid: False)
+    monkeypatch.setattr(O, "warm", lambda oid, budget=20.0: called.append(oid) or False)
+    r = c.get("/regs/mcp?org=C0046", headers={"Accept": "text/html"})
+    assert called == [] and r.status_code != 409
