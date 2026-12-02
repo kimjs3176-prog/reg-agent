@@ -73,6 +73,10 @@ class AgentMount:
         # 화면에서 고른 기관(쿠키 ng_org, MCP 는 ?org=)이 있으면 그 기관 내규로 답한다(naegyu_orgs)
         import naegyu_orgs as _o
         oid = _o.agent_org(environ)
+        # 기관 내규가 필요 없는 요청(살아 있나 확인·연결 안내 화면·CORS 사전 확인)은 새 서버가 기관 내규를 채우는 것을 기다리지 않는다
+        method = (environ.get("REQUEST_METHOD") or "GET").upper()
+        if oid and (path == PREFIX + "/api/ping" or (method in ("GET", "HEAD", "OPTIONS") and not path.startswith(PREFIX + "/api/"))):
+            oid = ""
         if oid:
             if not _o.ready(oid) and not _o.warm(oid):         # 다른 서버가 KV 에 남긴 것이 있으면 그 자리에서 불러온다
                 if path.startswith(PREFIX + "/api/"):
