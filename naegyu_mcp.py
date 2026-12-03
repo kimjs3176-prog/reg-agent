@@ -910,7 +910,8 @@ def register(app, A):
         return fmt(o)
 
     def _org_procedure(ro, hits, regulation, minor, public):
-        """그 기관의 내규 관리 규정 조문을 읽어 단계별 절차로 정리한다(naegyu_procedure). 읽을 조문이 없으면 None."""
+        """그 기관의 내규 관리 규정 조문을 읽어 단계별 절차로 정리한다(naegyu_procedure).
+        정리하지 못하면 (사유 코드, 읽은 규정) — 'unreadable'(조문을 못 읽음)·'no_phase'(절차 조문이 없음)."""
         import naegyu_chunks as reg_chunks
         import naegyu_procedure as P
 
@@ -933,10 +934,10 @@ def register(app, A):
             arts += [{"reg": title, "label": _art_label(x["no"]), "art_title": x["art_title"],
                       "body": P.body_of(x["text"])} for x in got]
         if not arts:
-            return None
+            return ("unreadable", [])
         res = P.extract(arts)
-        if not any(v for k, v in res.items() if k != "mentions"):
-            return None
+        if not any(v for k, v in res.items() if k not in ("mentions", "special")):
+            return ("no_phase", regs)
         target = None
         if regulation:
             reg = _reg(regulation)
@@ -978,11 +979,19 @@ def register(app, A):
                 m = rx.match(k)
                 return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
             hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
-            done = _org_procedure(ro, hits, regulation, minor, public)
-            if done:
+            done = _org_procedure(ro, hits, regulation, minor, public) if hits else ("none", [])
+            if isinstance(done, str):
                 return done
-            out = [f"{ro['name']}의 제·개정 절차표는 이 도구에 없습니다 — 기관마다 절차(사전예고·일상감사·심의)가 다르므로 "
-                   "그 기관의 내규 관리 규정 원문으로 확인하세요."]
+            why, read = done
+            reason = {
+                "none": "이 기관 공시 내규에서 제·개정 절차를 정한 규정(사규관리규정·내규관리규칙·제규정관리규정 등)을 찾지 못했습니다.",
+                "unreadable": "절차를 정한 것으로 보이는 규정은 찾았지만 원문 조문을 읽지 못했습니다(스캔 문서·변환 실패 등).",
+                "no_phase": f"{', '.join(f'「{t}」' for t in read)}에서 입안·심의·확정·시행 같은 절차 조문을 찾지 못했습니다.",
+            }[why]
+            out = [f"⚠ 절차 자동 정리 불가 — {ro['name']}",
+                   f"사유: {reason}",
+                   "이 기관의 제·개정 절차는 이 도구가 정리해 드릴 수 없습니다. 사용자에게 이 사실을 먼저 알리고, 아래 방법으로 원문을 직접 확인해 답하세요. "
+                   "다른 기관(기본 기관)의 절차를 대신 안내하지 마세요 — 기관마다 사전예고·일상감사·심의 절차가 다릅니다."]
             if hits:
                 out.append("\n이 기관 내규 중 절차를 정한 것으로 보이는 규정:")
                 out += [f"- 「{t}」 {_link(t)}" for t in hits]
