@@ -918,8 +918,13 @@ def register(app, A):
             # 이름이 '관리규정'으로 끝나기만 한 규정은 고르지 않는다
             rx = re.compile(r"^[가-힣]{0,6}?(?:내규|사규|제규정|규정|규칙)([가-힣·]{0,14})(?:규정|규칙|지침|세칙|요령)$")
 
+            org_key = re.sub(r"\s+", "", ro.get("name", ""))
+
             def _rules_reg(t):
-                m = rx.match(re.sub(r"\s+", "", t))
+                k = re.sub(r"\s+", "", t)
+                if org_key and k.startswith(org_key):        # 이름 앞의 기관명은 떼고 본다('…공사 규제…'가 '사규'로 읽히지 않게)
+                    k = k[len(org_key):]
+                m = rx.match(k)
                 return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
             hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
             out = [f"{ro['name']}의 제·개정 절차표는 이 도구에 없습니다 — 기관마다 절차(사전예고·일상감사·심의)가 다르므로 "
