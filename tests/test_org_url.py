@@ -67,3 +67,11 @@ def test_pick_moves_to_org_url():
     assert "function _orgSetUrl(id)" in html
     assert re.search(r"async function _orgPick\(id, name\)\{\s*_orgCookie\(id\);\s*_orgSetUrl\(id\);", html)
     assert "if(o0.mode==='org' && o0.id && (window.__ORG_PREFIX__||'')!=='/'+o0.id){ _orgSetUrl(o0.id); }" in html
+
+
+def test_picker_has_share_link_copy():
+    """기관 고르기 창에도 지금 기관의 공유 링크(/기관번호) 복사 버튼."""
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "const link=(o.mode==='org'&&o.id)?location.origin+'/'+o.id:'';" in html
+    assert 'onclick="_orgCopyLink(this)"' in html and "function _orgCopyLink(btn)" in html
+    assert "_copyText(location.origin+'/'+o.id," in html
