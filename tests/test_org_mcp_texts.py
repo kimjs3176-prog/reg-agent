@@ -1,0 +1,32 @@
+"""기관 주소(/regs/mcp?org=)의 MCP — 서버 소개·안내·프롬프트가 그 기관 이름이고, 다른 기관에는 기본 기관의 제·개정 절차표를 주지 않는다."""
+from test_naegyu_orgs import OID, _prep, fake_alio, ng  # noqa: F401  (픽스처)
+
+
+def _rpc(c, url, method, params=None, mid=1):
+    return c.post(url, json={"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}}).get_json()
+
+
+def test_org_mcp_introduces_that_org(ng, fake_alio):
+    c = ng.app.test_client()
+    _prep(c)
+    url = f"/regs/mcp?org={OID}"
+    init = _rpc(c, url, "initialize", {"protocolVersion": "2025-06-18"})["result"]
+    assert "시험공단" in init["serverInfo"]["title"] and "시험공단" in init["instructions"]
+    assert "한국농업기술진흥원" not in init["instructions"] and init["serverInfo"]["name"] == f"{OID.lower()}-regulations"
+    prompts = _rpc(c, url, "prompts/list")["result"]["prompts"]
+    assert "시험공단" in prompts[0]["description"]
+    msg = _rpc(c, url, "prompts/get", {"name": "regulation_answer", "arguments": {"question": "출장비?"}})
+    assert msg["result"]["messages"][0]["content"]["text"].startswith("시험공단 내규")
+    # 기본 기관은 그대로
+    base = _rpc(ng.app.test_client(), "/regs/mcp", "initialize")["result"]
+    assert "한국농업기술진흥원" in base["instructions"]
+
+
+def test_org_procedure_is_not_bundled_orgs(ng, fake_alio):
+    c = ng.app.test_client()
+    _prep(c)
+    r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+    txt = r["result"]["content"][0]["text"]
+    assert "시험공단의 제·개정 절차표는 이 도구에 없습니다" in txt and "내규관리규칙」 제14조" not in txt
+    base = _rpc(ng.app.test_client(), "/regs/mcp", "tools/call", {"name": "get_procedure", "arguments": {}})
+    assert "내규관리규칙" in base["result"]["content"][0]["text"]

@@ -238,7 +238,8 @@ PROMPTS = [
 _PROMPT_NAMES = {x["name"] for x in PROMPTS}
 
 
-def _prompt_text(name: str, args: dict) -> str:
+def _prompt_text(name: str, args: dict, rules: str | None = None) -> str:
+    _ANSWER_RULES = rules or globals()["_ANSWER_RULES"]  # 요청한 기관(?org=)의 문구 — 없으면 기본 기관
     a = {k: str(v).strip()[:500] for k, v in (args or {}).items() if isinstance(k, str) and v is not None}
     if name == "regulation_answer":
         return f"{_ANSWER_RULES}\n\n질문: {a.get('question', '')}"
@@ -287,9 +288,48 @@ def _short(s, n: int = 100) -> str:
     return s if len(s) <= n else s[:n] + "…"
 
 
+_TPL: dict = {}                                       # __ORG__·__SHORT__ 를 바꾸기 전 원문(기관마다 다시 채운다)
+_TEXTS: dict = {}
+
+
+def _sub_org(v, org: dict):
+    if isinstance(v, str):
+        return v.replace("__ORG__", org.get("name", "")).replace("__SHORT__", org.get("short", ""))
+    if isinstance(v, list):
+        return [_sub_org(x, org) for x in v]
+    if isinstance(v, dict):
+        return {k: _sub_org(x, org) for k, x in v.items()}
+    return v
+
+
+def org_texts(org: dict) -> dict:
+    """기관에 맞춘 서버 이름·제목·안내·도구·프롬프트 — ?org= 로 부른 기관이 소개에도 그대로 나오게(기관마다 한 번 만들어 둔다)."""
+    key = (org.get("id", ""), org.get("name", ""), org.get("short", ""), org.get("brand", ""))
+    hit = _TEXTS.get(key)
+    if hit:
+        return hit
+    if not _TPL:
+        return {"name": SERVER_NAME, "title": SERVER_TITLE, "instructions": INSTRUCTIONS, "rules": _ANSWER_RULES,
+                "tools": TOOLS, "prompts": PROMPTS}
+    slug = re.sub(r"[^a-z0-9]+", "-", str(org.get("brand") or "").lower()).strip("-") \
+        or re.sub(r"[^a-z0-9]+", "-", str(org.get("id") or "").lower()).strip("-")
+    out = {"name": f"{slug}-regulations" if slug else "org-regulations",
+           "title": _sub_org(_TPL["title"], org), "instructions": _sub_org(_TPL["instructions"], org),
+           "rules": _sub_org(_TPL["rules"], org), "tools": _sub_org(_TPL["tools"], org),
+           "prompts": _sub_org(_TPL["prompts"], org)}
+    if len(_TEXTS) > 200:
+        _TEXTS.clear()
+    _TEXTS[key] = out
+    return out
+
+
 def _apply_org(org: dict) -> None:
     """문구 속 __ORG__·__SHORT__ 를 기관 설정(org_config.json)으로 바꾸고 서버 이름을 기관 약칭으로 정한다."""
     global SERVER_NAME, SERVER_TITLE, INSTRUCTIONS, _ANSWER_RULES
+    if not _TPL:
+        import copy
+        _TPL.update({"title": SERVER_TITLE, "instructions": INSTRUCTIONS, "rules": _ANSWER_RULES,
+                     "tools": copy.deepcopy(TOOLS), "prompts": copy.deepcopy(PROMPTS)})
 
     def sub(v):
         if isinstance(v, str):
@@ -311,6 +351,20 @@ def register(app, A):
     _apply_org(getattr(A, "ORG", {}) or {})
 
     # ── 공통 ──────────────────────────────────────────────────────────────
+    def _req_org() -> dict:
+        """이 요청의 기관 — ?org=(ALIO 기관)이면 그 기관, 아니면 기본 기관(org_config.json)."""
+        try:
+            o = A._page_org()
+        except Exception:
+            o = None
+        if o and o.get("mode") == "org" and o.get("name"):
+            return {"id": o.get("id", ""), "name": o["name"], "short": o.get("short") or o["name"], "brand": "", "other": True}
+        b = getattr(A, "ORG", {}) or {}
+        return {"id": "", "name": b.get("name", ""), "short": b.get("short", ""), "brand": b.get("brand", ""), "other": False}
+
+    def _cur() -> dict:
+        return org_texts(_req_org())
+
     def _base_url() -> str:
         env = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
         if env:
@@ -855,6 +909,22 @@ def register(app, A):
         return fmt(o)
 
     def t_procedure(regulation=None, minor=None, public=None, **_):
+        ro = _req_org()
+        if ro.get("other"):
+            # 이 절차표는 기본 기관(org_config.json)의 「내규관리규칙」 것 — 다른 기관에 그대로 주면 틀린 안내가 된다.
+            # 그 기관의 내규 관리 규정을 찾아 원문으로 확인하게 한다.
+            man = A._load_reg_manifest() or []
+            rx = re.compile(r"(?:내규|규정|사규|규칙|제규정|정관)\s*(?:등의\s*)?(?:관리|제정|운영|심의)|관리\s*(?:규정|규칙|지침)$")
+            hits = [m["title"] for m in man if m.get("title") and rx.search(m["title"]) and "기록물" not in m["title"]][:8]
+            out = [f"{ro['name']}의 제·개정 절차표는 이 도구에 없습니다 — 기관마다 절차(사전예고·일상감사·심의)가 다르므로 "
+                   "그 기관의 내규 관리 규정 원문으로 확인하세요."]
+            if hits:
+                out.append("\n이 기관 내규 중 절차를 정한 것으로 보이는 규정:")
+                out += [f"- 「{t}」 {_link(t)}" for t in hits]
+                out.append("\nget_regulation_outline 으로 목차를 보고 get_article 로 입안·의견수렴·심의·공포 조문을 읽어 단계·기간·담당을 정리하세요.")
+            else:
+                out.append("\nlist_regulations(keyword='관리' 또는 '규정') 로 내규 관리 규정을 찾아 get_regulation_outline·get_article 로 읽으세요.")
+            return "\n".join(out)
         o = _org()
         pr = o.get("procedure") or {}
         rules = o.get("rules_name", "내규관리규칙")
@@ -994,12 +1064,12 @@ def register(app, A):
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": ver,
                 "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "title": SERVER_TITLE, "version": SERVER_VERSION},
-                "instructions": INSTRUCTIONS}}
+                "serverInfo": {"name": _cur()["name"], "title": _cur()["title"], "version": SERVER_VERSION},
+                "instructions": _cur()["instructions"]}}
         if method == "ping":
             return {"jsonrpc": "2.0", "id": mid, "result": {}}
         if method == "tools/list":
-            return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+            return {"jsonrpc": "2.0", "id": mid, "result": {"tools": _cur()["tools"]}}
         if method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
@@ -1035,7 +1105,7 @@ def register(app, A):
         if method in ("resources/list", "resources/templates/list"):
             return {"jsonrpc": "2.0", "id": mid, "result": {"resources" if method == "resources/list" else "resourceTemplates": []}}
         if method == "prompts/list":
-            return {"jsonrpc": "2.0", "id": mid, "result": {"prompts": PROMPTS}}
+            return {"jsonrpc": "2.0", "id": mid, "result": {"prompts": _cur()["prompts"]}}
         if method == "prompts/get":
             name = params.get("name")
             if not isinstance(name, str):
@@ -1049,7 +1119,7 @@ def register(app, A):
             title = next(p["title"] for p in PROMPTS if p["name"] == name)
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "description": title,
-                "messages": [{"role": "user", "content": {"type": "text", "text": _prompt_text(name, args)}}]}}
+                "messages": [{"role": "user", "content": {"type": "text", "text": _prompt_text(name, args, _cur()["rules"])}}]}}
         return _err(mid, -32601, f"Method not found: {method}")
 
     def _handle_safe(msg):
@@ -1103,7 +1173,7 @@ def register(app, A):
                 r = Response(status=302)
                 r.headers["Location"] = "/?guide=mcp"
                 return r
-            r = jsonify({"name": SERVER_NAME, "transport": "streamable-http",
+            r = jsonify({"name": _cur()["name"], "transport": "streamable-http",
                          "message": "MCP 클라이언트(AI)에서 이 주소를 POST 로 씁니다. 연결 방법은 내규똑똑 화면의 'AI에서 쓰기'를 보세요."})
             r.status_code = 405
             r.headers["Allow"] = "POST, OPTIONS"
