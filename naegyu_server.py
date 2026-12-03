@@ -3694,7 +3694,8 @@ def _prev_versions(m: dict) -> list:
         av = m.get("alio_prev")
         if av is None:
             return [{"i": 0, "revision": "이전 판(ALIO)", "replaced_at": "", "alio": True}]
-        out = [{"i": i, "revision": (v or {}).get("label") or (v or {}).get("fileName") or f"이전 판 {i + 1}",
+        import alio
+        out = [{"i": i, "revision": alio.version_label((v or {}).get("fileName", "")) or f"{i + 1}번째 이전 판",
                 "replaced_at": "", "alio": True} for i, v in enumerate(av if isinstance(av, list) else [])]
     return out
 

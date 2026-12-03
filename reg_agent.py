@@ -421,6 +421,54 @@ def _cite_continues(lines: list, i: int, rest: str) -> bool:
     return bool(_CITE_TAIL.match(tail))
 
 
+# 목차 — 본문 앞에 조 제목만 늘어놓은 줄(“제 1 조 목 적 5”·“제1조목 적·····3”·“제1조 명칭”)과 장 제목·“부 칙 17”.
+#  그대로 두면 목차의 ‘부 칙’ 줄에서 부칙이 시작된 것으로 읽어 본문 조문을 모두 놓친다
+_TOC_ART = re.compile(r"^제\s*(\d+)\s*조(?:\s*의\s*\d+)?(?!\s*[(（])\s*(.{0,50}?)\s*(?:[·.…∙ㆍ_\-]{2,}\s*)?\d{0,3}$")
+_TOC_DOTS = re.compile(r"[·.…∙ㆍ]{5,}")                    # 점선 목차(“제1조목 적·········3”)
+_TOC_HEAD = re.compile(r"^(?:목\s*차|차\s*례)$")
+_TOC_MISC = re.compile(r"^(?:[<＜【〔\[［]?\s*부\s*칙\s*[>＞】〕\]］]?|[<＜【〔\[［]?\s*(?:별표|별지)[^.。]{0,40}?)\s*(?:[·.…∙ㆍ_\-]{2,}\s*)?\d{0,3}$")
+
+
+def _toc_line(ln: str):
+    """목차 줄이면 'art'(조 제목)·'other'(장·부칙·별표·‘목차’), 아니면 None."""
+    if len(ln) > 70 or re.search(r"다[.。]?\s*$", ln):
+        return None
+    if _TOC_ART.match(ln):
+        return "art"
+    if _TOC_HEAD.match(ln) or _TOC_MISC.match(ln) or (_CHAP_LINE.match(ln) and len(ln) <= 44):
+        return "other"
+    return None
+
+
+def _drop_toc(lines: list) -> list:
+    """첫 조문 앞의 목차 덩어리를 뺀다 — 조 제목만 있는 줄이 셋 이상 이어지고, 그 첫 조가 뒤에 본문 조문으로 다시 나올 때만."""
+    first_art = next((k for k, x in enumerate(lines) if _ART_LINE.match(x) and re.match(r"^제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（]", x)), None)
+    if first_art:                                          # 첫 본문 조문 앞의 점선 목차 줄(한 줄로 붙은 목차·“부 칙·····”)
+        lines = [x for k, x in enumerate(lines) if k >= first_art or not _TOC_DOTS.search(x)]
+    i = 0
+    while i < len(lines):
+        if _ART_LINE.match(lines[i]) and not _TOC_ART.match(lines[i]):
+            return lines                                     # 목차보다 본문 조문이 먼저 나왔다
+        if _toc_line(lines[i]) is None:
+            i += 1
+            continue
+        j, arts, first = i, 0, None
+        # 목차 속 오타 줄(“게49조 자본적 지출 15”)은 앞뒤가 목차면 함께 뺀다
+        gap = lambda k: (k + 1 < len(lines) and len(lines[k]) <= 50 and re.search(r"\s\d{1,3}$", lines[k])
+                         and _toc_line(lines[k + 1]))
+        while j < len(lines) and (_toc_line(lines[j]) or gap(j)):
+            if _toc_line(lines[j]) == "art" and _TOC_ART.match(lines[j]):
+                arts += 1
+                if first is None:
+                    first = re.sub(r"\s+", "", _TOC_ART.match(lines[j]).group(0))[:6]
+                    first = re.match(r"제\d+조", first).group(0) if re.match(r"제\d+조", first) else None
+            j += 1
+        if arts >= 3 and first and any(re.match(rf"^제\s*{first[1:-1]}\s*조\s*[(（]", x) for x in lines[j:]):
+            return lines[:i] + lines[j:]
+        i = j if j > i else i + 1
+    return lines
+
+
 def parse_text(text: str, clean: bool = True) -> dict:
     """평문(규정 본문 또는 사용자가 쓴 초안) → 조문 구조.
 
@@ -450,6 +498,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
             cut = p
         split_lines.append(ln[cut:].strip())
 
+    split_lines = _drop_toc(split_lines)
     arts, chapters = [], []
     pre, add, appx = [], [], []
     zone = "pre"            # pre → body → addenda → appendix
