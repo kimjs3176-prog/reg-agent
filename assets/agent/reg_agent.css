@@ -1256,7 +1256,8 @@ body.dark .ra-scope.ra-tip:hover::after,body.dark .ra-scope.ra-tip:focus::after{
 .ra-scope .ra-sec .ra-kpi{background:var(--color-paper-2);box-shadow:none;border-radius:var(--radius-inner);}
 .ra-scope .ra-sec .ra-kpi:first-child{padding-left:var(--space-md);}
 .ra-scope .ra-stats{gap:var(--space-xs);border:none;}
-.ra-scope .ra-stat{background:var(--color-paper-2);border:var(--rule-hair) solid var(--color-border);border-left:var(--rule-hair) solid var(--color-border);border-radius:var(--radius-inner);padding:var(--space-sm) var(--space-md);}
+.ra-scope .ra-stat,.ra-scope .ra-stat:first-child,.ra-scope .ra-stat:nth-child(odd){background:var(--color-paper-2);border:var(--rule-hair) solid var(--color-border);border-left:var(--rule-hair) solid var(--color-border);border-radius:var(--radius-inner);padding:var(--space-sm) var(--space-md);}
+/* 카드형 숫자 칸은 앞쪽 구분선형 규칙(:first-child·휴대폰 2열 :nth-child(odd) 의 padding-left:0)을 받지 않는다 — 홀수 칸만 글자가 테두리에 붙던 문제 */
 .ra-scope .ra-tbl-w{border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-inner);overflow:hidden;}
 .ra-scope .ra-tbl thead th{background:var(--color-paper-2);}
 .ra-scope .ra-cmp{border:var(--rule-hair) solid var(--color-rule);border-radius:var(--radius-inner);overflow:hidden;}
@@ -1422,7 +1423,11 @@ body.dark .ra-scope.svc-btn:not([disabled]):hover{box-shadow:inset 0 0 0 999px o
 .ra-scope .ra-next-acts .svc-btn{white-space:nowrap;}
 @media (max-width:860px){.ra-scope .ra-next{grid-template-columns:minmax(0,1fr);gap:var(--space-xs);padding:var(--space-sm);}
 .ra-scope .ra-next-acts{justify-content:flex-end;flex-wrap:wrap;}
-.ra-scope .ra-next-acts .svc-btn.yes{flex:1;}}
+.ra-scope .ra-next-acts .svc-btn.yes{flex:1;}
+/* 탭 설명만 있는 막대(안내 없음)는 휴대폰에서 이름과 단추 한 줄로 — 화면 아래를 크게 가리지 않게 */
+.ra-scope .ra-next.plain{grid-template-columns:minmax(0,1fr) auto;align-items:center;}
+.ra-scope .ra-next.plain .ra-next-hint{display:none;}
+.ra-scope .ra-next.plain .ra-next-acts .svc-btn.yes{flex:0 0 auto;}}
 @media (prefers-reduced-motion:reduce){.ra-scope .ra-next{animation:none;transition:none;}}
 /* ── 절차 안내: 내규심의 특례(상급위원회 심의 · 전문 위원회 심의로 대신 · 유의) ── */
 .ra-scope .ra-sp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:var(--space-lg);align-items:start;}
