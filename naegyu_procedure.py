@@ -21,6 +21,8 @@ PHASES = [
     ("confirm", "확정·결재·승인", r"확정|결재|승인|재가|보고|주무\s*기관|이사회|제정\s*권자|권한", r"결재를\s*받아|승인을\s*받"),
     ("enforce", "공포·시행·공개", r"공포|공고|시행|게시|공시|통보|배포|등재|등록|효력의?\s*발생|공개", r"공포|시행일"),
 ]
+# 이보다 적은 단계만 찾으면 '일부만 정리됨'으로 알린다(입안·심의·확정·시행 중 몇 개는 대개 있다)
+PARTIAL_MIN = 3
 # 제목에 여러 단계 낱말이 섞이면 더 좁은 단계를 먼저(입안은 마지막)
 _MATCH_ORDER = ("opinion", "audit", "review", "deliberate", "confirm", "enforce", "draft")
 # 절차가 아니라 형식·조직·관리 조문 — 단계에 넣지 않는다
@@ -168,6 +170,10 @@ def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=N
            "확인한 뒤 답하세요. 이 규정에 없는 단계는 다른 내규(감사·이사회 규정 등)에 있을 수 있습니다."]
     if target:
         out.insert(1, target)
+    found = [nm for k, nm, *_ in PHASES if res.get(k) or (res.get("mentions") or {}).get(k)]
+    if len(found) < PARTIAL_MIN:                       # 단계를 몇 개밖에 못 찾았으면 맨 앞에 알린다
+        out.insert(1, f"⚠ 절차 일부만 정리됨 — 이 규정에서 찾은 단계는 {'·'.join(found) or '없음'}뿐입니다. "
+                      "빠진 단계는 원문(get_regulation)이나 다른 내규에서 확인해야 하며, 사용자에게 일부만 정리됐다고 알려 주세요.")
 
     def ref(it):
         return f"「{it['reg']}」 {it['label']}" + (f"({it['art_title']})" if it["art_title"] else "")

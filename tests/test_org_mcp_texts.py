@@ -27,7 +27,8 @@ def test_org_procedure_is_not_bundled_orgs(ng, fake_alio):
     _prep(c)
     r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
     txt = r["result"]["content"][0]["text"]
-    assert "시험공단의 제·개정 절차표는 이 도구에 없습니다" in txt and "내규관리규칙」 제14조" not in txt
+    assert txt.startswith("⚠ 절차 자동 정리 불가 — 시험공단") and "내규관리규칙」 제14조" not in txt
+    assert "제·개정 절차를 정한 규정(사규관리규정·내규관리규칙·제규정관리규정 등)을 찾지 못했습니다" in txt   # 사유: 규정 없음
     base = _rpc(ng.app.test_client(), "/regs/mcp", "tools/call", {"name": "get_procedure", "arguments": {}})
     assert "내규관리규칙" in base["result"]["content"][0]["text"]
 
@@ -42,6 +43,7 @@ def test_procedure_points_only_to_rules_regulations(ng, fake_alio, monkeypatch):
     r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
     txt = r["result"]["content"][0]["text"]
     assert "「사규관리규정」" in txt and "「사규심의위원회 운영규정」" in txt and "「시험공단 사규관리세칙」" in txt
-    assert "「사규규정」" in txt                                  # 한국관광공사처럼 이름이 '사규규정'인 것도
+    assert "「사규규정」" in txt
+    assert txt.startswith("⚠ 절차 자동 정리 불가") and "원문 조문을 읽지 못했습니다" in txt   # 목록엔 있으나 조문 파일이 없다                                  # 한국관광공사처럼 이름이 '사규규정'인 것도
     assert not any(f"「{t}」" in txt for t in ("경영관리규정", "도서관리규정", "기록물관리규정", "인사규정 시행세칙",
                                                 "시험공단 규제입증위원회 운영지침"))

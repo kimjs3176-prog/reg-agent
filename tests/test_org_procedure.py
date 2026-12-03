@@ -112,3 +112,40 @@ def test_audit_mention_in_rules_regulation_draft_article():
     res = P.extract(arts)
     assert [x["label"] for x in res["mentions"]["audit"]] == ["제9조"]
     assert "### 2. 일상감사 (따로 정한 조문은 없고" in P.render("창업진흥원", ["제규정관리규정"], res)
+
+
+def test_partial_extraction_is_flagged():
+    arts = [{"reg": "사규관리규정", "label": "제5조", "art_title": "입안", "body": "주무부서의 장이 사규안을 작성한다."}]
+    txt = P.render("어느공사", ["사규관리규정"], P.extract(arts))
+    assert "⚠ 절차 일부만 정리됨 — 이 규정에서 찾은 단계는 입안뿐입니다" in txt
+    full = P.render("농진원", ["내규관리규칙"], P.extract(_bundled_articles()))
+    assert "절차 일부만 정리됨" not in full
+
+
+def test_org_rules_regulation_without_procedure_articles(ng, fake_alio, monkeypatch):
+    # 관리 규정은 있으나 절차 조문이 하나도 없으면 '절차 자동 정리 불가 — 절차 조문을 찾지 못함'
+    c = ng.app.test_client()
+    _prep(c)
+    import naegyu_orgs
+    d = naegyu_orgs.org_dir(OID)
+    slug = os.path.join(d, "regulations", "사규관리규정")
+    os.makedirs(slug, exist_ok=True)
+    with open(os.path.join(slug, "index.html"), "w", encoding="utf-8") as f:
+        f.write("<html><body><p>사규관리규정</p><p>제1조(목적) 이 규정은 사규의 관리에 필요한 사항을 정한다.</p>"
+                "<p>제2조(정의) 이 규정에서 쓰는 말의 뜻은 다음과 같다.</p></body></html>")
+    mp = os.path.join(d, "manifest.json")
+    man = json.load(open(mp, encoding="utf-8"))
+    man.append({"title": "사규관리규정", "slug": "사규관리규정", "category": "규정"})
+    json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
+    naegyu_orgs._ctx.pop(OID, None)
+    try:
+        r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+        txt = r["result"]["content"][0]["text"]
+        assert txt.startswith("⚠ 절차 자동 정리 불가 — 시험공단")
+        assert "「사규관리규정」에서 입안·심의·확정·시행 같은 절차 조문을 찾지 못했습니다" in txt
+        assert "다른 기관(기본 기관)의 절차를 대신 안내하지 마세요" in txt
+    finally:
+        man[:] = [m for m in man if m["title"] != "사규관리규정"]
+        json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
+        shutil.rmtree(slug, ignore_errors=True)
+        naegyu_orgs._ctx.pop(OID, None)
