@@ -70,3 +70,35 @@ def test_org_get_procedure_reads_that_orgs_rules(ng, fake_alio):
         json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
         shutil.rmtree(os.path.join(d, "regulations", "사규관리규정"), ignore_errors=True)
         naegyu_orgs._ctx.pop(OID, None)
+
+
+# 실서버 기관(국민연금공단·한국농어촌공사·한국관광공사·창업진흥원·한국임업진흥원·한국공공조직은행) 내규 관리 규정의
+# 실제 조문 제목으로 점검한 분류
+TITLES = [
+    ("입안", "draft"), ("사규안의 입안", "draft"), ("사규안의 제출", "draft"),
+    ("입안예고", "opinion"), ("입안예고 방법", "opinion"), ("사규 제ㆍ개정 예고", "opinion"), ("제정 및 개폐 사전예고", "opinion"),
+    ("임직원 의견수렴 및 일상감사", "opinion"),
+    ("원안의 심사", "review"), ("사규관리부서의 심사", "review"), ("관련부서장과의 협의", "review"), ("부패영향평가", "review"),
+    ("소집", "deliberate"), ("구성 및 개최", "deliberate"), ("재심의", "deliberate"), ("제안설명", "deliberate"),
+    ("제정권자", "confirm"), ("확정 등", "confirm"), ("규정안의 확정", "confirm"),
+    ("효력발생", "enforce"), ("효력의 발생", "enforce"), ("등록", "enforce"), ("사규의 공개", "enforce"), ("등록 및 시행", "enforce"),
+    ("심의위원회의 생략", "special"), ("예고의 단축ㆍ생략 요청", "special"),
+    ("효력의 순위", None), ("구성", None), ("규정교육", None), ("규정집의 배부", None), ("규제입증위원회의 설치", None),
+    ("입증위원회 심의", None), ("용어의 정의", None),
+]
+
+
+def test_phase_of_real_titles():
+    bad = [(t, want, P.phase_of(t, "본문")) for t, want in TITLES if P.phase_of(t, "본문") != want]
+    assert not bad, bad
+
+
+def test_tail_clause_and_multi_paragraph_gist():
+    arts = [{"reg": "제규정관리규정", "label": "제38조", "art_title": "규정시행",
+             "body": "이 규정에 정하지 아니한 사항과 이 규정의 시행에 필요한 사항은 원장이 별도로 정하는 바에 따른다."},
+            {"reg": "제규정관리규정", "label": "제13조", "art_title": "확정 등",
+             "body": "① 규정은 이사회의 의결을 받음으로써 확정된다. ② 규칙 및 예규는 이사장의 결재를 받음으로써 확정된다."}]
+    res = P.extract(arts)
+    assert [x["label"] for x in res["enforce"]] == []                # 맺음 조문은 시행 단계가 아니다
+    g = res["confirm"][0]["gist"]
+    assert "① 규정은 이사회의 의결" in g and "② 규칙 및 예규는 이사장의 결재" in g   # 뒤 항의 갈래도 보인다

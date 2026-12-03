@@ -973,6 +973,8 @@ def register(app, A):
                 k = re.sub(r"\s+", "", t)
                 if org_key and k.startswith(org_key):        # 이름 앞의 기관명은 떼고 본다('…공사 규제…'가 '사규'로 읽히지 않게)
                     k = k[len(org_key):]
+                if re.fullmatch(r"(?:사규|내규|제규정)(?:에관한)?(?:규정|규칙)", k):   # '사규규정'처럼 이름이 곧 규정 관리 규정인 것
+                    return True
                 m = rx.match(k)
                 return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
             hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
