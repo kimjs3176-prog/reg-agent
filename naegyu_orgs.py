@@ -322,8 +322,20 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
     category = N._guess_reg_category(title)
     meta = {"category": category, "revision": _revision(r.get("enf", "")), "effective_date": r.get("enf", ""),
             "department": "", "note": f"ALIO 공시본(시행 {r.get('enf', '')})", "uploader": "ALIO", "uploaded_at": N._now_kst()}
+    conv = _file_conv(N, title, fname, raw, meta)
+    entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
+             "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
+             "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
+             "alio_prev": _prev_list(A, files, pick)}
+    return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
+            "orig": raw if len(raw) <= MAX_ORIG else b""}
+
+
+def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
+    """규정 파일 → 내규똑똑 변환 결과 {view_html, text}(현행본·이전 판이 같은 길로 글을 뽑아야 비교가 맞다)."""
+    A = _alio()
     conv = None
-    if ext in (".hwpx", ".docx"):
+    if os.path.splitext(fname)[1].lower() in (".hwpx", ".docx"):
         try:
             conv = N._convert_upload(fname, raw, title, meta)
         except Exception:
@@ -333,11 +345,121 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
             {"view_html": f"<!doctype html><meta charset=utf-8><title>{title}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
              "text": ""}
-    entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
-             "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
-             "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext}
-    return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
-            "orig": raw if len(raw) <= MAX_ORIG else b""}
+    return conv
+
+
+PREV_MAX = 8                            # 이전 판 목록은 최근 것부터 이만큼
+
+
+def _prev_list(A, files: list, pick) -> list:
+    """ALIO 상세 페이지의 이전 판 파일 → [{fileNo, fileName, label}] (본문은 비교할 때 받는다)."""
+    return [{"fileNo": str(f["fileNo"]), "fileName": f.get("fileName", ""), "label": A.version_label(f.get("fileName", ""))}
+            for f in A.older_files(files, pick)[:PREV_MAX]]
+
+
+# ── 이전 판과 비교 — ALIO 상세 페이지에 함께 올라온 예전 판 파일을 비교할 때 받아 본문을 뽑는다 ──
+#  · 준비 때는 파일 목록(manifest 의 alio_prev)만 적어 두고, 본문은 처음 비교할 때 받아 기관 폴더(prev/)와 KV 에 둔다
+#  · alio_prev 가 없는 예전 준비본은 비교할 때 상세 페이지를 다시 읽어 목록을 만든다
+#  · 기관 데이터 바꿔 끼우기(_swap_lock) 없이 기관 폴더 파일만 읽는다 — ALIO 를 받는 동안 다른 요청을 붙잡지 않게
+COMPARE_BUDGET = 25.0
+_prev_files_cache: dict = {}
+
+
+def _find_entry(man: list, name: str):
+    k = re.sub(r"\s+", "", name or "")
+    return next((m for m in man if re.sub(r"\s+", "", m.get("title", "")) == k), None) \
+        or next((m for m in man if re.sub(r"\s+", "", m.get("alio_title", "")) == k), None)
+
+
+def _alio_rule(oid: str, m: dict) -> dict:
+    lst = _read_json(os.path.join(org_dir(oid), "list.json")) or {}
+    row = next((r for r in lst.get("regs") or [] if str(r.get("idx")) == str(m.get("alio_idx"))), None) or {}
+    return {"orgId": oid, "idx": str(m.get("alio_idx") or ""), "category": row.get("category", ""),
+            "table": row.get("table") or "COMM_RULE", "idxName": row.get("idxName") or "RULE_NO",
+            "mod": m.get("alio_mod") or row.get("mod", "")}
+
+
+def prev_versions(oid: str, m: dict, deadline: float) -> list:
+    v = m.get("alio_prev")
+    if isinstance(v, list):
+        return v
+    ck = (oid, m.get("alio_idx"), m.get("alio_mod"))
+    if ck not in _prev_files_cache:
+        A = _alio()
+        files = A.rule_files(_alio_rule(oid, m), deadline)
+        _prev_files_cache[ck] = _prev_list(A, files, A.pick_latest(files))
+        if len(_prev_files_cache) > 2000:
+            _prev_files_cache.clear()
+    return _prev_files_cache[ck]
+
+
+def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
+    no = re.sub(r"\D", "", str(f.get("fileNo") or ""))
+    if not no:
+        raise ValueError("이전 판 파일 번호가 올바르지 않습니다.")
+    path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}.txt")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        pass
+    kk = f"prev:{no}"
+    got = _kv_get(N, oid, [kk]).get(kk) if N is not None else None
+    if isinstance(got, dict) and isinstance(got.get("text"), str):
+        text = got["text"]
+    else:
+        A = _alio()
+        _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={no}", binary=True, deadline=deadline)
+        title = m.get("title") or "규정"
+        meta = {"category": m.get("category", ""), "revision": f.get("label", ""), "effective_date": "", "department": "",
+                "note": "ALIO 이전 판", "uploader": "ALIO", "uploaded_at": ""}
+        text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta).get("text") or "")
+        if A.pdf_scrambled(text):
+            text = A.pdf_unscramble(text)
+        if not text.strip():
+            raise ValueError("이전 판 파일에서 본문을 읽지 못했습니다(스캔 문서 등). ALIO 원문으로 확인하세요.")
+        if N is not None:
+            _kv_put(N, oid, kk, {"text": text})
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except OSError:
+        pass
+    return text
+
+
+def compare(N, oid: str, name: str, i) -> tuple:
+    """고른 기관 내규의 이전 판(ALIO)과 현행 본문 → (응답, 상태 코드). 모양은 /api/internal/compare 와 같다."""
+    man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
+    m = _find_entry(man, name)
+    if not m:
+        return {"error": "해당 규정을 찾을 수 없습니다."}, 404
+    deadline = time.time() + COMPARE_BUDGET
+    vers = prev_versions(oid, m, deadline)
+    title = m.get("title", name)
+    if not vers:
+        return {"success": True, "title": title, "versions": [],
+                "error": "ALIO 에 이전 판 파일이 올라와 있지 않습니다(현행본만 공시)."}, 200
+    try:
+        i = int(i if i not in (None, "") else 0)
+    except (TypeError, ValueError):
+        return {"error": "i 값이 올바르지 않습니다."}, 400
+    if not 0 <= i < len(vers):
+        return {"error": "그 이력에는 이전 판 본문이 없습니다."}, 404
+    try:
+        with open(os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "text.txt"), encoding="utf-8") as fh:
+            new = fh.read()
+    except OSError:
+        new = ""
+    if not new.strip():
+        return {"error": "현행본 본문을 읽지 못해 비교할 수 없습니다."}, 404
+    old = prev_text(N, oid, m, vers[i], deadline)
+    out = [{"i": k, "revision": v.get("label") or v.get("fileName") or f"이전 판 {k + 1}", "replaced_at": ""}
+           for k, v in enumerate(vers)]
+    return {"success": True, "title": title, "versions": out, "source": "ALIO",
+            "old": {"i": i, "revision": out[i]["revision"], "replaced_at": "", "text": old},
+            "new": {"revision": m.get("revision", ""), "text": new}}, 200
 
 
 def _repair(item: dict) -> dict:
@@ -1341,6 +1463,28 @@ def register(app, N) -> None:
                             "error": "ALIO 응답이 늦거나 끊겼습니다. 받은 내규는 그대로 두고 잠시 뒤 이어서 받습니다."}), 503
         finally:
             _prep_sem.release()
+
+    @app.route("/api/org/compare")
+    def org_compare():
+        """고른 기관 내규의 이전 판과 비교 — ?name=규정명&i=이전 판 번호(0=직전 판)."""
+        oid = selected()
+        name = (request.args.get("name") or "").strip()[:120]
+        if not oid or oid == bundled_id():
+            return jsonify({"error": "기관을 고른 화면에서만 씁니다."}), 400
+        if not name:
+            return jsonify({"error": "name 파라미터가 필요합니다"}), 400
+        if not ready(oid) and not warm(oid):
+            return jsonify({"success": False, "org_not_ready": True, "error": "기관 내규를 준비하는 중입니다."}), 409
+        if N._stats_limited("org-compare", 20):
+            return jsonify({"error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        try:
+            body, code = compare(N, oid, name, request.args.get("i"))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 422
+        except Exception as e:                           # noqa: BLE001 — ALIO 연결·시간 초과 등
+            msg = str(e) if getattr(e, "kind", "") else f"ALIO 에서 이전 판을 받지 못했습니다({type(e).__name__}). 잠시 뒤 다시 시도하세요."
+            return jsonify({"error": msg}), 502
+        return jsonify(body), code
 
     @app.route("/api/org/bundle")
     def org_bundle():

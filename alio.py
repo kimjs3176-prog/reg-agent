@@ -332,6 +332,27 @@ def pick_latest(files: list):
     return max(docs or main or files, key=lambda f: int(f["fileNo"]))
 
 
+def older_files(files: list, pick=None) -> list:
+    """현행본(pick) 말고 같은 상세 페이지에 올라온 규정 본문 파일 — 기관이 개정할 때마다 새 판을 덧붙여 올리므로
+    이전 판으로 본다(나중에 올린 것부터). 신구대비표·별표·서식 같은 부속 파일과 문서가 아닌 파일은 뺀다."""
+    pick = pick or pick_latest(files)
+    if not pick:
+        return []
+    out = [f for f in files if str(f.get("fileNo")) != str(pick.get("fileNo"))
+           and not _AUX_NAME.search(f.get("fileName", "")) and f.get("fileName", "").lower().endswith(_DOC_EXT)]
+    return sorted(out, key=lambda f: int(f["fileNo"]), reverse=True)
+
+
+def version_label(name: str) -> str:
+    """파일 이름에서 판 표시 — “계약사무처리규정(2025년도 12월 23일 개정).hwp” → “2025년도 12월 23일 개정”."""
+    stem = os.path.splitext(name or "")[0].strip()
+    for m in reversed(re.findall(r"[(（\[]([^()（）\[\]]*\d[^()（）\[\]]*)[)）\]]", stem)):
+        if re.search(r"\d{2}", m):
+            return m.strip()[:40]
+    m = re.search(r"(?:19|20)\d{2}[.\-년]?\s*\d{0,2}[^가-힣]*(?:월)?(?:\s*\d{1,2}\s*일)?(?:\s*(?:개정|제정|시행))?", stem)
+    return (m.group(0).strip() if m else stem)[:40] or "이전 판"
+
+
 # ── ④ 파일 → 본문 ───────────────────────────────────────────────────────────
 def _kind(name: str, raw: bytes) -> str:
     """파일 종류 — 확장자보다 내용(머리 바이트)을 믿는다(알리오 첨부는 확장자와 실제 형식이 다른 경우가 있다)."""

@@ -3688,6 +3688,14 @@ def _prev_versions(m: dict) -> list:
     for i, h in enumerate((m or {}).get("history") or []):
         if isinstance(h, dict) and h.get("text") and h.get("revision"):
             out.append({"i": i, "revision": h.get("revision", ""), "replaced_at": h.get("replaced_at", "")})
+    if not out and (m or {}).get("source") == "ALIO":
+        # 범용 내규똑똑(ALIO 기관): 이전 판은 ALIO 상세 페이지의 예전 판 파일 — 비교는 /api/org/compare 가 받아 온다.
+        # 목록(alio_prev)이 없는 예전 준비본은 있을지 모르니 비교를 열어 보게 한다(없으면 그때 알린다)
+        av = m.get("alio_prev")
+        if av is None:
+            return [{"i": 0, "revision": "이전 판(ALIO)", "replaced_at": "", "alio": True}]
+        out = [{"i": i, "revision": (v or {}).get("label") or (v or {}).get("fileName") or f"이전 판 {i + 1}",
+                "replaced_at": "", "alio": True} for i, v in enumerate(av if isinstance(av, list) else [])]
     return out
 
 
@@ -5688,6 +5696,8 @@ def internal_compare():
     if not vers:
         return jsonify({"success": True, "title": m.get("title", name), "versions": [],
                         "error": "이전 판 본문이 남아 있지 않습니다."})
+    if vers[0].get("alio"):                              # 범용(ALIO 기관) — 화면이 /api/org/compare 로 다시 부른다
+        return jsonify({"success": True, "alio": True, "title": m.get("title", name), "versions": vers})
     try:
         i = int(request.args.get("i", vers[0]["i"]))
     except (TypeError, ValueError):
