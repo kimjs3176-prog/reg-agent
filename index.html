@@ -28,7 +28,10 @@ function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; retur
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="ko_KR">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<!-- 글꼴 CSS 는 화면 그리기를 막지 않게(먼저 시스템 글꼴로 그리고, 받으면 바꿔 그림) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"></noscript>
 <style>/* Hallmark · v2.0.0 · redesign: full (app scope) · shape: app screen · theme: brand (KRDS primary #256EF4, by request) on garden surfaces · genre: modern-minimal · modes: light+dark · type: Pretendard Variable throughout (SIL OFL) · signature: the regulation sheet, one printed page ruled in hairlines · built: the project */
 /* critique: a stock navy tool with cards in cards, shadows and emoji icons; now cool paper, hairlines, one KRDS blue action, flat 4px wells and pill controls */
 /* Hallmark · waive 48 for print/export templates in script (hwpx, print window, excel): they render outside this document and need literal colours · waive 48 for the category data palette in script (chart and tree dots) */
@@ -157,7 +160,10 @@ a.sm-item{text-decoration:none;}
 .org-pick .gnav-org{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-top:0}
 .org-pick .gnav-org:empty::before{content:"기관 고르기";letter-spacing:0}
 .op-note{font-size:13px;color:var(--tx2,#555);margin:0 0 10px;line-height:1.6}
-.op-cur{font-size:13px;margin:0 0 8px}
+.op-cur{font-size:13px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
+.op-share{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.op-link{font-size:12px;padding:3px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--sf);color:var(--tx2,#555);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.op-share .op-copy{margin-top:0;padding:4px 10px;font-size:12px;white-space:nowrap;flex:none}
 .op-q{width:100%;box-sizing:border-box;height:40px;padding:0 12px;border:1px solid var(--bd);border-radius:10px;font:inherit;background:var(--sf);color:inherit}
 .op-list{margin-top:10px;display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto}
 .op-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:9px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);color:inherit;font:inherit;cursor:pointer}
@@ -5174,12 +5180,13 @@ async function loadRegNames(){
   try{
     const r=await fetch('/api/internal/names');
     const d=await r.json();
+    if(!r.ok || !(d.names||[]).length){ _regNames=null; return new Set(); }   // 실패·빈 답은 기억하지 않는다(다음에 다시 받음)
     (d.names||[]).forEach(x=>{
       const k=_rnorm(x.title);
       if(k){ _regNames.add(k); _regNameOrig.set(k,x.title); _regMeta.set(k,x); }
     });
     _buildRegNameAlt();
-  }catch(e){}
+  }catch(e){ _regNames=null; return new Set(); }
   return _regNames;
 }
 // 참조명이 내규면 원래 표기를 반환, 아니면 null
@@ -6067,8 +6074,9 @@ function closeInternalTree(){
 }
 let _intListP=null;
 function _intListGet(force){
-  if(force || !_intListP) _intListP=fetch('/api/internal/list'+(force?'?t='+Date.now():'')).then(r=>r.json())
-    .catch(e=>{ _intListP=null; throw e; });
+  if(force || !_intListP){ const p=_intListP=fetch('/api/internal/list'+(force?'?t='+Date.now():'')).then(r=>r.json())
+    .then(d=>{ if(!d || d.error || !(d.names||[]).length){ if(_intListP===p) _intListP=null; } return d; })   // 실패·빈 목록은 기억하지 않는다
+    .catch(e=>{ if(_intListP===p) _intListP=null; throw e; }); }
   return _intListP;
 }
 async function loadInternalTree(force){
@@ -8230,7 +8238,9 @@ function _wpModal(id, title, bodyHtml, wide){
 function _orgCookie(id){ document.cookie='ng_org='+encodeURIComponent(id||'')+'; path=/; max-age='+(id?31536000:0)+'; samesite=lax'; }
 function openOrgPicker(){
   const o=window.__ORG__||{};
-  const cur=o.mode==='org'?`<div class="op-cur">지금: <b>${escHtml(o.name||'')}</b></div>`:'';
+  // 지금 기관의 공유 주소(/기관번호) — 받은 사람도 이 기관 화면이 바로 열린다
+  const link=(o.mode==='org'&&o.id)?location.origin+'/'+o.id:'';
+  const cur=o.mode==='org'?`<div class="op-cur"><span>지금: <b>${escHtml(o.name||'')}</b></span>${link?`<span class="op-share"><code class="op-link">${escHtml(link.replace(/^https?:\/\//,''))}</code><button type="button" class="op-back op-copy" onclick="_orgCopyLink(this)" aria-label="${escHtml(o.name||'')} 공유 링크 복사">공유 링크 복사</button></span>`:''}</div>`:'';
   const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
   _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
     <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
@@ -8238,6 +8248,10 @@ function openOrgPicker(){
     ${_pcOn()?`<div class="op-pc"><p class="op-note">${_PC_NOTE}</p><div id="opPcList"></div></div>`:''}`);
   if(_pcOn()) _pcListView();
   setTimeout(()=>{ const q=document.getElementById('opQ'); if(q) q.focus(); },30);
+}
+function _orgCopyLink(btn){
+  const o=window.__ORG__||{}; if(!o.id) return;
+  _copyText(location.origin+'/'+o.id, ()=>{ if(!btn) return; btn.textContent='복사했어요'; clearTimeout(btn._t); btn._t=setTimeout(()=>{ btn.textContent='공유 링크 복사'; },1600); });
 }
 let _opTimer=null, _opSeq=0;
 function _orgSearch(q){
@@ -8432,9 +8446,21 @@ async function _orgPrepare(id, name, retryFailed){
 // 서버가 '아직 준비 안 됨'(새 서버 인스턴스)·'기관을 먼저 고르세요'로 답하면 알아서 준비하거나 고르기 창을 연다
 (function(){
   const _f=window.fetch.bind(window);
+  const _wait=ms=>new Promise(res=>setTimeout(res,ms));
+  const _api=u=>typeof u==='string' && u.startsWith('/') && !u.startsWith('/api/org/') && !u.startsWith('/api/stats/');
   window.fetch=async function(u, opt){
-    const r=await _f(u, opt);
-    if(r.status===409 && typeof u==='string' && u.startsWith('/') && !u.startsWith('/api/org/')){
+    let r=await _f(u, opt);
+    // 잠깐 끊김(새 서버가 뜨는 중·게이트웨이 오류) — 읽기 요청은 조금 기다렸다 다시(내규 조회가 한 번에 실패로 끝나지 않게)
+    const get=!opt || !opt.method || /^(GET|HEAD)$/i.test(opt.method);
+    for(let i=0; _api(u) && i<2 && (r.status===502||r.status===503||r.status===504) && get && !(opt&&opt.signal&&opt.signal.aborted); i++){
+      await _wait(800*(i+1)); r=await _f(u, opt); }
+    // 이 서버에 아직 기관 내규가 없음(409 org_not_ready) — 다른 서버·저장소에서 곧 채워지므로 몇 번 다시 묻고, 그래도 안 되면 준비 창
+    for(let i=0; _api(u) && r.status===409 && i<3 && !(opt&&opt.signal&&opt.signal.aborted); i++){
+      let d=null; try{ d=await r.clone().json(); }catch(e){}
+      if(!d || !d.org_not_ready) break;
+      await _wait([1200,2500,4000][i]); r=await _f(u, opt);
+    }
+    if(r.status===409 && _api(u)){
       try{ const d=await r.clone().json(); const o=window.__ORG__||{};
         if(d.org_not_ready && o.id){
           if(_orgWasDone(o.id)){ _orgQuietEmpty=true; setTimeout(()=>_orgPrepareQuiet(o.id),0); }   // 전에 다 받은 기관 — 창 없이
