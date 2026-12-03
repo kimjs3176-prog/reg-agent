@@ -70,6 +70,9 @@ const RA_NAV=[
 function raTabOk(k){ const f=typeof window!=='undefined'&&window.raHostTabOk; if(typeof f==='function'){ try{ return f(k)!==false; }catch(e){} } return true; }
 // 제·개정 절차 안내(절차 탭·제정/개정 옆 절차 패널·절차 질문 안내)를 싣는가 — 기관마다 절차가 다른 범용 화면은 싣지 않는다
 function raProcOn(){ return raTabOk('proc'); }
+// 다음 동작(js)이 호스트가 싣지 않은 화면을 여는가 — “raTab('upper')” 처럼 화면을 여는 동작만 본다
+function raActOk(js){ const m=/^raTab\('(\w+)'\)/.exec(String(js||'')); return !m||raTabOk(m[1]); }
+function raActs(a){ return raArr(a).filter(x=>x&&raActOk(x[1])); }
 function raNavGroups(){ const f=typeof window!=='undefined'&&window.raHostNav; if(typeof f==='function'){ try{ const g=f(RA_NAV); if(Array.isArray(g)) return g; }catch(e){} } return RA_NAV; }
 // 처음 보는 사람이 메뉴 이름만으로 고르기 어려운 ‘작업’ 넷은 한 줄 설명을 늘 보여 준다
 const RA_NAV_SUB={agent:'한 문장으로 맡기기',health:'우리 내규 상태 보기',amend:'있는 내규 고치기',enact:'새 내규 만들기'};
@@ -424,7 +427,7 @@ function raNextModel(){
   if(t==='agent'){
     const G=RA.agent||{};
     if(G.running) return {crumb:[lbl,'실행 중'], hint:'에이전트가 단계를 차례로 진행하고 있습니다. 끝나면 다음 할 일을 여기에 알려 드립니다.', busy:true};
-    const acts=raArr((G.done||{}).acts);
+    const acts=raActs((G.done||{}).acts);
     if(acts.length){ const p=acts.find(a=>a[2])||acts[0], q=acts.find(a=>a!==p);
       return {dock:'.ra-ag-done', crumb:[lbl,'결과 확인'], hint:(G.done.title||'')+(q?' — 결과를 열어 바뀐 곳을 확인하세요.':''), alt:q?{l:q[0],js:q[1]}:null, next:{l:p[0],js:p[1]}}; }
     return {dock:'.ra-ag-box', crumb:[lbl,'지시하기'], hint:'고칠 내용을 한 문장으로 적고 “에이전트 실행”을 누르세요. 대상 찾기부터 수정안·점검·문서까지 이어서 합니다.',
@@ -3386,7 +3389,7 @@ function raAgentOut(){
   const steps=`<ol class="ra-ag-steps">`+G.steps.map((s,i)=>`<li class="st-${RA_AG_ST[s.st][1]}"><span class="ra-ag-dot">${s.st==='run'?'<span class="spinner"></span>':s.st==='ok'?raIc('tick'):s.st==='err'?'!':s.st==='warn'?'!':'–'}</span>`+
     `<div class="ra-ag-b"><div class="ra-ag-t"><b>${i+1}. ${_e(s.t)}</b><span class="ra-ag-s">${RA_AG_ST[s.st][0]}</span></div>${s.d?`<div class="ra-ag-d">${s.d}</div>`:''}</div></li>`).join('')+`</ol>`;
   const done=G.done?`<div class="ra-ag-done"><div><b>${_e(G.done.title)}</b><div class="ra-hint">${_e(G.done.sub)}</div></div><div class="ra-row" style="margin:0">`+
-    G.done.acts.map(([l,f,yes])=>`<button class="svc-btn${yes?' yes':''}" onclick="${f}">${_e(l)}</button>`).join('')+`</div></div>`:'';
+    raActs(G.done.acts).map(([l,f,yes])=>`<button class="svc-btn${yes?' yes':''}" onclick="${f}">${_e(l)}</button>`).join('')+`</div></div>`:'';
   const nst=k=>G.steps.filter(x=>x.st===k).length;
   const sum=raStack([{n:nst('ok'),l:'완료',tone:'ok'},{n:nst('warn'),l:'확인 필요',tone:'warn'},{n:nst('err'),l:'중단',tone:'bad'},{n:nst('run')+nst('skip'),l:G.running?'진행 중':'건너뜀',tone:'n'}],'단계 상태');
   return raSec(0,'에이전트 작업 내역',_e(G.req),head+done+sum+steps,'raAgSec');      // 결론(결과·다음 할 일)을 맨 위에, 단계 기록은 그 아래
@@ -3689,7 +3692,7 @@ function raWatchView(d){
       return `<li><div class="ra-watch-h"><span class="ra-chip ${c.kind==='promulgated'?'warn':''}">${c.kind==='promulgated'?'새 개정 공포':'개정 시행'}</span> ${raLawLink(c.law)}`+
         `<span class="ra-sub">${c.kind==='promulgated'?`${c.anc?raYmdDot(c.anc)+' 공포 · ':''}${raYmdDot(c.ef)} 시행 예정${n!==null&&n>=0?` (D-${n})`:''}`:`${raYmdDot(c.prev_ef)} → ${raYmdDot(c.ef)} 시행`}${c.type?' · '+_e(c.type):''}</span></div>`+
         `<div class="ra-sub">인용하는 ${_e(RA_ORG.reg_word)} ${rs.length}개: ${rs.slice(0,5).map(r=>`<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">${_e(r.title)}</a>`).join(', ')}${rs.length>5?` 외 ${rs.length-5}개`:''}</div>`+
-        `<div class="ra-row" style="margin:6px 0 0"><button class="svc-btn yes sm" onclick="raHealthUpper('${_a(c.law)}')">${raIc('search')}영향 조문 찾기</button><button class="svc-btn ghost sm" onclick="raWatchSeen('${_a(k)}')">확인함</button></div></li>`; }).join('')+
+        `<div class="ra-row" style="margin:6px 0 0">${raTabOk('upper')?`<button class="svc-btn yes sm" onclick="raHealthUpper('${_a(c.law)}')">${raIc('search')}영향 조문 찾기</button>`:''}<button class="svc-btn ghost sm" onclick="raWatchSeen('${_a(k)}')">확인함</button></div></li>`; }).join('')+
     `</ul><div class="ra-row">${when}${nw.length>1?`<button class="ra-link" onclick="raWatchSeen('*')">모두 확인함</button>`:''}${tog}</div>`;
 }
 // 시행일을 확인할 상위 규범: 법률·시행령·시행규칙 + 정부 규정·훈령·예규·고시·지침(내규 제외)
@@ -3888,7 +3891,7 @@ function raRegRelView(r){
   const jun=raArr(d.jun).map(j=>`<li><b>${_e(raLbl(j.no))}${j.title?`(${_e(j.title)})`:''}</b> → ${j.targets.map(t=>t.kind==='law'||t.kind==='other'?raLawLink(t.name,(t.arts||[])[0])+(t.arts.length>1?` 외 ${t.arts.length-1}`:''):t.kind==='self'?`이 ${_e(RA_ORG.reg_word)} ${_e((t.arts||[]).join(', '))}`:`<button class="ra-link" onclick="raRegsGo('','${_a(t.name)}')">「${_e(t.name)}」</button> ${_e((t.arts||[]).join(', '))}`).join(', ')}<div class="ra-snip">${_e(j.text)}</div></li>`).join('');
   const junBy=raArr(d.jun_by).map(x=>`<li><button class="ra-link" onclick="raRegsGo('${_a(x.slug)}','${_a(x.reg)}')">「${_e(x.reg)}」 ${_e(raLbl(x.no))}</button>${x.arts.length?` (${_e(x.arts.join(', '))})`:''}<div class="ra-snip">${_e(x.text)}</div></li>`).join('');
   const laws=raArr(d.laws).map(l=>`<li>${raLawLink(l.name)} ${l.jun?'<span class="ra-chip warn">준용</span>':''}<span class="ra-hint">${l.count}곳</span>`+
-    `<button class="ra-link" onclick="raLawRelOpen('${_a(l.name)}')">관련 법령</button><button class="ra-link" onclick="raHealthUpper('${_a(l.name)}')">개정 영향</button><div class="ra-lawrel" data-law="${_e(l.name)}">${_raLawRel[l.name]?raLawRelView(l.name):''}</div></li>`).join('');
+    `<button class="ra-link" onclick="raLawRelOpen('${_a(l.name)}')">관련 법령</button>${raTabOk('upper')?`<button class="ra-link" onclick="raHealthUpper('${_a(l.name)}')">개정 영향</button>`:''}<div class="ra-lawrel" data-law="${_e(l.name)}">${_raLawRel[l.name]?raLawRelView(l.name):''}</div></li>`).join('');
   return `<div class="ra-rel">`+
     sec(`이 ${_e(RA_ORG.reg_word)}가 인용하는 ${_e(RA_ORG.reg_word)}`,d.cites.length?d.cites.map(regChip).join(''):none('없음'))+
     sec(`이 ${_e(RA_ORG.reg_word)}를 인용하는 ${_e(RA_ORG.reg_word)}`,d.cited_by.length?d.cited_by.map(regChip).join(''):none('없음'),'이 내규를 고치거나 이름을 바꾸면 함께 정비해야 할 수 있습니다.')+
@@ -3914,7 +3917,7 @@ function raLawRelView(name){
   const groups={}; raArr(rel.items).forEach(x=>{ (groups[x.rel]=groups[x.rel]||[]).push(x); });
   const order=['상위법','하위법','하위법(추정)','위임','준용','피준용','인용','관련법령'];
   const g=Object.keys(groups).sort((a,b)=>(order.indexOf(a)+99)%99-(order.indexOf(b)+99)%99);
-  const lawRows=rel.success?g.map(k=>`<div class="ra-lr-g"><span class="ra-chip">${_e(k)}</span>${groups[k].slice(0,20).map(x=>`${raLawLink(x.name)}<button class="ra-link" title="이 법령이 바뀌면 영향받는 우리 내규 찾기" onclick="raHealthUpper('${_a(x.name)}')">영향</button>`).join(' ')}</div>`).join('')+
+  const lawRows=rel.success?g.map(k=>`<div class="ra-lr-g"><span class="ra-chip">${_e(k)}</span>${groups[k].slice(0,20).map(x=>`${raLawLink(x.name)}${raTabOk('upper')?`<button class="ra-link" title="이 법령이 바뀌면 영향받는 우리 내규 찾기" onclick="raHealthUpper('${_a(x.name)}')">영향</button>`:''}`).join(' ')}</div>`).join('')+
       (raArr(rel.source).includes('guess')?`<div class="ra-hint">법제처 체계도를 받지 못해 하위법 이름을 추정했습니다.</div>`:'')
     :`<div class="ra-hint">${_e(rel.error||'법제처 관련 법령을 가져오지 못했습니다.')}</div>`;
   const ours=raArr(us.jun).length?`<div class="ra-lr-g"><span class="ra-chip warn">우리 내규가 준용</span>${us.jun.map(x=>`<button class="ra-link" onclick="raRegsGo('${_a(x.slug)}','${_a(x.reg)}')">「${_e(x.reg)}」 ${_e(raLbl(x.no))}</button>`).join(' ')}</div>`:'';
@@ -3970,7 +3973,7 @@ function raHealthDetail(r){
       (x.new?`<div class="ra-hl-fix">${raIc('amend')}고칠 말: <s>${_e(x.term)}</s> → <b>${_e(x.new)}</b></div>`:raArr(x.cands).length?`<div class="ra-hl-fix">비슷한 현행 ${_e(RA_ORG.reg_word)}: ${x.cands.map(c=>'「'+_e(c)+'」').join(', ')}</div>`:'')+
       `</div></li>`).join('')+`</ul>`;
   if(code==='all'||code==='age') if(r.age>=2) h+=`<div class="ra-hl-x">${raIc('info')}<span>마지막 개정(${_e(r.revision)}) 뒤 ${r.age}년이 지났습니다. 조직·직위·상위법 변경이 반영됐는지 전체를 점검하세요.</span><button class="ra-link" onclick="raHealthCheckOne('${_a(r.title)}')">이 ${_e(RA_ORG.reg_word)} 전체 점검</button></div>`;
-  if(code==='all'||code==='law') raArr(r.stale_laws).forEach(l=>{ h+=`<div class="ra-hl-x">${raIc('upper')}<span>「${_e(l.law)}」${l.kind==='rule'?' <span class="ra-chip">행정규칙</span>':''} ${l.ef.slice(0,4)}. ${+l.ef.slice(4,6)}. ${+l.ef.slice(6)}. 시행 — 이 ${_e(RA_ORG.reg_word)}보다 나중입니다.</span><button class="ra-link" onclick="raHealthUpper('${_a(l.law)}')">영향 조문 찾기</button></div>`; });
+  if(code==='all'||code==='law') raArr(r.stale_laws).forEach(l=>{ h+=`<div class="ra-hl-x">${raIc('upper')}<span>「${_e(l.law)}」${l.kind==='rule'?' <span class="ra-chip">행정규칙</span>':''} ${l.ef.slice(0,4)}. ${+l.ef.slice(4,6)}. ${+l.ef.slice(6)}. 시행 — 이 ${_e(RA_ORG.reg_word)}보다 나중입니다.</span>${raTabOk('upper')?`<button class="ra-link" onclick="raHealthUpper('${_a(l.law)}')">영향 조문 찾기</button>`:''}</div>`; });
   if((code==='all'||code==='unfound')&&raArr(r.unfound).length) h+=`<div class="ra-hl-x">${raIc('info')}<span>법제처에서 찾지 못해 최신성을 확인하지 못한 이름: ${r.unfound.map(n=>'「'+_e(n)+'」').join(', ')}. 약칭·옛 이름·끊긴 띄어쓰기면 조문의 법령명을 정식 명칭으로 고치세요.</span></div>`;
   if(!h) h=`<div class="ra-meta">이 항목은 따로 볼 세부 내용이 없습니다.</div>`;
   const n=raHealthPicked(r).filter(x=>code==='all'||x.code===code).length;
@@ -4013,9 +4016,9 @@ function raUpcomingView(d, lawN){
         `<td>${u.kind==='rule'?`「${_e(u.law)}」 <span class="ra-chip">행정규칙</span>`:raLawLink(u.law)}</td>`+
         `<td><span class="ra-sub">${u.anc?raYmdDot(u.anc)+' 공포':''}${u.type?`<br>${_e(u.type)}`:''}</span></td>`+
         `<td>${rs.slice(0,4).map(r=>`<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">${_e(r.title)}</a>`).join(', ')}${rs.length>4?` 외 ${rs.length-4}개`:''}</td>`+
-        `<td><button class="svc-btn sm" onclick="raHealthUpper('${_a(u.law)}')">${raIc('search')}영향 조문 찾기</button></td></tr>`; }).join('')+`</tbody></table></div>`;
+        `<td>${raTabOk('upper')?`<button class="svc-btn sm" onclick="raHealthUpper('${_a(u.law)}')">${raIc('search')}영향 조문 찾기</button>`:''}</td></tr>`; }).join('')+`</tbody></table></div>`;
 }
-function raHealthUpper(law){ Object.assign(RA.upper,{law,arts:'',old:'',neu:'',res:null}); _raSave(); raTab('upper'); setTimeout(()=>{ if(typeof raUpperRun==='function') raUpperRun(); },80); }
+function raHealthUpper(law){ if(!raTabOk('upper')) return; Object.assign(RA.upper,{law,arts:'',old:'',neu:'',res:null}); _raSave(); raTab('upper'); setTimeout(()=>{ if(typeof raUpperRun==='function') raUpperRun(); },80); }
 function raHealthF(k,v){ const H=RA.health; H.f=H.f||{q:'',g:''}; H.f[k]=(k==='g'&&H.f.g===v)?'':v; _raSave();
   if(k==='q'){ clearTimeout(raHealthF._t); raHealthF._t=setTimeout(()=>{   // 입력란은 그대로 두고 표만 바꾼다(한글 조합 중 다시 그리면 글자가 겹친다)
       const tb=document.getElementById('raHealthTb'), n=document.getElementById('raHealthN'); if(!tb||!_raHealth) return;

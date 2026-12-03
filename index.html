@@ -12895,7 +12895,8 @@ window.raHostOpenReg=function(title){
 };
 // ── 범용(ALIO 기관을 고른) 화면: 기능은 그대로 두고 기관별 제·개정 절차 안내만 뺀다 ──
 //  · 기관마다 제·개정 절차가 달라 절차 탭·제정/개정 옆 절차 패널·절차 질문 안내는 싣지 않는다
-const _RA_GENERIC_OFF=['proc'];
+//  · 상위법 영향(upper) 화면도 싣지 않는다 — 건강검진의 ‘영향 조문 찾기’ 단추·에이전트의 ‘후보 전체 보기’도 함께 숨는다
+const _RA_GENERIC_OFF=['proc','upper'];
 function _raGeneric(){ const o=window.__ORG__||{}; return o.mode==='org' || !!o.require_pick; }
 window.raHostTabOk=function(k){ return !_raGeneric() || !_RA_GENERIC_OFF.includes(k); };
 window.raHostNav=function(N){
