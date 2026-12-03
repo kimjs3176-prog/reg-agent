@@ -914,8 +914,14 @@ def register(app, A):
             # 이 절차표는 기본 기관(org_config.json)의 「내규관리규칙」 것 — 다른 기관에 그대로 주면 틀린 안내가 된다.
             # 그 기관의 내규 관리 규정을 찾아 원문으로 확인하게 한다.
             man = A._load_reg_manifest() or []
-            rx = re.compile(r"(?:내규|규정|사규|규칙|제규정|정관)\s*(?:등의\s*)?(?:관리|제정|운영|심의)|관리\s*(?:규정|규칙|지침)$")
-            hits = [m["title"] for m in man if m.get("title") and rx.search(m["title"]) and "기록물" not in m["title"]][:8]
+            # 규정 자체를 관리하는 규정만(사규관리규정·내규관리규칙·규정관리지침·제규정 운영규정 등) — '경영관리규정'처럼
+            # 이름이 '관리규정'으로 끝나기만 한 규정은 고르지 않는다
+            rx = re.compile(r"^[가-힣]{0,6}?(?:내규|사규|제규정|규정|규칙)([가-힣·]{0,14})(?:규정|규칙|지침|세칙|요령)$")
+
+            def _rules_reg(t):
+                m = rx.match(re.sub(r"\s+", "", t))
+                return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
+            hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
             out = [f"{ro['name']}의 제·개정 절차표는 이 도구에 없습니다 — 기관마다 절차(사전예고·일상감사·심의)가 다르므로 "
                    "그 기관의 내규 관리 규정 원문으로 확인하세요."]
             if hits:
