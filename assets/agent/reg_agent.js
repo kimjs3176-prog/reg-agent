@@ -3616,7 +3616,7 @@ async function raAgUpper(P, step, fin, stop){
 // ══════════════════════════════════════════════════════════════════════════
 // 규정 건강검진 — 내규별 점수·등급·정비 우선순위, 상위법 최신성(법제처) 확인
 // ══════════════════════════════════════════════════════════════════════════
-const RA_GRADE={A:['양호','good'],B:['관심','good'],C:['주의','warning'],D:['경고','serious'],E:['위험','critical'],'?':['읽지 못함','n']};
+const RA_GRADE={A:['양호','good'],B:['관심','good'],C:['주의','warning'],D:['경고','serious'],E:['위험','critical'],'?':['읽지 못함','n'],'-':['점검 제외','n']};
 // 점수 표시 — 조문을 읽지 못한 내규(score null)는 숫자 대신 “—”
 function raScoreTxt(r){ return r.score==null?'—':String(r.score); }
 async function raHealthLoad(){
@@ -3712,7 +3712,8 @@ function raHealthView(){
     `<div class="ra-kpi"><div class="ra-kpi-l">인용·명칭·번호 문제</div><div class="ra-kpi-v">${d.issue_total}<small>곳</small></div><div class="ra-kpi-s">오류가 있는 ${_e(RA_ORG.reg_word)} ${d.with_errors}건</div></div>`+
     `<div class="ra-kpi"><div class="ra-kpi-l">3년 이상 개정 없음</div><div class="ra-kpi-v">${d.old_regs}<small>건</small></div>${raMeter(d.old_regs/d.count,'warning')}<div class="ra-kpi-s">전체의 ${Math.round(d.old_regs/d.count*100)}%</div></div>`+
     `<div class="ra-kpi"><div class="ra-kpi-l">상위법·행정규칙 개정 미반영 의심</div><div class="ra-kpi-v">${lawN?d.stale_regs:'—'}<small>${lawN?'건':''}</small></div>${raMeter(lawN/nTot,'acc')}<div class="ra-kpi-s">${lawN?`법령·규칙 ${lawN}/${norms.length}개 확인`+(raArr(d.unfound).length?`, 못 찾음 ${d.unfound.length}`:''):'법제처 확인 전'}</div></div></div>`+
-    (d.unread?`<div class="ra-chip warn">${raIc('info')}원문에서 조문을 읽지 못한 ${_e(RA_ORG.reg_word)} ${d.unread}건은 점수 없이 목록 맨 앞에 둡니다</div>`:'');
+    (d.unread?`<div class="ra-chip warn">${raIc('info')}원문에서 조문을 읽지 못한 ${_e(RA_ORG.reg_word)} ${d.unread}건은 점수 없이 목록 맨 앞에 둡니다</div>`:'')+
+    (d.noart?`<div class="ra-chip">${raIc('info')}헌장·매뉴얼처럼 조 체계가 아닌 문서 ${d.noart}건은 점검에서 빼고 목록 끝에 둡니다</div>`:'');
   const mx=Math.max(1,...Object.values(d.grades));
   const dist=`<div class="ra-dist" role="img" aria-label="등급 분포">`+'ABCDE'.split('').map(g=>{ const n=d.grades[g]||0;
     return `<button class="ra-dist-r${f.g===g?' on':''}" onclick="raHealthF('g','${g}')" title="${g}등급(${RA_GRADE[g][0]}) ${n}건 — 눌러서 목록 거르기"><span class="ra-dist-k"><span class="ra-gr g-${RA_GRADE[g][1]}">${g}</span>${RA_GRADE[g][0]}</span>`+
@@ -3930,11 +3931,11 @@ function raRegsAmendArt(slug,title,no){
 }
 function raRegsGraph(slug){ RA.graph=RA.graph||{}; RA.graph.sel=slug; _raSave(); raTab('graph'); }
 // ── 건강검진 문제 펼쳐 보기 → 고른 문제로 개정 작업 ──
-const RA_HCODE={ref:'없는 조문 인용',xref:'다른 내규의 없는·삭제된 조문 인용',deleg:'시행세칙 위임 확인',dup:'조 번호 중복',order:'조 번호 순서 오류',regname:'현행 목록에 없는 내규명 인용',stale:'옛 기관명·직위',dupreg:'중복 등록 의심',conflict:'같은 문장 다른 수치',noparse:'조문을 읽지 못함'};
+const RA_HCODE={ref:'없는 조문 인용',xref:'다른 내규의 없는·삭제된 조문 인용',deleg:'시행세칙 위임 확인',dup:'조 번호 중복',order:'조 번호 순서 오류',regname:'현행 목록에 없는 내규명 인용',stale:'옛 기관명·직위',dupreg:'중복 등록 의심',conflict:'같은 문장 다른 수치',noparse:'조문을 읽지 못함',noart:'조 체계가 아닌 문서'};
 function raHealthChips(r){
   const on=(RA.health.open||{})[r.slug];
   const chip=(code,label,tone)=>`<button class="ra-chip btn${tone?' '+tone:''}${on===code?' on':''}" aria-expanded="${on===code}" onclick="raHealthOpen('${_a(r.slug)}','${code}')">${_e(label)}</button>`;
-  return Object.entries(r.counts||{}).map(([c,n])=>chip(c,c==='noparse'?RA_HCODE[c]:`${RA_HCODE[c]||c} ${n}건`,['ref','xref','dup','order','noparse'].includes(c)?'hi':'warn')).join('')+
+  return Object.entries(r.counts||{}).map(([c,n])=>chip(c,c==='noparse'||c==='noart'?RA_HCODE[c]:`${RA_HCODE[c]||c} ${n}건`,['ref','xref','dup','order','noparse'].includes(c)?'hi':c==='noart'?'':'warn')).join('')+
     (r.age>=2?chip('age',`개정 후 ${r.age}년 경과`,''):'')+
     (raArr(r.stale_laws).length?chip('law',`내규 개정 뒤 시행된 ${r.stale_laws.some(l=>l.kind==='rule')?'상위법·행정규칙':'상위법'} ${r.stale_laws.length}건`,'warn'):'')+
     (raArr(r.unfound).length?chip('unfound',`법제처에서 못 찾은 법령·규칙 ${r.unfound.length}건`,''):'');
