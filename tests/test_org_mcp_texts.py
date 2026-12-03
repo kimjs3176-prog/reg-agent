@@ -35,10 +35,12 @@ def test_org_procedure_is_not_bundled_orgs(ng, fake_alio):
 def test_procedure_points_only_to_rules_regulations(ng, fake_alio, monkeypatch):
     c = ng.app.test_client()
     _prep(c)
-    titles = ["사규관리규정", "경영관리규정", "도서관리규정", "기록물관리규정", "사규심의위원회 운영규정", "인사규정 시행세칙"]
+    titles = ["사규관리규정", "경영관리규정", "도서관리규정", "기록물관리규정", "사규심의위원회 운영규정", "인사규정 시행세칙",
+              "시험공단 규제입증위원회 운영지침", "시험공단 사규관리세칙"]
     import naegyu_server as N
     monkeypatch.setattr(N, "_load_reg_manifest", lambda *a, **k: [{"title": t} for t in titles])
     r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
     txt = r["result"]["content"][0]["text"]
-    assert "「사규관리규정」" in txt and "「사규심의위원회 운영규정」" in txt
-    assert not any(f"「{t}」" in txt for t in ("경영관리규정", "도서관리규정", "기록물관리규정", "인사규정 시행세칙"))
+    assert "「사규관리규정」" in txt and "「사규심의위원회 운영규정」" in txt and "「시험공단 사규관리세칙」" in txt
+    assert not any(f"「{t}」" in txt for t in ("경영관리규정", "도서관리규정", "기록물관리규정", "인사규정 시행세칙",
+                                                "시험공단 규제입증위원회 운영지침"))
