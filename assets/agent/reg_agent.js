@@ -66,6 +66,10 @@ const RA_NAV=[
 ];
 // 이 화면을 싣는 호스트(예: 내규똑똑)가 메뉴를 나눠 보일 때: window.raHostNav(RA_NAV) 가 이번에 보일 묶음을 돌려준다.
 // 없거나 잘못된 값이면 RA_NAV 그대로. 메뉴에서 뺀 화면도 raTab 으로는 그대로 열린다(어느 화면에 둘지는 호스트가 정한다)
+// 호스트가 어떤 화면을 싣는지(예: 범용 내규똑똑은 건강검진·제정·개정만) — window.raHostTabOk(k). 없으면 모두
+function raTabOk(k){ const f=typeof window!=='undefined'&&window.raHostTabOk; if(typeof f==='function'){ try{ return f(k)!==false; }catch(e){} } return true; }
+// 제·개정 절차 안내(절차 탭·제정/개정 옆 절차 패널·절차 질문 안내)를 싣는가 — 기관마다 절차가 다른 범용 화면은 싣지 않는다
+function raProcOn(){ return raTabOk('proc'); }
 function raNavGroups(){ const f=typeof window!=='undefined'&&window.raHostNav; if(typeof f==='function'){ try{ const g=f(RA_NAV); if(Array.isArray(g)) return g; }catch(e){} } return RA_NAV; }
 // 처음 보는 사람이 메뉴 이름만으로 고르기 어려운 ‘작업’ 넷은 한 줄 설명을 늘 보여 준다
 const RA_NAV_SUB={agent:'한 문장으로 맡기기',health:'우리 내규 상태 보기',amend:'있는 내규 고치기',enact:'새 내규 만들기'};
@@ -434,7 +438,7 @@ function raNextModel(){
       next:{l:'1순위 문제 보기',js:`raNextHealth('${_a(top.slug)}')`}, alt:{l:'개정 열기',js:"raTab('amend')"}};
     return {crumb:[lbl,'정비할 곳 없음'], hint:`정비가 필요한 ${RA_ORG.reg_word}가 없습니다.`, next:{l:'새 작업 맡기기',js:"raTab('agent')"}};
   }
-  const n=RA_NEXT_TAB[t], d=(RA_TABS.find(x=>x[0]===t)||[])[2]||'';
+  const n0=RA_NEXT_TAB[t], n=n0&&raTabOk(n0[0])?n0:null, d=(RA_TABS.find(x=>x[0]===t)||[])[2]||'';
   return {crumb:[lbl], hint:d, next:n?{l:n[1],js:`raTab('${n[0]}')`}:null};
 }
 function raNextHealthDiag(){ RA.health.v='diag'; _raSave(); raRerender('health'); window.scrollTo({top:0}); }
@@ -506,7 +510,7 @@ function raRender(){
   if(!_raCatalog) raCatalog().then(()=>{ if(RA.tab==='enact') raRerender('enact'); });
   const b=document.getElementById('raBody'); if(!b) return;
   const t=RA.tab;
-  const side=m=>RA.ui&&RA.ui.side?raProcSide(m):'';
+  const side=m=>raProcOn()&&RA.ui&&RA.ui.side?raProcSide(m):'';
   if(t==='enact') b.innerHTML=raLayout(raEnactView(), side('enact'));
   else if(t==='amend'){ b.innerHTML=raLayout(raAmendView(), side('amend')); if(RA.amend.slug && !_raArts && !_raBusy.arts) raLoadArts(RA.amend.slug, true); }
   else if(t==='bulk') b.innerHTML=raBulkView();
@@ -697,7 +701,7 @@ function raWizBar(mode, i){
       const sr=k===i?'현재 단계':done?'완료':g?`잠김: ${g}`:'';
       return `<li class="${k===i?'on':''}${done?' done':''}${g?' lock':''}"><button onclick="raWizGo('${mode}',${k})" ${k===i?'aria-current="step"':''}${g?' aria-disabled="true"':''} title="${_e(g||w.d)}">`+
         `<span class="ra-wiz-n" aria-hidden="true">${done&&k!==i?raIc('check'):k+1}</span><span class="ra-wiz-t"><span class="ra-wiz-l">${w.t}</span>${w.opt?'<small>선택</small>':''}</span><span class="ra-sr">${k+1}단계${sr?', '+_e(sr):''}</span></button></li>`; }).join('')+`</ol>`+
-    `<button class="ra-wiz-side${RA.ui&&RA.ui.side?' on':''}" onclick="raSideToggle()" title="절차 진행 보기" aria-pressed="${!!(RA.ui&&RA.ui.side)}">${raIc('proc')}<span>절차</span></button></nav>`;
+    (raProcOn()?`<button class="ra-wiz-side${RA.ui&&RA.ui.side?' on':''}" onclick="raSideToggle()" title="절차 진행 보기" aria-pressed="${!!(RA.ui&&RA.ui.side)}">${raIc('proc')}<span>절차</span></button>`:'')+`</nav>`;
 }
 function raWizNav(mode, i){
   const W=RA_WIZ[mode], cur=W[i], nx=W[i+1], gate=nx?raWizGate(mode,i+1):'';
@@ -3085,7 +3089,7 @@ function raSubmitCheck(mode, B){
   const rel=raRelRegs(mode); if(rel.length&&!/다른\s*\S*\s*개정/.test(B.c.addenda||'')) add('warn',`다른 ${RA_ORG.reg_word} ${rel.length}건이 바뀌는 조문을 인용합니다 — 부칙에 “다른 ${RA_ORG.reg_word}의 개정”을 넣으세요.`);
   add(sub.dept&&sub.proposer?'ok':'warn',sub.dept&&sub.proposer?`제안: ${sub.dept} ${sub.proposer}`:'제안 부서·제안자(직위·성명)를 입력하세요.');
   if(sub.open==='비공개'&&!String(sub.openWhy||'').trim()) add('warn','비공개 사유를 입력하세요(공개 여부는 심의사항입니다).');
-  if(!n.answered) add('warn','절차 안내의 질문(경미한 변경·국민 권리·여러 부서·영향·규제)에 답하면 필요한 서식이 정해집니다.',"raTab('proc')");
+  if(!n.answered){ if(raProcOn()) add('warn','절차 안내의 질문(경미한 변경·국민 권리·여러 부서·영향·규제)에 답하면 필요한 서식이 정해집니다.',"raTab('proc')"); }
   else {
     if(n.notice) add(sub.noticeDone?'ok':'warn',sub.noticeDone?`대국민 사전예고: ${sub.noticeDone}`:`대국민 사전예고(${RA_ORG.notice_days}일 이상) 실시 기간을 입력하세요.`);
     if(n.staff) add(sub.staffDone?'ok':'warn',sub.staffDone?`직원 의견수렴: ${sub.staffDone}`:`직원 의견수렴(${RA_ORG.staff_days}일 이상) 실시 기간을 입력하세요.`);
