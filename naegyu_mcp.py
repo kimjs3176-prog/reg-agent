@@ -947,9 +947,11 @@ def register(app, A):
                       f"아래 심의·확정 단계 조문에서 이 종류(또는 이사회 의결 대상)의 내규가 거치는 심의·결재를 확인하세요.")
         hints = {}
         man = A._load_reg_manifest() or []
-        audit = sorted({m["title"] for m in man if m.get("title") and re.search(r"감사", m["title"])
-                        and re.search(r"(?:규정|규칙|세칙|지침|기준|요령)$", re.sub(r"\s+", "", m["title"]))
-                        and not re.search(r"감사인|외부감사|회계감사|자체감사기구", m["title"])}, key=len)[:3]
+        # 감사 업무 자체를 정한 규정만(감사규정·감사 운영규정 시행세칙·일상감사 지침) — '감사소명 제도 운영지침' 같은 건 빼고
+        audit = sorted({m["title"] for m in man if m.get("title")
+                        and re.search(r"(?:^|일상)감사(?:업무|운영|사무|직무)?(?:처리)?(?:규정|규칙|세칙|지침|기준|요령)",
+                                      re.sub(r"\s+|^" + re.escape(re.sub(r"\s+", "", ro.get("name", ""))), "", m["title"]))},
+                       key=len)[:3]
         if audit:
             hints["일상감사"] = ("일상감사 대상(내규 제·개정이 대상인지, 제외 사유)은 감사 규정에서 정하는 경우가 많습니다 — "
                               + ", ".join(f"「{t}」" for t in audit) + " 에서 search_regulations(\"일상감사 대상 내규 제정\") 로 확인하세요.")
