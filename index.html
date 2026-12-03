@@ -12889,9 +12889,14 @@ window.raHostOpenReg=function(title){
   wsOpen(String(title),'internal');
   return true;
 };
+// ── 범용(ALIO 기관을 고른) 화면: 기능은 그대로 두고 기관별 제·개정 절차 안내만 뺀다 ──
+//  · 기관마다 제·개정 절차가 달라 절차 탭·제정/개정 옆 절차 패널·절차 질문 안내는 싣지 않는다
+const _RA_GENERIC_OFF=['proc'];
+function _raGeneric(){ const o=window.__ORG__||{}; return o.mode==='org' || !!o.require_pick; }
+window.raHostTabOk=function(k){ return !_raGeneric() || !_RA_GENERIC_OFF.includes(k); };
 window.raHostNav=function(N){
   if(_raLookup) return [{id:'lookup', t:'내규 조회 도구', tabs:_RA_LOOKUP.slice()}];
-  const keep=k=>!_RA_LOOKUP.includes(k) && k!=='regs';
+  const keep=k=>!_RA_LOOKUP.includes(k) && k!=='regs' && window.raHostTabOk(k);
   return N.map(g=>Object.assign({}, g, {tabs:g.tabs.filter(keep),
       parts:g.parts&&g.parts.map(([t,ks])=>[t, ks.filter(keep)]).filter(([,ks])=>ks.length)}))
     .filter(g=>g.tabs.length);
@@ -12913,6 +12918,7 @@ function _hostOpenRegAgent(orig){
       }
       if(_raLookup && _RA_LOOKUP.includes(RA.tab)){ _raLookupTab=RA.tab;
         const url='/?tool='+RA.tab; try{ if(!_histRestoring && _locPath()+location.search!==url) history.replaceState({q:'', mode:'internal', app:'internal', tool:RA.tab, ws:0}, '', url); }catch(e){} }
+      if(!_raLookup && !window.raHostTabOk(RA.tab)) RA.tab='agent';
       _raPanelSet=_raLookup?'lookup':'agent';
       return orig(RA.tab);
     }
