@@ -438,7 +438,7 @@ function raNextModel(){
     return {crumb:[lbl,'정비할 곳 없음'], hint:`정비가 필요한 ${RA_ORG.reg_word}가 없습니다.`, next:{l:'새 작업 맡기기',js:"raTab('agent')"}};
   }
   const n0=RA_NEXT_TAB[t], n=n0&&raTabOk(n0[0])?n0:null, d=(RA_TABS.find(x=>x[0]===t)||[])[2]||'';
-  return {crumb:[lbl], hint:d, next:n?{l:n[1],js:`raTab('${n[0]}')`}:null};
+  return {crumb:[lbl], hint:d, plain:true, next:n?{l:n[1],js:`raTab('${n[0]}')`}:null};   // plain: 안내 없이 탭 설명만 — 휴대폰에선 한 줄로
 }
 function raNextHealthDiag(){ RA.health.v='diag'; _raSave(); raRerender('health'); window.scrollTo({top:0}); }
 function raNextFocus(id){ const el=document.getElementById(id); if(!el) return; el.scrollIntoView({behavior:'smooth',block:'center'}); el.focus({preventScroll:true}); }
@@ -448,7 +448,7 @@ function raNextHtml(){
   const m=raNextModel(); if(!m||(!m.next&&!m.prev&&!m.hint)) return '';
   const crumb=m.crumb.filter(Boolean).map((c,k,a)=>k===a.length-1?`<b>${_e(c)}</b>`:`<span>${_e(c)}</span>`).join('<i aria-hidden="true">›</i>');
   const dots=m.dots?`<span class="ra-next-dots" aria-hidden="true">`+m.dots.map(d=>`<i class="${d.on?'on':d.done?'done':''}" title="${_e(d.t)}"></i>`).join('')+`</span>`:'';
-  return `<div class="ra-next${m.lock?' lock':''}${m.busy?' busy':''}" role="region" aria-label="다음 할 일">`+
+  return `<div class="ra-next${m.lock?' lock':''}${m.busy?' busy':''}${m.plain?' plain':''}" role="region" aria-label="다음 할 일">`+
     `<div class="ra-next-where"><span class="ra-next-crumb">${crumb}</span>${dots}</div>`+
     `<p class="ra-next-hint" aria-live="polite">${m.lock?raIc('info'):''}${_e(m.hint||'')}</p>`+
     `<div class="ra-next-acts">${raNextBtn(m.prev,'ghost')}${raNextBtn(m.alt,'')}${raNextBtn(m.next,m.next&&!m.next.off?'yes':'')}</div></div>`;
