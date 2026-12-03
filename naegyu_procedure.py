@@ -102,16 +102,34 @@ def gist(body: str, limit: int = 170) -> str:
     return s if len(s) <= limit else s[:limit].rstrip() + "…"
 
 
+# 따로 조문이 없을 때 본문에서 찾아 줄 단계·낱말
+MENTION = {"audit": r"일상\s*감사", "opinion": r"사전\s*예고|의견\s*(?:수렴|조회)", "minor": r"경미한"}
+
+
+def snippet(body: str, rx: str, width: int = 70) -> str:
+    t = _clean(body)
+    m = re.search(rx, t)
+    if not m:
+        return ""
+    a, b = max(0, m.start() - width), min(len(t), m.end() + width)
+    return ("…" if a else "") + t[a:b] + ("…" if b < len(t) else "")
+
+
 def extract(articles: list) -> dict:
     """articles: [{reg, no, label, art_title, body}] → {phase_key: [item…], 'special': [...]}.
     item: {reg, label, art_title, days, who, gist}"""
     res = {k: [] for k, *_ in PHASES}
     res["special"] = []
+    res["mentions"] = {k: [] for k in MENTION}
     for a in articles:
         body = a.get("body") or ""
         if not _clean(body) or re.fullmatch(r"삭제.*", _clean(body)):
             continue
         k = phase_of(a.get("art_title", ""), body)
+        for mk, rx in MENTION.items():                 # 단계 조문이 따로 없어도 다른 조문 본문에 들어 있을 수 있다
+            if mk != k and re.search(rx, _clean(body)):
+                res["mentions"][mk].append({"reg": a.get("reg", ""), "label": a.get("label", ""),
+                                            "art_title": a.get("art_title", ""), "snip": snippet(body, rx)})
         if not k:
             continue
         res[k].append({"reg": a.get("reg", ""), "label": a.get("label", ""), "art_title": a.get("art_title", ""),
@@ -119,7 +137,7 @@ def extract(articles: list) -> dict:
     return res
 
 
-def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=None, target=None) -> str:
+def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=None, target=None, hints=None) -> str:
     """정리 결과를 에이전트가 읽기 좋은 글로."""
     regs_s = ", ".join(f"「{r}」" for r in regs)
     out = [f"## {org_name} 내규 제·개정 절차 — {regs_s} 조문에서 정리",
@@ -148,7 +166,13 @@ def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=N
         if public is False and key == "opinion":
             items = [x for x in items if not re.search(r"대국민|국민", x["art_title"] + x["gist"])] or items
         if not items:
-            missing.append(name)
+            men = (res.get("mentions") or {}).get(key) or []
+            if men:
+                n += 1
+                out.append(f"\n### {n}. {name} (따로 정한 조문은 없고 다른 조문 본문에 나옵니다)")
+                out += [f"- {ref(x)}: {x['snip']}" for x in men[:3]]
+            else:
+                missing.append(name)
             continue
         n += 1
         out.append(f"\n### {n}. {name}")
@@ -159,7 +183,10 @@ def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=N
     if minor:
         mm = [x for x in sp if re.search(r"경미|생략|간이", x["art_title"] + x["body"])]
         out.append("\n### 경미한 변경일 때")
-        out += [item(x) for x in mm[:5]] or ["- 이 규정에서 경미한 변경의 생략·특례 조문을 찾지 못했습니다 — 위 절차를 모두 거치는 것으로 보고 원문을 확인하세요."]
+        men = [x for x in (res.get("mentions") or {}).get("minor") or [] if (x["reg"], x["label"]) not in {(y["reg"], y["label"]) for y in mm}]
+        out += [item(x) for x in mm[:5]] + [f"- {ref(x)}: {x['snip']}" for x in men[:4]]
+        if not mm and not men:
+            out.append("- 이 규정에서 경미한 변경의 생략·특례 조문을 찾지 못했습니다 — 위 절차를 모두 거치는 것으로 보고 원문을 확인하세요.")
         sp = [x for x in sp if x not in mm]
     if sp:
         out.append("\n### 생략·특례(해당할 때만)")
@@ -170,6 +197,9 @@ def render(org_name: str, regs: list, res: dict, link=None, minor=None, public=N
             out.append("\n※ 국민 권리·의무 관련 내규의 대국민 사전예고 조문은 이 규정에서 찾지 못했습니다 — 다른 내규를 확인하세요.")
     if missing:
         out.append(f"\n이 규정에서 찾지 못한 단계: {'·'.join(missing)} — 다른 내규에 있거나 거치지 않는 단계일 수 있습니다.")
+    for name, line in (hints or {}).items():          # 단계 이름 → 이 규정에 그 단계 조문이 없을 때 덧붙일 안내
+        if name in missing or not res.get(next((k for k, nm, *_ in PHASES if nm == name), ""), []):
+            out.append(line)
     if link:
         out.append("\n원문: " + " · ".join(f"「{r}」 {link(r)}" for r in regs))
     return "\n".join(out)
