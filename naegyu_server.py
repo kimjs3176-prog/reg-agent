@@ -5336,7 +5336,10 @@ def _int_enrich(resp: dict, query: str) -> dict:
     if not (empty or thin):
         return resp
     terms = [t for t in raw if any(_word_in_regs(v.lower()) for v in _int_term_group(t))]
-    if not terms or (len(terms) < 2 and len(raw) < 2):
+    # 낱말 하나뿐이면 그 낱말이 곧 검색어라 다시 찾을 것이 없다. 다만 '계약 방법'처럼 의미 없는 말('방법')을
+    # 빼고 낱말 하나가 남았으면 그 낱말로 찾는다(의미 검색이 없는 범용 기관은 이것이 없으면 0건)
+    single = len(terms) < 2 and len(raw) < 2
+    if not terms or (single and _norm_key(terms[0]) == _norm_key(query)):
         return resp
     hits = _int_terms_hits(terms)
     if hits:
