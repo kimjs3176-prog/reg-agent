@@ -105,7 +105,10 @@ def test_version_label_and_older_files():
     assert alio.version_label("계약사무처리규정(2025년도 12월 23일 개정).hwp") == "2025년도 12월 23일 개정"
     assert alio.version_label("(191024) 감사규정.hwp") == "2019. 10. 24."
     assert alio.version_label("규정(20230627).hwp") == "2023. 6. 27."
-    assert alio.version_label("규정(123456).hwp") == "123456"
+    assert alio.version_label("규정(123456).hwp") == ""          # 날짜가 아닌 숫자
+    assert alio.version_label("해외전문가 활용기준(11-01).hwp") == ""   # 기관 규정 번호
+    assert alio.version_label("규정(개정 20200623).hwp") == "개정 2020. 6. 23."
+    assert alio.version_label("규정(2024년 1월 개정).hwp") == "2024년 1월 개정"
     fs = [{"fileNo": "5", "fileName": "a(2025).hwp"}, {"fileNo": "3", "fileName": "a 신구대비표.hwp"},
           {"fileNo": "1", "fileName": "a(2020).hwp"}, {"fileNo": "4", "fileName": "a(2023).pdf"}, {"fileNo": "6", "fileName": "a.png"}]
     assert [f["fileNo"] for f in alio.older_files(fs, fs[0])] == ["4", "1"]

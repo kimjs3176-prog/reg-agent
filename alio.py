@@ -353,8 +353,11 @@ def _ymd_label(t: str) -> str:
 
 
 def version_label(name: str) -> str:
-    """파일 이름에서 판 표시 — “계약사무처리규정(2025년도 12월 23일 개정).hwp” → “2025년도 12월 23일 개정”."""
-    return _ymd_label(_version_label(name))
+    """파일 이름에서 판 표시 — “계약사무처리규정(2025년도 12월 23일 개정).hwp” → “2025년도 12월 23일 개정”.
+    날짜로 읽히지 않으면(“(11-01)”처럼 기관 규정 번호) 빈 글 — 부르는 쪽이 “N번째 이전 판”으로 적는다."""
+    t = _ymd_label(_version_label(name))
+    t = re.sub(r"(?<!\d)((?:19|20)\d{6})(?!\d)", lambda m: _ymd_label(m.group(1)), t)   # “개정 20200623” → “개정 2020. 6. 23.”
+    return t if re.search(r"(?:19|20)\d{2}|\d\s*년|\d\s*월", t) else ""
 
 
 def _version_label(name: str) -> str:

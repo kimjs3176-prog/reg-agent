@@ -455,7 +455,8 @@ def compare(N, oid: str, name: str, i) -> tuple:
     if not new.strip():
         return {"error": "현행본 본문을 읽지 못해 비교할 수 없습니다."}, 404
     old = prev_text(N, oid, m, vers[i], deadline)
-    out = [{"i": k, "revision": v.get("label") or v.get("fileName") or f"이전 판 {k + 1}", "replaced_at": ""}
+    A = _alio()
+    out = [{"i": k, "revision": A.version_label(v.get("fileName", "")) or f"{k + 1}번째 이전 판", "replaced_at": ""}
            for k, v in enumerate(vers)]
     return {"success": True, "title": title, "versions": out, "source": "ALIO",
             "old": {"i": i, "revision": out[i]["revision"], "replaced_at": "", "text": old},
