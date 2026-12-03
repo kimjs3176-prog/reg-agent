@@ -62,7 +62,7 @@ const RA_NAV=[
 ];
 // 이 화면을 싣는 호스트(예: 내규똑똑)가 메뉴를 나눠 보일 때: window.raHostNav(RA_NAV) 가 이번에 보일 묶음을 돌려준다.
 // 없거나 잘못된 값이면 RA_NAV 그대로. 메뉴에서 뺀 화면도 raTab 으로는 그대로 열린다(어느 화면에 둘지는 호스트가 정한다)
-// 호스트가 어떤 화면을 싣는지(예: 범용 내규똑똑은 건강검진·제정·개정만) — window.raHostTabOk(k). 없으면 모두
+// 호스트가 어떤 화면을 싣는지(예: 범용 내규똑똑은 기관별 절차 안내를 뺀다) — window.raHostTabOk(k). 없으면 모두
 function raTabOk(k){ const f=typeof window!=='undefined'&&window.raHostTabOk; if(typeof f==='function'){ try{ return f(k)!==false; }catch(e){} } return true; }
 // 제·개정 절차 안내(절차 탭·제정/개정 옆 절차 패널·절차 질문 안내)를 싣는가 — 기관마다 절차가 다른 범용 화면은 싣지 않는다
 function raProcOn(){ return raTabOk('proc'); }
@@ -74,7 +74,7 @@ function raNavTab(k){ const t=RA_TABS.find(x=>x[0]===k); if(!t) return ''; const
 function raNavShowOn(nav){ if(!nav||innerWidth>=1024) return; const on=nav.querySelector('.ra-tab.on'); if(!on) return;
   const l=on.offsetLeft-nav.offsetLeft, r=l+on.offsetWidth; if(l<nav.scrollLeft||r>nav.scrollLeft+nav.clientWidth) nav.scrollLeft=Math.max(0,l-(nav.clientWidth-on.offsetWidth)/2); }
 function raNavHtml(grouped){
-  if(!grouped) return RA_TABS.map(t=>raNavTab(t[0])).join('');
+  if(!grouped) return RA_TABS.filter(t=>raTabOk(t[0])).map(t=>raNavTab(t[0])).join('');
   const open=(RA.ui&&RA.ui.nav)||{};
   return raNavGroups().map(g=>{ const on=!g.fold||open[g.id]||g.tabs.includes(RA.tab);     // 지금 보는 화면이 든 묶음은 펼친다
     // 항상 펼친 첫 묶음은 머리말을 두지 않는다(사이드바의 ‘작업’ 표시와 겹친다)

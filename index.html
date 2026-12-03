@@ -12889,16 +12889,14 @@ window.raHostOpenReg=function(title){
   wsOpen(String(title),'internal');
   return true;
 };
-// ── 범용(ALIO 기관을 고른) 화면: 에이전트는 건강검진 · 제정 · 개정(서식 세트 출력 포함)만 ──
-//  · 기관마다 제·개정 절차가 달라 절차 안내(절차 탭·제정/개정 옆 절차 패널)는 싣지 않는다
-//  · 다른 화면(에이전트 지시·일괄 정비·상위법·인용 관계·작업 실적)으로 가는 링크는 건강검진으로 연다
-const _RA_GENERIC_TABS=['health','enact','amend'];
+// ── 범용(ALIO 기관을 고른) 화면: 기능은 그대로 두고 기관별 제·개정 절차 안내만 뺀다 ──
+//  · 기관마다 제·개정 절차가 달라 절차 탭·제정/개정 옆 절차 패널·절차 질문 안내는 싣지 않는다
+const _RA_GENERIC_OFF=['proc'];
 function _raGeneric(){ const o=window.__ORG__||{}; return o.mode==='org' || !!o.require_pick; }
-window.raHostTabOk=function(k){ return !_raGeneric() || _RA_GENERIC_TABS.includes(k) || _RA_LOOKUP.includes(k) || k==='regs'; };
+window.raHostTabOk=function(k){ return !_raGeneric() || !_RA_GENERIC_OFF.includes(k); };
 window.raHostNav=function(N){
   if(_raLookup) return [{id:'lookup', t:'내규 조회 도구', tabs:_RA_LOOKUP.slice()}];
-  if(_raGeneric()) return [{id:'work', t:'작업', tabs:_RA_GENERIC_TABS.slice()}];
-  const keep=k=>!_RA_LOOKUP.includes(k) && k!=='regs';
+  const keep=k=>!_RA_LOOKUP.includes(k) && k!=='regs' && window.raHostTabOk(k);
   return N.map(g=>Object.assign({}, g, {tabs:g.tabs.filter(keep),
       parts:g.parts&&g.parts.map(([t,ks])=>[t, ks.filter(keep)]).filter(([,ks])=>ks.length)}))
     .filter(g=>g.tabs.length);
@@ -12920,7 +12918,7 @@ function _hostOpenRegAgent(orig){
       }
       if(_raLookup && _RA_LOOKUP.includes(RA.tab)){ _raLookupTab=RA.tab;
         const url='/?tool='+RA.tab; try{ if(!_histRestoring && _locPath()+location.search!==url) history.replaceState({q:'', mode:'internal', app:'internal', tool:RA.tab, ws:0}, '', url); }catch(e){} }
-      if(!_raLookup && _raGeneric() && !_RA_GENERIC_TABS.includes(RA.tab) && RA.tab!=='regs') RA.tab='health';
+      if(!_raLookup && !window.raHostTabOk(RA.tab)) RA.tab='agent';
       _raPanelSet=_raLookup?'lookup':'agent';
       return orig(RA.tab);
     }
@@ -12964,7 +12962,6 @@ const _APP_MODES={
   agent:{eyebrow:'내규 에이전트', title:'한 문장이면, 개정안까지.', sub:'고칠 내용을 한 문장으로 적으면 수정안·신구조문대비표·개정문·검토 보고서를 차례로 만듭니다. 마지막 확인은 담당자가 합니다.', doc:'내규 에이전트 · AI내규똑똑'},
   law:{eyebrow:'법령 조회', title:'내규의 근거, 법령에서 확인하세요.', sub:'법령명·조문·키워드로 법제처 현행 법령을 찾고, 그 법령을 근거로 삼는 내규를 함께 봅니다.', doc:'법령 조회 · AI내규똑똑'},
 };
-const _APP_AGENT_GENERIC={eyebrow:'내규 에이전트', title:'진단하고, 고치고, 서식까지.', sub:'건강검진 · 제정·개정 도우미 · 서식 세트 출력 — 고른 기관의 공시 내규로 작업합니다.', doc:'내규 에이전트 · AI내규똑똑'};
 function _appModeFromUrl(){
   let m=''; try{ m=new URLSearchParams(location.search).get('mode')||''; }catch(e){}
   const p=_locPath().replace(/\/+$/,'');
@@ -12995,7 +12992,7 @@ function _appUi(m, instant){
   const prev=_appMode; _appMode=m;
   document.body.classList.toggle('mode-agent', m==='agent'); document.body.dataset.app=m;
   _msSet(m);
-  const c=(m==='agent'&&_raGeneric())?_APP_AGENT_GENERIC:_APP_MODES[m], hero=document.getElementById('hero');
+  const c=_APP_MODES[m], hero=document.getElementById('hero');
   const put=()=>{ const e=document.getElementById('heroEyebrow'), t=document.getElementById('heroTitle'), u=document.getElementById('heroSub');
     if(e){ e.textContent=c.eyebrow; e.hidden=!c.eyebrow; }
     if(t){ if(c.titleHtml){ t.innerHTML=c.titleHtml; t.setAttribute('aria-label',c.title); } else { t.textContent=c.title; t.removeAttribute('aria-label'); } }

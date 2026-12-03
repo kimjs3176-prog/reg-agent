@@ -1,16 +1,15 @@
-"""범용 내규똑똑(기관 고르기) 에이전트는 건강검진·제정·개정(서식 세트)만 싣고 제·개정 절차 안내는 뺀다."""
+"""범용 내규똑똑(기관 고르기) 에이전트는 기능은 그대로 두고 기관별 제·개정 절차 안내만 뺀다."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_host_limits_generic_tabs():
+def test_host_drops_only_procedure():
     s = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "const _RA_GENERIC_TABS=['health','enact','amend'];" in s
-    assert "window.raHostTabOk=function(k){ return !_raGeneric()" in s
-    assert "if(_raGeneric()) return [{id:'work'" in s
-    i = s.index("const _APP_AGENT_GENERIC=")
-    assert "절차" not in s[i:s.index("};", i)]
+    assert "const _RA_GENERIC_OFF=['proc'];" in s
+    assert "window.raHostTabOk=function(k){ return !_raGeneric() || !_RA_GENERIC_OFF.includes(k); };" in s
+    assert "&& window.raHostTabOk(k);" in s  # 메뉴에서 절차 탭만 빠진다
+    assert "_RA_GENERIC_TABS" not in s and "_APP_AGENT_GENERIC" not in s
 
 
 def test_engines_guard_procedure_ui():
