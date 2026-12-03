@@ -178,7 +178,8 @@ TOOLS = [
         "title": "제·개정 절차 안내",
         "description": "내규를 제정·개정·폐지할 때 거칠 절차(입안 → 의견수렴 → 일상감사 → 심의 → 시행)를 단계별 기간·담당·근거 조문과 함께 돌려줍니다. "
                        "regulation 을 주면 그 내규의 심의 방식(상급위원회 심의·전문 위원회 심의로 대신·내규심의위원회·원장 결재)을 판단하고, "
-                       "minor(문구·자구 수정 등 경미한 변경)·public(국민 권리·의무 관련)을 주면 해당 단계만 고릅니다. 근거는 「내규관리규칙」.",
+                       "minor(문구·자구 수정 등 경미한 변경)·public(국민 권리·의무 관련)을 주면 해당 단계만 고릅니다. 근거는 「내규관리규칙」. "
+                       "기관 주소(?org=)로 부르면 그 기관의 내규 관리 규정(사규관리규정 등) 조문을 읽어 단계·기간·담당·근거 조문으로 정리해 돌려줍니다.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -908,6 +909,44 @@ def register(app, A):
             return v
         return fmt(o)
 
+    def _org_procedure(ro, hits, regulation, minor, public):
+        """그 기관의 내규 관리 규정 조문을 읽어 단계별 절차로 정리한다(naegyu_procedure). 읽을 조문이 없으면 None."""
+        import naegyu_chunks as reg_chunks
+        import naegyu_procedure as P
+
+        def rank(t):                                    # 관리 규정 본체 → 그 세칙·지침 → 심의위원회 운영규정
+            k = re.sub(r"\s+", "", t)
+            return (0 if re.search(r"관리(?:규정|규칙)$", k) else 1 if "관리" in k else 2, len(k))
+        regs, arts = [], []
+        for t in sorted(hits, key=rank)[:3]:
+            try:
+                reg = A._resolve_reg(t)["reg"]
+            except Exception:
+                reg = None
+            if not reg:
+                continue
+            title = reg.get("title", t)
+            got = [x for x in _articles(reg, 4000) if x["no"] and not x.get("addenda") and not x["boiler"]]
+            if not got:
+                continue
+            regs.append(title)
+            arts += [{"reg": title, "label": _art_label(x["no"]), "art_title": x["art_title"],
+                      "body": P.body_of(x["text"])} for x in got]
+        if not arts:
+            return None
+        res = P.extract(arts)
+        if not any(res.values()):
+            return None
+        target = None
+        if regulation:
+            reg = _reg(regulation)
+            title = reg.get("title", "")
+            kind = next((w for w in ("시행세칙", "세칙", "규칙", "지침", "요령", "기준", "예규", "규정")
+                         if re.sub(r"\s+", "", title).endswith(w)), reg.get("category", ""))
+            target = (f"고치려는 내규: 「{title}」 [{_meta_line(reg)}] {_link(title)} — 종류 '{kind}'. "
+                      f"아래 심의·확정 단계 조문에서 이 종류(또는 이사회 의결 대상)의 내규가 거치는 심의·결재를 확인하세요.")
+        return P.render(ro["name"], regs, res, link=_link, minor=minor, public=public, target=target)
+
     def t_procedure(regulation=None, minor=None, public=None, **_):
         ro = _req_org()
         if ro.get("other"):
@@ -927,6 +966,9 @@ def register(app, A):
                 m = rx.match(k)
                 return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
             hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
+            done = _org_procedure(ro, hits, regulation, minor, public)
+            if done:
+                return done
             out = [f"{ro['name']}의 제·개정 절차표는 이 도구에 없습니다 — 기관마다 절차(사전예고·일상감사·심의)가 다르므로 "
                    "그 기관의 내규 관리 규정 원문으로 확인하세요."]
             if hits:
