@@ -2925,6 +2925,7 @@ body.dark .agent-shell,body.dark .ra-portal{
 .sf-brand b{font-size:14px;font-weight:700;letter-spacing:-.02em;color:var(--color-ink);}
 :root body #footBrand{color:var(--color-ink)!important;}
 .sf-legal{margin:0;}
+.sf-privacy{margin:0 0 4px;}
 .sf-legal a{color:var(--color-muted);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--color-rule);}
 .site-foot .st-foot{flex-basis:100%;justify-content:flex-start;margin:0;}
 
@@ -3636,6 +3637,7 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
           <button type="submit" class="ap-go">에이전트에게 맡기기</button>
         </form>
         <p class="ap-note">수정안 · 신구조문대비표 · 개정문 · 개정문 검증 · 검토 보고서</p>
+        <p class="ap-note">개인정보(이름·주민번호·연락처)는 적지 마세요. 적어도 AI로 보내기 전에 번호·연락처는 가립니다.</p>
       </div>
     </div>
     <div class="ap-more">
@@ -8608,11 +8610,13 @@ function _policyBlocked(){ if(!_POLICY) return false; if(typeof _toast==='functi
 const _ST_VID_KEY='koat_vid', _RK_PERIOD_KEY='koat_rk_period';
 const _RK_PERIODS=[['week','주간'],['month','월간'],['all','누적']];
 let _stEnabled=null;                          // null: 확인 전 · true: 집계 중 · false: 저장소 미설정
+// 통계용 임의 번호 — 개인을 알아볼 수 없는 무작위 값이고, 달마다 새로 만든다(오래 따라다니는 식별자를 두지 않는다)
 function _stVid(){
-  let v=''; try{ v=localStorage.getItem(_ST_VID_KEY)||''; }catch(e){}
-  if(!/^[a-z0-9]{12,40}$/.test(v)){
+  const mon=new Date().toISOString().slice(0,7);
+  let v='', m=''; try{ v=localStorage.getItem(_ST_VID_KEY)||''; m=localStorage.getItem(_ST_VID_KEY+'_m')||''; }catch(e){}
+  if(!/^[a-z0-9]{12,40}$/.test(v) || m!==mon){
     v=(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)).replace(/[^a-z0-9]/g,'').slice(0,24);
-    try{ localStorage.setItem(_ST_VID_KEY,v); }catch(e){}
+    try{ localStorage.setItem(_ST_VID_KEY,v); localStorage.setItem(_ST_VID_KEY+'_m',mon); }catch(e){}
   }
   return v;
 }
@@ -12821,6 +12825,7 @@ async function showArtHistory(idx){
     <div class="sf-in">
       <div class="sf-brand"><b id="footBrand">내규똑똑</b><span id="footSub">{{ORG_NAME}} 내규 조회 · 내규 에이전트 · 국가법령 조회</span></div>
       <div class="st-foot" id="statsFoot" hidden></div>
+      <p class="sf-legal sf-privacy">개인정보를 수집하지 않습니다 — 회원가입·로그인이 없고, 입력한 글의 주민번호·전화번호·이메일 등은 AI로 보내기 전에 가립니다. 개인정보는 입력하지 마세요.</p>
       <p class="sf-legal">© 2026 kimjs · 내규 원문 ALIO 공시본 · 법령 <a href="https://www.law.go.kr" target="_blank" rel="noopener">법제처 국가법령정보센터</a></p>
     </div>
   </footer>

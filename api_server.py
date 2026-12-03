@@ -1288,6 +1288,8 @@ def _ai_generate(provider: str, api_key: str, mdl: str, system: str, user: str,
     # 모델명은 URL 경로·요청 본문에 그대로 들어가므로 형식을 확인한다(경로 조작 방지)
     if mdl and not re.fullmatch(r"[\w.:/\-]{1,120}" if provider == "compat" else r"[\w.:\-]{1,80}", mdl):
         return "", "모델 이름 형식이 올바르지 않습니다."
+    from privacy import mask_pii
+    system, user = mask_pii(system), mask_pii(user)  # 개인정보 형태는 외부 AI 로 보내지 않는다
     import time as _t
     deadline = _t.time() + AI_BUDGET                 # 재시도·재호출을 모두 합친 상한(서버리스 함수 시간 제한 안에서 끝낸다)
 
@@ -1600,6 +1602,8 @@ def _embed_query(text: str, api_key: str, model: str, dim: int = 0):
 
     문서 벡터를 MRL 로 축소해 저장했으면 질의도 같은 차원으로 뽑아야 한다.
     """
+    from privacy import mask_pii
+    text = mask_pii(text)                      # 개인정보 형태는 외부 AI 로 보내지 않는다
     try:
         url = (f"https://generativelanguage.googleapis.com/v1beta/models"
                f"/{model}:embedContent")
