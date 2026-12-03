@@ -12589,7 +12589,11 @@ async function openRegCompare(name, i){
   const id='regCmpModal', T=`이전 판과 비교 — ${escHtml(name)}`;
   _wpModal(id, T, '<p class="rc-note">이전 판 본문을 불러오는 중…</p>', true);
   let d;
-  try{ const r=await fetch(`/api/internal/compare?name=${encodeURIComponent(name)}${i!=null?'&i='+encodeURIComponent(i):''}`); d=await r.json(); }
+  const qs=`name=${encodeURIComponent(name)}${i!=null?'&i='+encodeURIComponent(i):''}`;
+  try{ const r=await fetch(`/api/internal/compare?${qs}`); d=await r.json();
+    // 범용(ALIO 기관) 내규: 이전 판은 ALIO 에 함께 올라온 예전 판 파일 — 처음 한 번은 받아 오느라 몇 초 걸린다
+    if(d && d.alio){ _wpModal(id, T, '<p class="rc-note">ALIO 에서 이전 판 파일을 받는 중… (처음 한 번은 몇 초 걸립니다)</p>', true);
+      const r2=await fetch(`/api/org/compare?${qs}`); d=await r2.json(); } }
   catch(e){ d={error:'이전 판을 불러오지 못했습니다.'}; }
   if(!d || d.error || !d.old){ _wpModal(id, T, `<p class="rc-note">${escHtml((d&&d.error)||'이전 판 본문이 없습니다.')}</p>`, true); return; }
   const rows=_regCompareArticles(d.old.text, d.new.text);
