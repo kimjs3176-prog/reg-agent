@@ -8490,7 +8490,11 @@ async function _orgPrepare(id, name, retryFailed){
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 
-function _mcpUrl(){ const o=(window.__ORG__||{}); return location.origin.replace(/\/$/,'')+'/regs/mcp'+(o.mode==='org'&&o.id?'?org='+encodeURIComponent(o.id):''); }
+// 기관을 아직 고르지 않은 범용 화면은 기관 없이 쓰는 범용 주소(/mcp — 알리오 공시 규정 찾기·개정·점검)를 보여 준다
+function _mcpNoOrg(){ const o=(window.__ORG__||{}); return !!o.require_pick && !(o.mode==='org'&&o.id); }
+function _mcpUrl(){ const o=(window.__ORG__||{}), base=location.origin.replace(/\/$/,'');
+  if(_mcpNoOrg()) return base+'/mcp';
+  return base+'/regs/mcp'+(o.mode==='org'&&o.id?'?org='+encodeURIComponent(o.id):''); }
 // 한 번에 설치 링크 — VS Code(Copilot)·Cursor 는 링크를 누르면 MCP 서버 추가 화면이 열린다
 function _mcpInstallLinks(url){
   const name='{{MCP_NAME}}';
@@ -8504,14 +8508,21 @@ async function openMcpGuide(){
   const url=_mcpUrl();
   let info={};
   try{ const r=await fetch('/api/mcp/info'); info=await r.json(); }catch(e){}
+  const orgNote = _mcpNoOrg()
+    ? `<div class="mcp-warn">아직 기관을 고르지 않아 <b>범용 주소</b>를 보여 줍니다 — 어느 기관이든 알리오 공시 규정을 찾아 개정·점검합니다. 우리 기관 내규를 근거로 답하게 하려면 <button type="button" class="wp-btn sm" onclick="openOrgPicker()">기관 고르기</button> 뒤 다시 열어 그 기관 주소를 쓰세요.</div>` : '';
   const tokenNote = info.token_required
     ? `<div class="mcp-warn">이 서버는 접근 토큰이 필요합니다. 관리자에게 받은 토큰을 주소 뒤에 <code>?token=토큰</code>으로 붙여 넣으세요.</div>` : '';
   const L=_mcpInstallLinks(url);
   const ccCmd=`claude mcp add --transport http {{MCP_NAME}} ${url}`;
   const geminiJson = JSON.stringify({mcpServers:{'{{MCP_NAME}}':{httpUrl:url}}},null,2);
   const genJson = JSON.stringify({mcpServers:{'{{MCP_NAME}}':{url}}},null,2);
-  const share=`[내규똑똑 — Claude에서 {{ORG_SHORT}} 내규 묻기]\n1) Claude(claude.ai 또는 데스크톱 앱) → 설정 → 커넥터 → '사용자 지정 커넥터 추가'\n2) 이름: 내규똑똑 / 원격 MCP 서버 URL: ${url}\n3) 대화창 도구 메뉴에서 내규똑똑을 켜고 질문(예: 국내 출장 숙박비 상한은?)\n자세한 안내: 위 주소를 브라우저로 열어 보세요.`;
-  const ex=['국내 출장 숙박비 상한은 얼마야? 별표 근거도 알려 줘',
+  const share=_mcpNoOrg()
+    ? `[내규똑똑 — Claude에서 공공기관 규정 개정·점검]\n1) Claude(claude.ai 또는 데스크톱 앱) → 설정 → 커넥터 → '사용자 지정 커넥터 추가'\n2) 이름: 내규똑똑 / 원격 MCP 서버 URL: ${url}\n3) 대화창 도구 메뉴에서 내규똑똑을 켜고 질문(예: 한국농어촌공사 여비규정 일비를 3만원으로 올리는 개정안 만들어 줘)`
+    : `[내규똑똑 — Claude에서 {{ORG_SHORT}} 내규 묻기]\n1) Claude(claude.ai 또는 데스크톱 앱) → 설정 → 커넥터 → '사용자 지정 커넥터 추가'\n2) 이름: 내규똑똑 / 원격 MCP 서버 URL: ${url}\n3) 대화창 도구 메뉴에서 내규똑똑을 켜고 질문(예: 국내 출장 숙박비 상한은?)\n자세한 안내: 위 주소를 브라우저로 열어 보세요.`;
+  const ex=_mcpNoOrg() ? ['한국농어촌공사 여비규정에서 일비 조문을 찾아 3만원으로 올리는 개정안 만들어 줘',
+            '공공기관 여비규정의 국내 일비를 기관별로 비교해 줘',
+            '이 규정안 점검해 줘: (규정 원문 붙여 넣기)']
+    : ['국내 출장 숙박비 상한은 얼마야? 별표 근거도 알려 줘',
             '1,600만원짜리 한 달 용역 계약에 필요한 절차와 서식을 근거 조문과 함께 정리해 줘',
             '육아기 단축근무 신청서 서식에 뭘 적어야 해?'];
   const b=_wpModal('mcpGuideBg', 'Claude에서 내규똑똑 쓰기 <span class="mcp-tag">커넥터</span>', `
@@ -8519,14 +8530,14 @@ async function openMcpGuide(){
       <b>근거와 함께</b> 답합니다. 내규똑똑에 AI 키를 넣을 필요가 없습니다.</div>
     <div class="mcp-claude">
       <div class="mcp-step"><span class="mcp-n">1</span><div><b>연결 주소 복사</b>
-        <div class="mcp-url"><code id="mcpUrlTxt">${escHtml(url)}</code><button class="wp-btn primary sm" onclick="_mcpCopy('mcpUrlTxt',this)">주소 복사</button></div>${tokenNote}</div></div>
+        <div class="mcp-url"><code id="mcpUrlTxt">${escHtml(url)}</code><button class="wp-btn primary sm" onclick="_mcpCopy('mcpUrlTxt',this)">주소 복사</button></div>${orgNote}${tokenNote}</div></div>
       <div class="mcp-step"><span class="mcp-n">2</span><div><b>Claude에 커넥터 추가</b>
         <div class="mcp-sd">claude.ai 또는 Claude 데스크톱 앱 → <b>설정</b> → <b>커넥터</b> → <b>사용자 지정 커넥터 추가</b><br>
         이름 <b>내규똑똑</b>, <b>원격 MCP 서버 URL</b>에 복사한 주소를 붙여 넣고 <b>추가</b> (인증 설정은 비워 둡니다)</div>
         <a class="wp-btn primary sm mcp-open" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Claude 커넥터 설정 열기 ↗</a></div></div>
       <div class="mcp-step"><span class="mcp-n">3</span><div><b>대화에서 켜고 질문</b>
         <div class="mcp-sd">대화창의 <b>도구 메뉴</b>(검색 및 도구)에서 <b>내규똑똑</b>을 켜고 물어보세요.
-        <b>+ 메뉴</b> → 내규똑똑에서 <b>내규로 답하기</b>·<b>업무 절차 체크리스트</b>·<b>내규 요약</b> 질문 틀도 고를 수 있습니다.</div></div></div>
+        ${_mcpNoOrg()?'기관 이름과 규정 이름을 함께 말하면 알리오 공시 원문을 찾아 개정안·대비표·점검 결과를 만듭니다.':'<b>+ 메뉴</b> → 내규똑똑에서 <b>내규로 답하기</b>·<b>업무 절차 체크리스트</b>·<b>내규 요약</b> 질문 틀도 고를 수 있습니다.'}</div></div></div>
     </div>
     <div class="wp-note mcp-small">한 번 추가하면 같은 계정의 웹·데스크톱·휴대폰 앱에서 함께 쓸 수 있습니다.
       Team·Enterprise 요금제는 조직 관리자가 먼저 커넥터를 추가(허용)해야 할 수 있습니다 — 메뉴가 안 보이면 관리자에게 요청하세요.</div>

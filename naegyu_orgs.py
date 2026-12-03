@@ -1228,6 +1228,13 @@ def agent_call(oid: str, fn):
 _DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
 
 
+def _mcp_error(msg: str):
+    """MCP 주소(/regs/mcp)는 JSON-RPC 오류로 답한다 — 커넥터·클라이언트가 이유를 사람에게 그대로 보여 줄 수 있게."""
+    body = request.get_json(silent=True)
+    rid = body.get("id") if isinstance(body, dict) else None
+    return jsonify({"jsonrpc": "2.0", "id": rid, "error": {"code": -32002, "message": msg}}), 200
+
+
 def _before():
     p = request.path or ""
     if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
@@ -1237,11 +1244,19 @@ def _before():
     oid = selected()
     if oid and oid == bundled_id():
         oid = ""                                         # 저장소 내규 그대로(의미 검색 색인까지 있는 판)
+    mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
     if not oid:
         if require_pick():
+            if mcp:
+                return _mcp_error("이 주소는 기관 내규 검색용이라 기관 코드가 필요합니다. 주소 끝에 ?org=기관코드"
+                                  "(예: /regs/mcp?org=C0046)를 붙이세요 — 기관 화면의 'Claude에서 쓰기'에 그 기관 주소가 나옵니다. "
+                                  "기관을 정하지 않고 알리오 공시 규정을 찾고 개정·점검하려면 범용 주소 /mcp 를 쓰세요.")
             return jsonify({"success": False, "need_org": True, "error": "먼저 기관을 고르세요."}), 409
         return None
     if not ready(oid) and not warm(oid):
+        if mcp:
+            return _mcp_error(f"{oid} 기관 내규를 아직 준비하지 못했습니다. 이 기관을 처음 쓰면 웹 화면에서 기관을 한 번 골라 "
+                              "내규를 불러온 뒤(1~2분) 다시 시도하세요. 잘못된 기관 코드일 수도 있습니다.")
         return jsonify({"success": False, "org_not_ready": True, "org": oid,
                         "error": "기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}), 409
     if request.method != "GET" and p.startswith("/api/regs/"):
