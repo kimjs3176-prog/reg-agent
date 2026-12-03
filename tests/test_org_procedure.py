@@ -83,6 +83,7 @@ TITLES = [
     ("제정권자", "confirm"), ("확정 등", "confirm"), ("규정안의 확정", "confirm"),
     ("효력발생", "enforce"), ("효력의 발생", "enforce"), ("등록", "enforce"), ("사규의 공개", "enforce"), ("등록 및 시행", "enforce"),
     ("심의위원회의 생략", "special"), ("예고의 단축ㆍ생략 요청", "special"),
+    ("규정의 등록", "enforce"), ("규정의 확정", "confirm"),
     ("효력의 순위", None), ("구성", None), ("규정교육", None), ("규정집의 배부", None), ("규제입증위원회의 설치", None),
     ("입증위원회 심의", None), ("용어의 정의", None),
 ]
@@ -102,3 +103,12 @@ def test_tail_clause_and_multi_paragraph_gist():
     assert [x["label"] for x in res["enforce"]] == []                # 맺음 조문은 시행 단계가 아니다
     g = res["confirm"][0]["gist"]
     assert "① 규정은 이사회의 의결" in g and "② 규칙 및 예규는 이사장의 결재" in g   # 뒤 항의 갈래도 보인다
+
+
+def test_audit_mention_in_rules_regulation_draft_article():
+    # '규정의 입안'의 '정의'를 정의 조문으로 보면 ② 일상감사 요청 문구를 놓친다(창업진흥원 「제규정관리규정」 제9조)
+    arts = [{"reg": "제규정관리규정", "label": "제9조", "art_title": "규정의 입안",
+             "body": "① 규정의 제정 및 개정 또는 폐지할 경우에는 해당 업무 담당부서장이 작성한다. ② 규정의 제정 및 개정의 경우에는 감사부서에 일상감사를 요청하여야 한다."}]
+    res = P.extract(arts)
+    assert [x["label"] for x in res["mentions"]["audit"]] == ["제9조"]
+    assert "### 2. 일상감사 (따로 정한 조문은 없고" in P.render("창업진흥원", ["제규정관리규정"], res)
