@@ -30,3 +30,15 @@ def test_org_procedure_is_not_bundled_orgs(ng, fake_alio):
     assert "시험공단의 제·개정 절차표는 이 도구에 없습니다" in txt and "내규관리규칙」 제14조" not in txt
     base = _rpc(ng.app.test_client(), "/regs/mcp", "tools/call", {"name": "get_procedure", "arguments": {}})
     assert "내규관리규칙" in base["result"]["content"][0]["text"]
+
+
+def test_procedure_points_only_to_rules_regulations(ng, fake_alio, monkeypatch):
+    c = ng.app.test_client()
+    _prep(c)
+    titles = ["사규관리규정", "경영관리규정", "도서관리규정", "기록물관리규정", "사규심의위원회 운영규정", "인사규정 시행세칙"]
+    import naegyu_server as N
+    monkeypatch.setattr(N, "_load_reg_manifest", lambda *a, **k: [{"title": t} for t in titles])
+    r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+    txt = r["result"]["content"][0]["text"]
+    assert "「사규관리규정」" in txt and "「사규심의위원회 운영규정」" in txt
+    assert not any(f"「{t}」" in txt for t in ("경영관리규정", "도서관리규정", "기록물관리규정", "인사규정 시행세칙"))
