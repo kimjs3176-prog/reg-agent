@@ -278,9 +278,11 @@ rk = c.get("/api/stats/ranking?period=week&limit=5").get_json()["items"]
 check(rk[:2] == [{"title": t1, "views": 2}, {"title": t2, "views": 1}] and len(rk) == 2, f"주간 랭킹 {rk}")
 check(all(c.get(f"/api/stats/ranking?period={p}").get_json()["items"][0]["views"] == 2 for p in ("month", "all")), "월간·누적 랭킹")
 dump = repr(DB)
-vid_keys = sorted(k for k, v in DB.items() if isinstance(v, (set, dict)) and "aaaaaaaaaaaa1" in v)
+hv = A._vid_anon("aaaaaaaaaaaa1")
+vid_keys = sorted(k for k, v in DB.items() if isinstance(v, (set, dict)) and hv in v)
 check("203.0.113.7" not in dump, "IP 저장 안 함")
-check(vid_keys == ["st:online", f"st:uv:{A._stats_day()}", "st:uv:all"], f"방문자 ID는 현재 접속(5분)·방문자 수(HyperLogLog)에만 {vid_keys}")
+check("aaaaaaaaaaaa1" not in dump, "방문자 ID 원문은 저장 안 함(서버 비밀값·달을 섞은 해시만)")
+check(vid_keys == ["st:online", f"st:uv:{A._stats_day()}", "st:uv:all"], f"방문자 ID 해시는 현재 접속(5분)·방문자 수(HyperLogLog)에만 {vid_keys}")
 A._redis, (A._STATS_URL, A._STATS_TOKEN) = _orig_redis, _orig_url
 A._stats_cache.clear()
 

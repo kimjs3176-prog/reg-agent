@@ -18,6 +18,7 @@ except Exception:
 import urllib3
 from urllib.parse import quote
 from flask import Flask, request, jsonify, Response
+from privacy import mask_pii, log_safe  # 개인정보를 다루지 않기(외부 AI·로그)
 from flask_cors import CORS
 import requests as req_lib
 from requests.adapters import HTTPAdapter
@@ -1022,7 +1023,7 @@ def search_laws():
                 law_names.add(nm)
 
         if laws:
-            print(f"[search] '{query}' law={len(laws)-len(admrul_items)} "
+            print(f"[search] {log_safe(query)} law={len(laws)-len(admrul_items)} "
                   f"admrul={len(admrul_items)} 총={len(laws)}")
         return jsonify({"success": True, "count": len(laws), "laws": laws})
     except Exception as e:
@@ -1505,7 +1506,7 @@ def _search_by_sentence(query: str):
                         names.append(nm)
                         break
         except Exception as e:
-            print(f"[sentence] 본문검색 오류({q[:20]}…): {e}")
+            print(f"[sentence] 본문검색 오류({log_safe(q)}): {e}")
 
     _body_search(query[:120])
     if not names and toks:                          # 문장 그대로 없으면 핵심 단어로 다시
@@ -1632,7 +1633,7 @@ def search_by_article_keyword():
                 items = ls.get("admrul") or ls.get("law") or []
                 return [items] if isinstance(items, dict) else items
             except Exception as e:
-                print(f"[article-search] Stage1(admrul q={q!r}) 오류: {e}")
+                print(f"[article-search] Stage1(admrul q={log_safe(q)}) 오류: {e}")
                 return []
         with _cf.ThreadPoolExecutor(max_workers=4) as _ex2:          # 최대 4개 쿼리를 한꺼번에(예전엔 하나씩 차례로)
             got = list(_ex2.map(_one, queries[:4]))
@@ -1679,7 +1680,7 @@ def search_by_article_keyword():
         prio = [n for n in all_target if _law_name_rel(n, query) <= 2]
         if prio:
             all_target = prio[:8]
-    print(f"[article-search] '{query}' 대상 {len(all_target)}개 scope={scope or 'all'} "
+    print(f"[article-search] {log_safe(query)} 대상 {len(all_target)}개 scope={scope or 'all'} "
           f"(법령:{len(CANDIDATE_LAWS)} + 행정규칙:{len(CANDIDATE_ADMRUL)} + 추가:{len(extra_laws)})")
 
     kw = query.lower()
@@ -1765,7 +1766,7 @@ def search_by_article_keyword():
     for r in results:
         r.pop("_matched_count", None)
 
-    print(f"[article-search] '{query}' → {len(results)}건 매칭")
+    print(f"[article-search] {log_safe(query)} → {len(results)}건 매칭")
     out = {
         "success": True,
         "count": len(results),
@@ -2120,6 +2121,7 @@ def _ai_generate_once(provider: str, api_key: str, mdl: str, system: str, user: 
                       max_tokens: int = 1800, temperature: float = 0.2,
                       json_mode: bool = False, tries: int = 3):
     """Gemini 한 모델로 한 번 생성. 실패하면 _AI_TLS.kind 에 오류 종류(overload·auth·missing·error)."""
+    system, user = mask_pii(system), mask_pii(user)  # 개인정보 형태는 외부 AI 로 보내지 않는다
     _AI_TLS.kind = ""
     try:
         if provider == "gemini":
@@ -4566,6 +4568,7 @@ def _embed_query(text: str, api_key: str, model: str, dim: int = 0):
 
     문서 벡터를 MRL 로 축소해 저장했으면 질의도 같은 차원으로 뽑아야 한다.
     """
+    text = mask_pii(text)                      # 개인정보 형태는 외부 AI 로 보내지 않는다
     try:
         url = (f"https://generativelanguage.googleapis.com/v1beta/models"
                f"/{model}:embedContent")
@@ -6709,6 +6712,13 @@ def _stats_reg_title(name: str) -> str:
     return ""
 
 
+def _vid_anon(vid: str) -> str:
+    """방문자 ID 는 원문을 저장하지 않는다 — 서버 비밀값·달(月)을 섞은 해시로만(달이 바뀌면 이어 붙일 수 없다)."""
+    import hashlib
+    salt = os.environ.get("STATS_SALT") or (_stats_env() or ("", ""))[1] or "naegyu"
+    return hashlib.sha256(f"{salt}|{time.strftime('%Y%m')}|{vid}".encode()).hexdigest()[:24]
+
+
 def _stats_record_visit(vid: str, new_session: bool) -> None:
     day, now = _stats_day(), int(time.time())
     be = _stats_backend()
@@ -7244,6 +7254,7 @@ def stats_query():
     vid = str(d.get("vid", ""))
     if not _VID_RE.match(vid):
         return jsonify({"ok": False, "error": "bad vid"}), 400
+    vid = _vid_anon(vid)
     q = _query_safe(d.get("q", "") if isinstance(d.get("q"), str) else "")
     if not q:
         return jsonify({"ok": True, "recorded": False})
@@ -7288,6 +7299,7 @@ def stats_visit():
     vid = str(d.get("vid", ""))
     if not _VID_RE.match(vid):
         return jsonify({"ok": False, "error": "bad vid"}), 400
+    vid = _vid_anon(vid)
     try:
         _stats_record_visit(vid, bool(d.get("new")))
         return jsonify({"ok": True})
