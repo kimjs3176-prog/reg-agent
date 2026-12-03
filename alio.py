@@ -343,8 +343,21 @@ def older_files(files: list, pick=None) -> list:
     return sorted(out, key=lambda f: int(f["fileNo"]), reverse=True)
 
 
+def _ymd_label(t: str) -> str:
+    """숫자만 적힌 날짜(230627·20230627) → “2023. 6. 27.”(달·날이 맞지 않으면 그대로)."""
+    d = re.sub(r"\D", "", t)
+    if t.strip() != d or len(d) not in (6, 8):
+        return t
+    y, m, dd = (("20" + d[:2]) if len(d) == 6 else d[:4]), int(d[-4:-2]), int(d[-2:])
+    return f"{y}. {m}. {dd}." if 1 <= m <= 12 and 1 <= dd <= 31 else t
+
+
 def version_label(name: str) -> str:
     """파일 이름에서 판 표시 — “계약사무처리규정(2025년도 12월 23일 개정).hwp” → “2025년도 12월 23일 개정”."""
+    return _ymd_label(_version_label(name))
+
+
+def _version_label(name: str) -> str:
     stem = os.path.splitext(name or "")[0].strip()
     for m in reversed(re.findall(r"[(（\[]([^()（）\[\]]*\d[^()（）\[\]]*)[)）\]]", stem)):
         if re.search(r"\d{2}", m):

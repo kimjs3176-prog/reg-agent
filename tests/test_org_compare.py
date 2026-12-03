@@ -103,7 +103,9 @@ def test_old_prepared_entry_lists_versions_on_demand(ng, two_versions):  # noqa:
 def test_version_label_and_older_files():
     import alio
     assert alio.version_label("계약사무처리규정(2025년도 12월 23일 개정).hwp") == "2025년도 12월 23일 개정"
-    assert alio.version_label("(191024) 감사규정.hwp") == "191024"
+    assert alio.version_label("(191024) 감사규정.hwp") == "2019. 10. 24."
+    assert alio.version_label("규정(20230627).hwp") == "2023. 6. 27."
+    assert alio.version_label("규정(123456).hwp") == "123456"
     fs = [{"fileNo": "5", "fileName": "a(2025).hwp"}, {"fileNo": "3", "fileName": "a 신구대비표.hwp"},
           {"fileNo": "1", "fileName": "a(2020).hwp"}, {"fileNo": "4", "fileName": "a(2023).pdf"}, {"fileNo": "6", "fileName": "a.png"}]
     assert [f["fileNo"] for f in alio.older_files(fs, fs[0])] == ["4", "1"]
