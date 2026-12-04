@@ -25,7 +25,6 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 
-
 # ── 기관 설정 — 에이전트와 같은 org_config.json(ORG_CONFIG 로 다른 파일)을 읽는다 ──
 def _load_org() -> dict:
     """기관 이름·약칭과 내규똑똑 화면 문구(naegyu: brand·home·secretary_url·law_keywords)."""
@@ -412,8 +411,6 @@ def _struct_to_text(items: list) -> str:
         no, txt = it.get("no", ""), it.get("text", "")
         lines.append(f"{indent}{(no + ' ' + txt).strip() if no else txt}")
     return "\n".join(l for l in lines if l.strip())
-
-
 
 
 # ── 법령MST 취득 (XML 검색 → 태그 추출) ──────────────────────────────────────
@@ -1967,7 +1964,6 @@ def get_law_articles():
         return jsonify({"error": f"오류: {_safe_err(e)}"}), _err_status(e)
 
 
-
 # ── 기관 키(Gemini) 답 생성 — 화면의 내규 질문 답(SERVER_AI_FOR_ALL 이 켜져 있을 때만) ───────────
 # 기본 모델은 구글이 현행 Flash 로 연결하는 별칭(GEMINI_MODEL 로 바꿀 수 있음). 안 되면 예비 모델로 바꿔 시도한다.
 GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "") or "gemini-flash-latest"
@@ -2004,8 +2000,6 @@ def _gemini_model_score(name: str):
 def _default_model_for(provider: str = "gemini", api_key: str = "") -> str:
     """기관 키(Gemini) 기본 모델."""
     return GEMINI_DEFAULT_MODEL
-
-
 
 
 def _gemini_thinking_cfg(mdl: str, fast: bool = False):
@@ -2217,7 +2211,6 @@ def _ai_error(resp):
     return user, kind
 
 
-
 @app.route("/api/law/amendments")
 def get_law_amendments():
     """
@@ -2340,7 +2333,6 @@ def get_law_amendments():
     except Exception as e:
         _log_exc()
         return jsonify({"error": _safe_err(e)}), _err_status(e)
-
 
 
 @app.route("/api/law/history")
@@ -4649,8 +4641,6 @@ def _embed_key(count: bool = True) -> str:
     return ""
 
 
-
-
 def _semantic_for_search(query: str, top_k: int = 18):
     """내규 검색 응답에 실을 의미 검색 결과. 인덱스·키가 없으면 빈 목록."""
     try:
@@ -5309,8 +5299,6 @@ def _int_terms_hits(terms: list, limit: int = 12) -> list:
     return [{"title": m.get("title", ""), "content": body[:20000], "source": "local",
              "revision": m.get("revision", ""), "category": m.get("category", ""), "matched_terms": n}
             for n, _, _, m, body in rows[:limit]]
-
-
 
 
 _INT_THIN = 3                                      # 여러 낱말 검색어인데 결과가 이보다 적으면 낱말로도 찾는다
@@ -6563,7 +6551,7 @@ def _ask_quote_ok(quote: str, text: str) -> bool:
 PORT = int(os.environ.get("PORT", 5100))
 
 # ══════════════════════════════════════════════════════════════════════════
-# 이용 통계 — 접속자 수 · 내규 랭킹(조회수)
+# 이용 통계 — 접속자 수
 #  · 저장소: Upstash Redis REST(Vercel → Storage → Upstash for Redis 연결 시 자동 설정되는
 #    KV_REST_API_URL/KV_REST_API_TOKEN 또는 UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN)
 #  · 로컬 실행: 저장소가 없으면 STATS_FILE(기본 .stats.json)에 기록
@@ -6617,12 +6605,6 @@ _STATS_RATE_LOCK = threading.Lock()
 _STATS_ONLINE_MEM: dict = {}                # 파일 저장소의 '현재 접속'(방문자 해시 → 마지막 신호 시각) — 메모리에만
 _STATS_UV_CAP = 5000                        # 파일 저장소에 남기는 방문자 해시 목록 상한(오늘·누적 각각)
 _stats_cache: dict = {}
-STATS_NS = ""                               # 내규 랭킹·인기 검색어 칸 — 고른 기관 화면이면 'o:<기관코드>:'(naegyu_orgs 가 요청 동안 바꿔 끼움)
-
-
-def _st_file_key(base: str) -> str:
-    """파일 저장소에서 기관별 칸 이름(기본 기관은 예전 이름 그대로)."""
-    return base + ("@" + STATS_NS if STATS_NS else "")
 
 
 def _stats_backend() -> str:
@@ -6720,18 +6702,6 @@ def _auth_fail_note() -> None:
     _stats_limited("auth_fail", _AUTH_FAIL_PER_MIN)
 
 
-def _stats_reg_title(name: str) -> str:
-    """manifest 에 있는 내규만 집계(임의 문자열로 랭킹을 오염시키지 못하게)."""
-    key = re.sub(r"\s+", "", name or "").lower()
-    if not key:
-        return ""
-    for m in _load_reg_manifest():
-        t = m.get("title", "")
-        if re.sub(r"\s+", "", t).lower() == key:
-            return t
-    return ""
-
-
 def _vid_anon(vid: str) -> str:
     """방문자 ID 는 원문을 저장하지 않는다 — 서버 비밀값·달(月)을 섞은 해시로만(달이 바뀌면 이어 붙일 수 없다)."""
     import hashlib
@@ -6792,57 +6762,6 @@ def _stats_record_visit(vid: str, new_session: bool) -> None:
             _stats_file_save(d)
 
 
-def _stats_record_reg(title: str) -> None:
-    day = _stats_day()
-    month = day[:7]
-    be = _stats_backend()
-    if be == "redis":
-        ns = STATS_NS
-        _redis([["ZINCRBY", f"st:{ns}reg:d:{day}", "1", title], ["EXPIRE", f"st:{ns}reg:d:{day}", str(40 * 86400)],
-                ["ZINCRBY", f"st:{ns}reg:m:{month}", "1", title], ["EXPIRE", f"st:{ns}reg:m:{month}", str(_STATS_DAY_TTL)],
-                ["ZINCRBY", f"st:{ns}reg:all", "1", title]])
-    elif be == "file":
-        with _STATS_LOCK:
-            d = _stats_file_load()
-            for k in (f"d:{day}", f"m:{month}", "all"):
-                z = d.setdefault(_st_file_key("reg"), {}).setdefault(k, {})
-                z[title] = z.get(title, 0) + 1
-            _stats_file_save(d)
-
-
-def _zpairs(flat) -> list:
-    """Redis WITHSCORES 응답 [m1, s1, m2, s2, …] → [(m, int)]"""
-    flat = flat or []
-    return [(flat[i], int(float(flat[i + 1]))) for i in range(0, len(flat) - 1, 2)]
-
-
-def _stats_rank(period: str, limit: int) -> list:
-    """period: week(최근 7일)·month(이번 달)·all(누적)"""
-    be = _stats_backend()
-    days = [_stats_day(i) for i in range(7)]
-    agg: dict = {}
-    ns = STATS_NS
-    if be == "redis":
-        if period == "week":
-            res = _redis([["ZRANGE", f"st:{ns}reg:d:{d}", "0", "-1", "WITHSCORES"] for d in days])
-            for flat in res:
-                for m, sc in _zpairs(flat):
-                    agg[m] = agg.get(m, 0) + sc
-        else:
-            key = f"st:{ns}reg:all" if period == "all" else f"st:{ns}reg:m:{_stats_day()[:7]}"
-            agg = dict(_zpairs(_redis([["ZREVRANGE", key, "0", str(limit - 1), "WITHSCORES"]])[0]))
-    elif be == "file":
-        reg = _stats_file_load().get(_st_file_key("reg"), {})
-        if period == "week":
-            for d in days:
-                for m, sc in reg.get(f"d:{d}", {}).items():
-                    agg[m] = agg.get(m, 0) + sc
-        else:
-            agg = dict(reg.get("all" if period == "all" else f"m:{_stats_day()[:7]}", {}))
-    top = sorted(agg.items(), key=lambda x: (-x[1], x[0]))[:limit]
-    return [{"title": t, "views": n} for t, n in top]
-
-
 def _stats_summary(ndays: int = 30) -> dict:
     be = _stats_backend()
     days = [_stats_day(i) for i in range(ndays)][::-1]
@@ -6891,23 +6810,7 @@ def stats_status():
     return jsonify(out)
 
 
-# ── 인기 검색어(개인정보 보호형) ─────────────────────────────────────────────
-#  · 검색어만 집계하고 누가 검색했는지는 남기지 않는다(방문자 ID는 HyperLogLog 로만 넣어
-#    '서로 다른 사람 수'만 셀 뿐 되찾을 수 없다).
-#  · 개인정보 형태(전화·주민번호·이메일·긴 숫자·링크·긴 문장)는 기록하지 않는다.
-#  · 내규 본문·제목·법령명에 실제로 나오는 낱말로 된 검색어만 기록한다(사람 이름 등 차단).
-#  · 최근 7일 동안 서로 다른 방문자 QUERY_MIN_USERS(기본 2)명 이상이 찾은 검색어만 노출한다.
-_QUERY_MIN_USERS = max(1, int(os.environ.get("QUERY_MIN_USERS", "2") or 2))
-_PII_RE = re.compile(
-    r"\d{2,3}[-.\s]?\d{3,4}[-.\s]?\d{4}"        # 전화번호
-    r"|\d{6}\s*-?\s*[1-8]\d{6}"                 # 주민등록번호
-    r"|[\w.+-]+@[\w-]+\.[\w.]+"                 # 이메일
-    r"|https?://|www\."                         # 링크
-    r"|\d{6,}")                                 # 긴 숫자(계좌·사번 등)
 _QUERY_CORPUS: dict = {"tokens": None}
-# 법령 검색어의 흔한 끝말(허가·신고 등) — 사람 이름은 이렇게 끝나지 않는다
-_LEGAL_TAIL_RE = re.compile(r"(법|령|규칙|규정|지침|요령|세칙|허가|신고|등록|승인|신청|절차|기준|처분|위반|"
-                            r"과태료|벌칙|의무|조건|요건|대상|기간|방법|제도|계약|보상|지원)$")
 
 
 def _reg_query_tokens(reg_dir: str, man: list, rc) -> set:
@@ -7190,126 +7093,6 @@ def _word_in_regs(w: str) -> bool:
     return i < len(toks) and toks[i].startswith(w)
 
 
-# 규정 서식의 예시 이름 — 규정에는 있지만 사람 이름이므로 검색어로 노출하지 않는다
-_SAMPLE_NAMES = {"홍길동", "김철수", "이영희", "김영희", "박철수", "임꺽정"}
-
-
-def _query_safe(q: str) -> str:
-    """노출해도 되는 검색어면 정규화해 돌려주고, 아니면 빈 문자열."""
-    q = re.sub(r"\s+", " ", str(q or "")).strip()
-    if not (2 <= len(q) <= 30) or _PII_RE.search(q):
-        return ""
-    words = q.split(" ")
-    if len(words) > 4:                          # 긴 문장(사연·상황 설명)은 제외
-        return ""
-    for w in words:
-        w2 = re.sub(r"[\"'“”‘’()\[\]·,.?!]", "", w).lower()
-        if not w2:
-            continue
-        if w2 in _SAMPLE_NAMES:
-            return ""
-        if re.fullmatch(r"제?\d+조(의\d+)?", w2):      # '제15조' 같은 조문 번호
-            continue
-        if _LEGAL_TAIL_RE.search(w2) or _word_in_regs(w2):
-            continue
-        return ""
-    return q
-
-
-def _stats_record_query(q: str, vid: str) -> None:
-    day = _stats_day()
-    be = _stats_backend()
-    ns = STATS_NS
-    if be == "redis":
-        _redis([["ZINCRBY", f"st:{ns}q:d:{day}", "1", q], ["EXPIRE", f"st:{ns}q:d:{day}", str(9 * 86400)],
-                ["PFADD", f"st:{ns}qv:d:{day}:{q}", vid], ["EXPIRE", f"st:{ns}qv:d:{day}:{q}", str(9 * 86400)]])
-    elif be == "file":
-        import hashlib
-        hv = hashlib.sha256(vid.encode()).hexdigest()[:10]   # 로컬 파일은 해시만(HLL 대체)
-        with _STATS_LOCK:
-            d = _stats_file_load()
-            qk = _st_file_key("q")
-            z = d.setdefault(qk, {}).setdefault(day, {})
-            ent = z.setdefault(q, {"n": 0, "v": []})
-            ent["n"] += 1
-            if hv not in ent["v"]:
-                ent["v"].append(hv)
-            for old in [k for k in d[qk] if k < _stats_day(9)]:
-                d[qk].pop(old, None)
-            _stats_file_save(d)
-
-
-def _stats_top_queries(limit: int) -> list:
-    days = [_stats_day(i) for i in range(7)]
-    be = _stats_backend()
-    agg: dict = {}
-    ns = STATS_NS
-    if be == "redis":
-        for flat in _redis([["ZRANGE", f"st:{ns}q:d:{d}", "0", "-1", "WITHSCORES"] for d in days]):
-            for m, sc in _zpairs(flat):
-                agg[m] = agg.get(m, 0) + sc
-        cand = sorted(agg.items(), key=lambda x: (-x[1], x[0]))[:40]
-        if not cand:
-            return []
-        users = _redis([["PFCOUNT", *[f"st:{ns}qv:d:{d}:{m}" for d in days]] for m, _ in cand])
-        rows = [(m, n, int(u or 0)) for (m, n), u in zip(cand, users)]
-    else:
-        qd = _stats_file_load().get(_st_file_key("q"), {})
-        vs: dict = {}
-        for d in days:
-            for m, ent in qd.get(d, {}).items():
-                agg[m] = agg.get(m, 0) + ent.get("n", 0)
-                vs.setdefault(m, set()).update(ent.get("v", []))
-        rows = [(m, n, len(vs.get(m, ()))) for m, n in agg.items()]
-    rows = [r for r in rows if r[2] >= _QUERY_MIN_USERS and _query_safe(r[0])]
-    rows.sort(key=lambda r: (-r[1], r[0]))
-    return [{"q": m, "count": n} for m, n, _ in rows[:limit]]
-
-
-@app.route("/api/stats/query", methods=["POST"])
-def stats_query():
-    """검색 1회 기록(인기 검색어). 개인정보 형태·규정에 없는 낱말·긴 문장은 기록하지 않는다."""
-    if not _stats_backend():
-        return jsonify({"ok": False, "enabled": False})
-    if _BOT_RE.search(request.headers.get("User-Agent", "")) or _stats_limited("query", 600):
-        return jsonify({"ok": False})
-    d = _json_body()
-    if d is None:
-        return _bad_body()
-    vid = str(d.get("vid", ""))
-    if not _VID_RE.match(vid):
-        return jsonify({"ok": False, "error": "bad vid"}), 400
-    vid = _vid_anon(vid)
-    q = _query_safe(d.get("q", "") if isinstance(d.get("q"), str) else "")
-    if not q:
-        return jsonify({"ok": True, "recorded": False})
-    try:
-        _stats_record_query(q, vid)
-        _stats_cache.pop("queries", None)
-        return jsonify({"ok": True, "recorded": True})
-    except Exception as e:
-        print(f"[stats] query 실패: {e}")
-        return jsonify({"ok": False})
-
-
-@app.route("/api/stats/queries")
-def stats_queries():
-    """인기 검색어(최근 7일, 서로 다른 방문자 QUERY_MIN_USERS명 이상)."""
-    if not _stats_backend():
-        return jsonify({"enabled": False, "items": []})
-    limit = _int_arg("limit", 8, 1, 20)
-    hit = _stats_cache.get("queries")
-    if hit and time.time() - hit[0] < 60 and hit[1].get("_limit") == limit:
-        return jsonify({k: v for k, v in hit[1].items() if k != "_limit"})
-    try:
-        out = {"enabled": True, "items": _stats_top_queries(limit), "min_users": _QUERY_MIN_USERS}
-    except Exception as e:
-        print(f"[stats] queries 실패: {e}")
-        return jsonify({"enabled": True, "error": "통계 저장소에 연결하지 못했습니다.", "items": []})
-    _stats_cache["queries"] = (time.time(), {**out, "_limit": limit})
-    return jsonify(out)
-
-
 @app.route("/api/stats/visit", methods=["POST"])
 def stats_visit():
     """방문 기록. new=true 는 세션당 한 번(방문수·방문자수), 이후는 접속 유지 신호(현재 접속자)."""
@@ -7331,50 +7114,6 @@ def stats_visit():
     except Exception as e:
         print(f"[stats] visit 실패: {e}")
         return jsonify({"ok": False})
-
-
-@app.route("/api/stats/reg", methods=["POST"])
-def stats_reg():
-    """내규 열람 1회 기록(내규 랭킹)."""
-    if not _stats_backend():
-        return jsonify({"ok": False, "enabled": False})
-    if _BOT_RE.search(request.headers.get("User-Agent", "")) or _stats_limited("reg", 600):
-        return jsonify({"ok": False})
-    d = _json_body()
-    if d is None:
-        return _bad_body()
-    title = _stats_reg_title(str(d.get("name", ""))[:200])
-    if not title:
-        return jsonify({"ok": False, "error": "unknown regulation"}), 400
-    try:
-        _stats_record_reg(title)
-        _stats_cache.clear()
-        return jsonify({"ok": True})
-    except Exception as e:
-        print(f"[stats] reg 실패: {e}")
-        return jsonify({"ok": False})
-
-
-@app.route("/api/stats/ranking")
-def stats_ranking():
-    """내규 랭킹: ?period=week|month|all&limit=1~50"""
-    if not _stats_backend():
-        return jsonify({"enabled": False, "items": []})
-    period = request.args.get("period", "week")
-    if period not in ("week", "month", "all"):
-        period = "week"
-    limit = _int_arg("limit", 10, 1, 50)
-    ck = ("rank", period, limit)
-    hit = _stats_cache.get(ck)
-    if hit and time.time() - hit[0] < 60:
-        return jsonify(hit[1])
-    try:
-        out = {"enabled": True, "period": period, "items": _stats_rank(period, limit)}
-    except Exception as e:
-        print(f"[stats] ranking 실패: {e}")
-        return jsonify({"enabled": True, "error": "통계 저장소에 연결하지 못했습니다.", "items": []})
-    _stats_cache[ck] = (time.time(), out)
-    return jsonify(out)
 
 
 @app.route("/api/stats/summary")

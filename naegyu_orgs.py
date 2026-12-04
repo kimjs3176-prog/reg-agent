@@ -57,7 +57,7 @@ FAIL_V = 2                              # 변환기를 고치면 올린다 — �
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
 _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
                 "_VEC_CACHE", "_VEC_BIN", "_VEC_META", "_INT_COMPACT_CNT", "_INTERNAL_LIST_CACHE", "_HIER_CACHE",
-                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS", "STATS_NS", "_stats_cache")
+                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS")
 _CHUNK_KEYS = ("REG_DIR", "MANIFEST")
 _ATTACH_KEYS = ("REG_DIR", "_CACHE")
 
@@ -818,7 +818,7 @@ def _fresh(oid: str) -> dict:
     man = _read_json(os.path.join(d, "manifest.json"), []) or []
     s = _clone_all(_pristine["server"])
     s.update({"REG_DIR": os.path.join(d, "regulations"), "REG_MANIFEST_PATH": os.path.join(d, "manifest.json"),
-              "REG_URL_PREFIX": f"/org-regs/{oid}", "_REG_MANIFEST": man, "STATS_NS": f"o:{oid}:",
+              "REG_URL_PREFIX": f"/org-regs/{oid}", "_REG_MANIFEST": man,
               "_VEC_BIN": os.path.join(d, "no_vectors.bin"), "_VEC_META": os.path.join(d, "no_vectors.json")})
     c = {"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")}
     a = _clone_all(_pristine["attach"])
@@ -1508,8 +1508,6 @@ def agent_call(oid: str, fn):
 
 
 _DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
-# 내규 랭킹·인기 검색어 — 기관마다 따로 센다(다른 기관 화면에 그 기관에 없는 내규 순위가 나오지 않게, 열람 기록도 그 기관 목록으로 확인)
-_STATS_PATHS = re.compile(r"^/api/stats/(?:reg|ranking|query|queries)/?$")
 
 
 def _mcp_error(msg: str):
@@ -1521,8 +1519,7 @@ def _mcp_error(msg: str):
 
 def _before():
     p = request.path or ""
-    stats = bool(_STATS_PATHS.match(p))
-    if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/") or stats):
+    if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
         return None
     if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/(?:api/)?regs/mcp/?$", p):
         return None                                      # MCP 연결 안내 화면·CORS 확인 — 기관 내규 채우기를 기다리지 않는다
@@ -1532,10 +1529,6 @@ def _before():
     if oid and _mods.get("server") is not None:
         _gc_maybe(_mods["server"])                       # 서버마다 12시간에 한 번 KV 중복 정리(뒤에서)
     mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
-    if stats and (not oid or not ready(oid)):
-        if oid:                                          # 아직 이 서버에 없는 기관 — 통계 때문에 채우기를 기다리지 않는다(빈 칸으로)
-            return jsonify({"ok": False, "enabled": True, "items": [], "org_not_ready": True})
-        return None                                      # 기관 없는 화면 — 예전 그대로
     if not oid:
         if require_pick():
             if mcp:

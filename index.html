@@ -1986,35 +1986,13 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
   .reg-art-b{font-size:15px;line-height:1.75;}
   .art-go{display:none;}
 }
-/* 이용 통계 · 내규 랭킹 */
+/* 이용 통계 */
 .st-foot{display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0 8px;font-size:12px;color:var(--mu);}
 .st-foot[hidden]{display:none;}
 .st-foot b{color:var(--tx);font-weight:600;}
 .st-foot-btn{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:999px;padding:3px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);}
 .st-foot-btn:hover{border-color:var(--g);color:var(--gp);}
-.rk-box{background:var(--sf);border:1px solid var(--bd);border-radius:var(--radius-card);padding:12px 14px;margin-bottom:14px;box-shadow:var(--shadow);}
-.rk-box[hidden]{display:none;}
-.rk-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;}
-.rk-t{font-size:14px;font-weight:600;color:var(--tx);flex:1;min-width:150px;}
 .rk-sub{font-size:12px;font-weight:600;color:var(--mu);}
-.rk-seg{display:inline-flex;border:1px solid var(--bd);border-radius:var(--radius-card);overflow:hidden;}
-.rk-seg button{border:none;background:transparent;color:var(--mu);font-size:12px;font-weight:600;padding:5px 12px;cursor:pointer;font-family:var(--font);}
-.rk-seg button+button{border-left:1px solid var(--bd);}
-.rk-seg button.on{background:var(--g);color:var(--color-on-solid);}
-.rk-more{border:none;background:transparent;color:var(--gp);font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);padding:4px 2px;}
-.rk-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 16px;}
-.rk-list.rk-full{display:flex;flex-direction:column;gap:2px;margin-top:10px;}
-.rk-row{display:flex;align-items:center;gap:9px;padding:6px 4px;border-radius:var(--radius-ctl);min-width:0;}
-.rk-row:hover{background:var(--bg);}
-.rk-no{flex-shrink:0;width:22px;height:22px;border-radius:var(--radius-ctl);background:var(--bg);color:var(--mu);font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;}
-.rk-no.top{background:var(--gl);color:var(--gp);}
-.rk-name{flex:1;min-width:0;text-align:left;border:none;background:transparent;color:var(--tx);font-size:13px;font-weight:600;cursor:pointer;padding:0;font-family:var(--font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.rk-name:hover{color:var(--gp);text-decoration:underline;}
-.rk-bar{flex:0 0 32%;height:8px;background:var(--bg);border-radius:4px;overflow:hidden;}
-.rk-bar i{display:block;height:100%;background:var(--chart-bar);border-radius:0 4px 4px 0;}
-.rk-v{flex-shrink:0;font-size:12px;color:var(--mu);font-variant-numeric:tabular-nums;min-width:44px;text-align:right;}
-.rk-empty{font-size:13px;color:var(--ht);padding:10px 4px;}
-.rk-mhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 .st-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;}
 .st-tile{border:1px solid var(--bd);border-radius:var(--radius-card);padding:10px 12px;background:var(--sf);}
 .st-tile-l{font-size:12px;color:var(--mu);font-weight:600;}
@@ -2042,7 +2020,7 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
 .policy-show{display:none!important;}
 .policy-only .policy-show{display:inline-flex!important;}
 .policy-only .sm-grp-tools,.policy-only .int-upload{display:none!important;}
-/* 검색 범위 줄 오른쪽 도구 버튼(내규 랭킹·서식) */
+/* 검색 범위 줄 오른쪽 도구 버튼(서식 등) */
 .scope-tools{display:flex;gap:6px;flex-wrap:wrap;}
 .stool{display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border:1px solid var(--bd);border-radius:var(--radius-card);background:var(--sf);color:var(--tx);
   font-size:13px;font-weight:600;cursor:pointer;font-family:var(--font);white-space:nowrap;transition:border-color .15s,background .15s,color .15s;}
@@ -2053,25 +2031,8 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
 /* 검색(왼쪽) · 내규 랭킹(오른쪽) 2단 */
 .search-row{margin-bottom:20px;}
 .search-row > .spanel{margin-bottom:0;}
-.search-row.has-rank #stoolRank{display:none;}   /* 오른쪽 랭킹 창이 있으면 중복 버튼 숨김('전체 순위 ›'가 같은 역할) */
 .search-row.has-rank{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:stretch;}
-.rk-side{margin-bottom:0;display:flex;flex-direction:column;border-radius:var(--radius-card);padding:18px 18px 14px;}
-.rk-side .rk-h{flex-direction:column;align-items:stretch;gap:8px;}
-.rk-side .rk-t{min-width:0;}
-.rk-side .rk-seg{align-self:flex-start;}
-.rk-side .rk-more{position:absolute;right:18px;top:16px;}
-.rk-side{position:relative;}
-.rk-side .rk-list{display:flex;flex-direction:column;gap:2px;}
-.rk-side .rk-empty{padding:14px 2px;line-height:1.6;}
 @media (max-width:1023px){ .search-row.has-rank{display:block;} .search-row.has-rank > .rk-side{margin-top:14px;} }
-/* 인기 검색어(랭킹 창 아래) */
-.pq{margin-top:12px;padding-top:10px;border-top:1px solid var(--bd);}
-.pq-h{font-size:13px;font-weight:600;color:var(--tx);margin-bottom:8px;}
-.pq-list{display:flex;flex-wrap:wrap;gap:6px;}
-.pq-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:999px;padding:4px 10px 4px 5px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);max-width:100%;}
-.pq-chip:hover{border-color:var(--g);background:var(--gl);color:var(--gp);}
-.pq-no{flex-shrink:0;min-width:18px;height:18px;border-radius:999px;background:var(--bg);color:var(--mu);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;}
-.pq-chip:nth-child(-n+3) .pq-no{background:var(--gl);color:var(--gp);}
 /* 다크 모드 대비 보정 */
 .fp-close{color:var(--mu);}
 .fp-close:hover{color:var(--tx);}
@@ -2153,20 +2114,6 @@ body.dark .topbar{border-bottom-color:var(--bd);}
 .sbtn:hover{background:var(--g);}
 /* 랜딩: 최근 개정 → 전체 목록 (랭킹은 검색창 오른쪽) */
 .land-main{min-width:0;display:flex;flex-direction:column;gap:20px;}
-.search-row .rk-side{border-radius:var(--radius-card);}
-.rk-t{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-.rk-t-ic{display:inline-flex;font-size:18px;color:var(--color-warn-ink);}
-.rk-seg{background:var(--sub);border:none;border-radius:var(--radius-ctl);padding:3px;align-self:stretch!important;display:flex;}
-.rk-seg button{flex:1;border-radius:var(--radius-ctl);padding:4px 10px;}
-.rk-seg button+button{border-left:none;}
-.rk-seg button.on{background:var(--sf);color:var(--gp);box-shadow:0 1px 2px color-mix(in oklab,var(--color-shade) 8%,transparent);}
-body.dark .rk-seg button.on{background:var(--color-paper-3);}
-.rk-no{border-radius:999px;width:24px;height:24px;}
-.rk-row{padding:7px 6px;}
-.pq-h{display:flex;align-items:center;gap:5px;}
-.pq-h-ic{display:inline-flex;font-size:16px;color:var(--color-danger-ink);}
-.pq-chip{background:var(--sub);border-color:transparent;}
-body:has(#regRankBox:not([hidden])) #stoolRank{display:none;}
 /* 최근 개정 리본 */
 .rrev-box{margin:0;border:1px solid var(--color-accent-line);background:color-mix(in oklab,var(--color-accent) 70%,transparent);border-radius:var(--radius-card);padding:14px 16px;}
 .rrev-h{margin-bottom:12px;}
@@ -2324,9 +2271,6 @@ body.dark .rrev-new{color:var(--color-on-solid);}
 .rrev-more{background:transparent;border-color:var(--bd);}
 .sm-badge,.tb-sub #smRevWatch .sm-ic{background:var(--warm);}
 .tb-sub #smRevWatch .sm-ic{background:transparent;color:var(--warm);}
-/* 랭킹 1~3위 표시를 차분하게 */
-.rk-no.top{background:var(--tx);color:var(--color-on-solid);}
-body.dark .rk-no.top{background:var(--gl);color:var(--gp);}
 /* 바닥글 */
 footer{border-top:1px solid var(--hair)!important;}
 /* 검색 카드는 내용 높이만(랭킹 창 높이에 맞춰 늘어나 빈 공간이 생기지 않게) */
@@ -2379,11 +2323,9 @@ footer{border-top:1px solid var(--hair)!important;}
 /* 랭킹: 검색창 오른쪽 고정(중간 폭까지), 스크롤 없이 목록 전체를 그대로 보여 줌 */
 @media (min-width:860px){
   .search-row.has-rank{display:grid!important;grid-template-columns:minmax(0,1fr) 320px;align-items:stretch;}
-  .search-row.has-rank > .rk-side{margin-top:0!important;align-self:start;height:auto;overflow:visible;}
   /* 왼쪽 열: 검색 카드 + 최근 개정, 오른쪽 열: 랭킹(두 줄에 걸침) — 남는 높이는 둘째 줄이 흡수 */
   .search-row.has-rank{grid-template-rows:auto 1fr;}
   .search-row.has-rank > .spanel{grid-column:1;grid-row:1;}
-  .search-row.has-rank > .rk-side{grid-column:2;grid-row:1 / span 2;}
   .search-row.has-rank > .rrev-slot{grid-column:1;grid-row:2;align-self:stretch;min-width:0;margin-top:0;display:flex;flex-direction:column;}
   .search-row.has-rank > .rrev-slot > .rrev-box{flex:1;}
   /* 왼쪽 열에서는 가로 스크롤 대신 줄바꿈해 여러 건을 한눈에 */
@@ -2396,8 +2338,6 @@ body:not(:has(#results > .int-dash)) #rrevSlot{display:none;}
 /* 검색 결과를 보는 동안(body.is-searching)은 오른쪽 랭킹을 접는다 — 검색 카드가 랭킹 높이(약 440px)만큼 늘어나
    PC 에서 첫 결과가 화면 아래(Y≈840)로 밀리던 것. 첫 화면(내규 목록)에서는 그대로, 랭킹은 검색 도구 줄 '내규 랭킹'으로 연다. */
 body.is-searching .search-row.has-rank{display:block!important;}
-body.is-searching .search-row.has-rank > .rk-side{display:none!important;}
-body.is-searching .search-row.has-rank #stoolRank{display:inline-flex;}
 /* 검색 결과를 보는 동안은 즐겨찾기한 내규·자주 찾는 법령·최근 검색 줄도 접는다(PC 약 120px) — '즐겨찾기·최근 검색 ▾'로 다시 펼침 */
 body.is-searching:not(.show-quick) #internalExamples,
 body.is-searching:not(.show-quick) #qlabelDefault,
@@ -2527,9 +2467,6 @@ body.show-quick .qt-car{transform:none;}
 :root body .nm-sec{background:var(--color-sheet);border:1px solid var(--color-rule);border-radius:var(--radius-card);}
 :root body .nm-sec-h{background:var(--color-paper-2);color:var(--color-ink);}
 :root body .int-sem-hint{background:transparent;border:0;border-left:0;border-radius:0;color:var(--color-ink-2);}
-/* 랭킹 세그먼트 */
-:root body .rk-seg{background:var(--color-paper-2);border-radius:var(--radius-pill);}
-:root body .rk-seg button{border-radius:var(--radius-pill);}
 /* 모달·패널: 시트 + 헤어라인, 떠 있는 것만 그림자 */
 :root body :is(.wp-modal,.coll-modal,.kw-modal,.diff-box,.cmdk-box){background:var(--color-sheet);border:1px solid var(--color-rule);border-radius:var(--radius-card);box-shadow:var(--shadow-md);}
 :root body :is(.wp-modal-h,.coll-hd,.kw-hd,.diff-hd){border-bottom:1px solid var(--color-rule);}
@@ -2548,12 +2485,6 @@ body.show-quick .qt-car{transform:none;}
 :root body .abtn:hover{background:var(--color-paper-2);color:var(--color-ink);transform:none;box-shadow:none;}
 :root body .abtn.primary{background:var(--color-accent);border-color:var(--color-accent);color:var(--color-on-solid);}
 :root body .abtn.primary:hover{background:var(--color-accent-hover);border-color:var(--color-accent-hover);color:var(--color-on-solid);}
-/* 랭킹(오른쪽 열): 줄 간격을 줄여 세로 길이를 검색 열에 가깝게 */
-:root body .rk-side .rk-row{padding:4px 6px;}
-:root body .rk-side .rk-no{width:22px;height:22px;}
-:root body .rk-side .pq{margin-top:10px;padding-top:8px;}
-:root body .rk-side .pq-list{gap:5px;}
-:root body .rk-side .pq-chip{padding:3px 9px 3px 4px;}
 /* 검색 결과 화면(최근 개정 슬롯이 숨는 때): 검색 카드를 랭킹 높이까지 늘려 왼쪽 열에 빈 구멍이 생기지 않게 */
 @media (min-width:860px){
   body:not(:has(#results > .int-dash)) .search-row.has-rank > .spanel{grid-row:1 / span 2;align-self:stretch;}
@@ -2629,7 +2560,6 @@ body.show-quick .qt-car{transform:none;}
 :root body .rrev-box:not(.all) .rrev-extra{display:none;}
 :root body .rrev-more{grid-column:1 / -1;justify-self:start;border:0;background:none;box-shadow:none;color:var(--mu);font-size:13px;padding:10px 2px;height:auto;}
 :root body .rrev-more:hover{color:var(--tx);}
-:root body .rk-box{box-shadow:none;border-color:var(--hair);}
 /* v4 · 내규 답변: 별표 바로가기 */
 :root body .ask-cand-w{display:flex;flex-direction:column;gap:4px;}
 :root body .ask-apxs{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 2px 2px;}
@@ -2663,12 +2593,6 @@ body.show-quick .qt-car{transform:none;}
 .skip-link{position:fixed;left:12px;top:-60px;z-index:2000;background:var(--tx);color:var(--cd);padding:10px 16px;border-radius:var(--radius-ctl);font-weight:600;text-decoration:none;}
 .skip-link:focus{top:12px;}
 :root body :is(.reg-artidx-chip,.onto-chip,.nm-chip){min-height:28px;display:inline-flex;align-items:center;}
-/* v4 · 흔들림(CLS) 줄이기: 랭킹 칸은 내용이 오기 전부터 같은 크기의 빈 틀로 자리를 잡는다 */
-:root body .rk-side[aria-busy="true"]{min-height:223px;}
-.rk-skel{display:flex;flex-direction:column;gap:14px;padding:6px 2px;}
-.rk-skel i{display:block;height:12px;border-radius:6px;background:var(--hair);}
-.rk-skel i:first-child{width:45%;height:16px;margin-bottom:6px;}
-.rk-skel i:nth-child(odd){width:80%;}
 /* v4 · 흔들림(CLS): 첫 화면 목록이 오기 전 자리 — 보이는 내용 없이 화면 높이만, 늦으면(0.6초~) 도는 표시 */
 .res-boot{min-height:100vh;display:flex;justify-content:center;padding-top:48px;}
 .res-boot .spinner{opacity:0;animation:spin .8s linear infinite,resBootIn .2s ease-out .6s forwards;}
@@ -2693,7 +2617,6 @@ body.show-quick .qt-car{transform:none;}
 body.is-searching .search-intro{display:none;}
 :root body .search-row.has-rank{display:block;}
 :root body .search-row.has-rank>.rrev-slot{display:block;margin:32px 0 24px;}
-:root body #stoolRank{display:inline-flex;}
 :root body .scope-hint{display:none;}
 :root body .srow,:root body .spanel .law-opt{max-width:none;}
 :root body .sinput{font-size:16px;min-height:52px;}
@@ -3552,7 +3475,6 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
         <button class="stool lookup-tool policy-hide" id="stoolAdvise" onclick="openLookupTool('advise',{push:true})" title="내규 자문 — 질문에 근거 조문으로 답합니다"><span class="stool-ic" data-icon="qa"></span>내규 자문</button>
         <button class="stool lookup-tool policy-hide" id="stoolTerms" onclick="openLookupTool('terms',{push:true})" title="용어 사전 — 내규의 정의·약칭·동의어"><span class="stool-ic" data-icon="dict"></span>용어 사전</button>
         <button class="stool lookup-tool policy-hide" id="stoolOrg" onclick="openLookupTool('org',{push:true})" title="조직·권한 — 누가·무엇을·언제(위원회·전결·절차)"><span class="stool-ic" data-icon="users"></span>조직·권한</button>
-        <button class="stool" id="stoolRank" onclick="openRegRanking()" title="내규 랭킹 — 많이 열람한 내규 순위(주간·월간·누적)"><span class="stool-ic" data-icon="rank"></span>내규 랭킹</button>
         <button class="stool policy-show" id="stoolForms" onclick="openForms()" title="서식 — 규정 별표·별지 서식 검색·열람"><span class="stool-ic" data-icon="forms"></span>서식</button>
       </div>
     </div>
@@ -4095,7 +4017,6 @@ async function renderInternalDashboard(){
   const rslot=document.getElementById('rrevSlot'); if(rslot){ rslot.innerHTML=_recentRevBoxHtml(items); _hydrateIcons(rslot); }
   _hydrateIcons(res);
   const cnt=document.getElementById('stglIntCnt'); if(cnt) cnt.textContent=total;
-  _rkFillBox();
 }
 // 규정을 RULE_TREE_ORDER 버킷으로 분류(그리드·pill 필터가 동일 기준을 쓰도록)
 function _dashBucket(it){ return RULE_TREE_ORDER.some(g=>g.key===it.category) ? it.category : '기타'; }
@@ -4182,8 +4103,6 @@ async function doSearch(){
   const _mySeq = ++_searchSeq;   // 이 검색의 고유 시퀀스(경쟁 상태 방지)
   try{ if(_searchCtl) _searchCtl.abort(); }catch(e){}
   _searchCtl = (typeof AbortController==='function') ? new AbortController() : null;
-  if((mode==='internal'||mode==='law') && !_pqFromChip) _statsQuery(q);   // 인기 검색어(개인정보 형태는 서버가 거름)
-  _pqFromChip=false;
   clearResults(true);
   _histPush(q);
 
@@ -7388,7 +7307,6 @@ function _cmdkBuild(){
   if(!_POLICY){ act('내규 자문','내규 조회',()=>openLookupTool('advise',{push:true}));
     act('용어 사전','내규 조회',()=>openLookupTool('terms',{push:true}));
     act('조직·권한','내규 조회',()=>openLookupTool('org',{push:true})); }
-  act('내규 랭킹','통계',openRegRanking);
   act('이용 통계 (접속자 수)','통계',openUsageStats);
   act('서식 (별표·별지)','도구',openForms);
   act('즐겨찾기','도구',openFavModal);
@@ -8602,7 +8520,7 @@ if(!SECRETARY_URL){ const _hideSec=()=>{ const e=document.getElementById('smSecr
 function _wpClose(id){ const bg=document.getElementById(id); if(bg && bg.classList.contains('show')){ bg.classList.remove('show'); _modalFocusOut(id); } }
 
 // ══════════════════════════════════════════════════════════════════════════
-// 이용 통계 — 접속자 수 · 내규 랭킹(열람수). 서버 /api/stats/* (저장소 미설정이면 화면에서 숨김)
+// 이용 통계 — 접속자 수. 서버 /api/stats/* (저장소 미설정이면 화면에서 숨김)
 // 방문자 ID 는 브라우저가 만든 무작위 값(localStorage)이며 이름·계정·IP 와 연결하지 않는다.
 // ══════════════════════════════════════════════════════════════════════════
 // 넓은 표 옆으로 밀기 안내: 더 있으면 오른쪽 끝 흐림(.tbl-more) + 표 위 안내 한 줄. 끝까지 밀면 흐림을 뗀다.
@@ -8633,8 +8551,7 @@ if(_POLICY){ document.title='AI내규똑똑 · 규정조회';
     const fb=q('#footBrand'), fs=q('#footSub'); if(fb) fb.textContent='내규똑똑';
     if(fs) fs.textContent='{{ORG_NAME}} 내규 · 국가법령 조회'; }); }
 function _policyBlocked(){ if(!_POLICY) return false; if(typeof _toast==='function') _toast('규정조회 전용 화면에서는 쓸 수 없는 기능입니다.', 2600); return true; }
-const _ST_VID_KEY='koat_vid', _RK_PERIOD_KEY='koat_rk_period';
-const _RK_PERIODS=[['week','주간'],['month','월간'],['all','누적']];
+const _ST_VID_KEY='koat_vid';
 let _stEnabled=null;                          // null: 확인 전 · true: 집계 중 · false: 저장소 미설정
 // 통계용 임의 번호 — 개인을 알아볼 수 없는 무작위 값이고, 달마다 새로 만든다(오래 따라다니는 식별자를 두지 않는다)
 function _stVid(){
@@ -8661,20 +8578,12 @@ function _statsStart(){
   let first=true;                              // 방문수는 탭 세션당 1회
   try{ first=!sessionStorage.getItem('koat_visit'); sessionStorage.setItem('koat_visit','1'); }catch(e){}
   _stPost('/api/stats/visit',{vid:_stVid(), new:first}).then(d=>{
-    if(d&&d.enabled===false){ _stEnabled=false; _rkCollapse(); return; }
+    if(d&&d.enabled===false){ _stEnabled=false; return; }
     _stEnabled=true; _stFootRefresh();
-    const box=document.getElementById('regRankBox'); if(box && (box.hidden || box.hasAttribute('aria-busy'))) _rkFillBox();
   });
   // 접속 유지 신호(현재 접속자) — 화면을 보고 있을 때만 2분마다
   setInterval(()=>{ if(_stEnabled===false || document.visibilityState!=='visible') return;
     _stPost('/api/stats/visit',{vid:_stVid()}); }, 120000);
-}
-const _stRegSeen={};
-function _statsRegView(name){               // 같은 내규를 10분 안에 다시 열면 한 번만 센다
-  if(_stEnabled===false) return;
-  const k=String(name||'').trim(); if(!k) return;
-  const now=Date.now(); if(_stRegSeen[k] && now-_stRegSeen[k]<600000) return;
-  _stRegSeen[k]=now; _stPost('/api/stats/reg',{name:k});
 }
 const _stNum=n=>(Number(n)||0).toLocaleString('ko-KR');
 async function _stFootRefresh(){
@@ -8684,88 +8593,6 @@ async function _stFootRefresh(){
   el.innerHTML=`<span><span class="ql-ic">${_icon('users')}</span>오늘 방문자 <b>${_stNum(d.today.uv)}</b>명</span><span>현재 접속 <b>${_stNum(d.online)}</b>명</span>`+
     `<span>누적 방문자 <b>${_stNum(d.total.uv)}</b>명</span><button class="st-foot-btn" onclick="openUsageStats()">${_icon('stats')} 이용 통계</button>`;
   el.hidden=false;
-}
-// ── 내규 랭킹 ──
-function _rkPeriod(){ let p='week'; try{ p=localStorage.getItem(_RK_PERIOD_KEY)||'week'; }catch(e){} return _RK_PERIODS.some(x=>x[0]===p)?p:'week'; }
-function _rkSeg(cur, fn){
-  return `<div class="rk-seg" role="tablist" aria-label="집계 기간">`+_RK_PERIODS.map(([k,l])=>
-    `<button role="tab" aria-selected="${k===cur}" class="${k===cur?'on':''}" onclick="${fn}('${k}')">${l}</button>`).join('')+`</div>`;
-}
-function _rkRows(items, n, bars){
-  const max=Math.max(1,...items.map(x=>x.views));
-  return items.slice(0,n).map((x,i)=>`<li class="rk-row"><span class="rk-no${i<3?' top':''}">${i+1}</span>`+
-    `<button class="rk-name" onclick="_rkOpen('${argAttr(x.title)}')" title="${escAttr(x.title)} — 전문 보기">${escHtml(x.title)}</button>`+
-    (bars?`<span class="rk-bar" aria-hidden="true"><i style="width:${Math.max(3,Math.round(x.views/max*100))}%"></i></span>`:'')+
-    `<span class="rk-v">${_stNum(x.views)}회</span></li>`).join('');
-}
-function _rkOpen(name){ _wpClose('rankModal'); wsOpen(name,'internal'); }
-// 랭킹 칸은 처음부터 자리를 잡아 둔다(늦게 나타나며 화면 전체가 밀리던 흔들림 방지) — 통계가 꺼졌거나
-// 보여 줄 것이 없을 때만 접는다
-function _rkCollapse(){
-  const box=document.getElementById('regRankBox'), row=document.getElementById('searchRow');
-  if(box){ box.hidden=true; box.innerHTML=''; box.removeAttribute('aria-busy'); }
-  if(row) row.classList.remove('has-rank');
-}
-setTimeout(()=>{ const b=document.getElementById('regRankBox'); if(b && b.hasAttribute('aria-busy')) _rkCollapse(); }, 10000);   // 응답이 끝내 없으면
-async function _rkFillBox(period){
-  const box=document.getElementById('regRankBox'); if(!box) return;
-  if(_stEnabled===false){ if(box.hasAttribute('aria-busy')) _rkCollapse(); return; }
-  period=period||_rkPeriod(); try{ localStorage.setItem(_RK_PERIOD_KEY,period); }catch(e){}
-  const d=await _stGet('/api/stats/ranking?period='+period+'&limit=7');
-  const row=document.getElementById('searchRow');
-  if(!d || !d.enabled){ _rkCollapse(); return; }
-  const items=d.items||[];
-  if(!items.length && !d.error){
-    // 랭킹도 인기 검색어도 비었으면 오른쪽 칸을 비워 두지 않는다(검색 영역이 넓게)
-    const q=await _stGet('/api/stats/queries?limit=10');
-    if(!((q&&q.enabled&&q.items)||[]).length){ _rkCollapse(); return; }
-  }
-  box.innerHTML=`<div class="rk-h"><span class="rk-t"><span class="rk-t-ic" data-icon="rank"></span>내규 랭킹 <span class="rk-sub">많이 열어 본 내규</span></span>`+
-    _rkSeg(period,'_rkFillBox')+`<button class="rk-more" onclick="openRegRanking()">전체 순위</button></div>`+
-    (items.length?`<ol class="rk-list">${_rkRows(items,7,false)}</ol>`
-      :`<div class="rk-empty">${d.error?escHtml(d.error):'아직 열람 기록이 없습니다.'}</div>`);
-  box.insertAdjacentHTML('beforeend','<div class="pq" id="popQ"></div>'); _pqFill();
-  _hydrateIcons(box); box.hidden=false; box.removeAttribute('aria-busy'); if(row) row.classList.add('has-rank');
-}
-async function openRegRanking(period){
-  period=period||_rkPeriod(); try{ localStorage.setItem(_RK_PERIOD_KEY,period); }catch(e){}
-  const body=_wpModal('rankModal','내규 랭킹','<div class="assist-loading"><div class="spinner"></div><span>순위를 불러오는 중…</span></div>',true);
-  const d=await _stGetFresh('/api/stats/ranking?period='+period+'&limit=20');
-  const b=document.getElementById('rankModal_b'); if(!b) return;
-  if(!d || !d.enabled){ b.innerHTML=_stOffHtml(); return; }
-  const items=d.items||[];
-  const lab={week:'최근 7일',month:'이번 달',all:'집계 시작 이후'}[period];
-  b.innerHTML=`<div class="rk-mhead">${_rkSeg(period,'openRegRanking')}<span class="rk-sub">${lab} · 내규 전문 열람 기준(같은 사람이 10분 안에 다시 연 것은 1회) · 누가 열람했는지는 저장하지 않습니다</span></div>`+
-    (items.length?`<ol class="rk-list rk-full">${_rkRows(items,20,true)}</ol>`
-      :`<div class="rk-empty">${d.error?escHtml(d.error):'아직 집계된 열람 기록이 없습니다.'}</div>`);
-  b.insertAdjacentHTML('beforeend', '<div class="pq" id="popQ"></div>'); _pqFill();
-  if(body) _rkFillBox(period);
-}
-
-// ── 인기 검색어(최근 7일) — 검색어만 집계, 서로 다른 2명 이상이 찾은 말만 노출(서버에서 개인정보 형태 차단)
-let _pqFromChip=false; const _pqSent={};
-function _statsQuery(q){
-  if(_stEnabled===false) return;
-  const k=String(q||'').trim(); if(!k || k.length>30) return;
-  const now=Date.now(); if(_pqSent[k] && now-_pqSent[k]<600000) return;   // 같은 말은 10분에 1회
-  _pqSent[k]=now; _stPost('/api/stats/query',{vid:_stVid(), q:k});
-}
-function _pqRun(term){
-  _pqFromChip=true;                    // 칩 클릭은 다시 세지 않는다(쏠림 방지)
-  if(mode!=='internal' && mode!=='law') setMode('internal');
-  quick(term);
-}
-async function _pqFill(){
-  const el=document.getElementById('popQ'); if(!el) return;
-  const d=await _stGet('/api/stats/queries?limit=10');
-  if(!document.getElementById('popQ')) return;
-  const items=(d&&d.enabled&&d.items)||[];
-  el.innerHTML=`<div class="pq-h"><span class="pq-h-ic" data-icon="flame"></span>인기 검색어 <span class="rk-sub">최근 7일</span></div>`+
-    (items.length?`<div class="pq-list">`+items.map((x,i)=>`<button class="pq-chip" onclick="_pqRun('${argAttr(x.q)}')" title="${escAttr(x.q)} — ${_stNum(x.count)}회 검색">`+
-        `<span class="pq-no">${i+1}</span>${escHtml(x.q)}</button>`).join('')+`</div>`
-      :'');
-  if(!items.length){ el.remove(); return; }       // 비었으면 안내 문구 대신 칸을 없앤다
-  _hydrateIcons(el);
 }
 // ── 이용 통계(접속자 수) ──
 function _stOffHtml(){
@@ -8967,7 +8794,7 @@ async function openUsageStats(){
     _stChart(days)+
     `<details class="st-table"><summary>표로 보기</summary><table><thead><tr><th>날짜</th><th>방문자</th><th>방문</th></tr></thead><tbody>${rows}</tbody></table></details>`+
     `<div class="wp-note" style="margin-top:12px">방문자: 하루 동안 접속한 서로 다른 브라우저 수 · 방문: 새 탭(세션)으로 접속한 횟수 · 현재 접속: 최근 5분 안에 화면을 보고 있던 사람 수. `+
-    `이름·계정·IP는 저장하지 않습니다. <button class="wp-btn sm" onclick="_wpClose('usageModal');openRegRanking()">내규 랭킹</button></div>`;
+    `이름·계정·IP는 저장하지 않습니다.</div>`;
   _stBindTips(b);
 }
 
@@ -10415,7 +10242,6 @@ async function wsOpen(name, docType, url, org, type, q){
     if(el){ _wsReveal(el); _wsFlash(el); }
     return;
   }
-  if(docType==='internal') _statsRegView(name);   // 내규 랭킹(열람수)
   const id=++_wsId;
   const pane={id,name,docType,url:url||'',org:org||'',type:type||'',loading:true,minimized:false,flex:1,
               error:'',arts:null,text:null,structured:null,abbrevMap:{},
