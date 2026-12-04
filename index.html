@@ -8414,7 +8414,7 @@ async function _orgPrepare(id, name, retryFailed){
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ if(d.ready){ _orgMarkDone(o.id); setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
+      if(d.done){ if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
       else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창

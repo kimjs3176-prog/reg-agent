@@ -1328,9 +1328,12 @@ def _agent_fresh(oid: str) -> dict:
     d = org_dir(oid)
     name = ((_read_json(os.path.join(d, "list.json")) or {}).get("org") or {}).get("name") or oid
     v = _agent_empty()
+    inf = infer_org(d, name)
     v["ra"].update({"MCP_ONLY": False, "_EXTERNAL_REGS": set(), "_HEALTH_STORE": health_store(oid),
                     "ORG": reg_agent._OrgView(reg_agent._check_org({**copy.deepcopy(reg_agent._ORG_DEFAULT),
-                                                                    "org_name": name, "org_short": name, **infer_org(d, name)}))})
+                                                                    "org_name": name, "org_short": name, **inf,
+                                                                    # 내규 관리 규정을 못 찾은 기관 — 화면이 「내규관리규칙」을 지어내지 않게
+                                                                    "rules_known": "rules_name" in inf}))})
     v["rc"].update({"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")})
     v["api"].update({"REG_DIR": os.path.join(d, "regulations"), "_VEC_BIN": os.path.join(d, "no_vectors.bin"),
                      "_VEC_META": os.path.join(d, "no_vectors.json")})
