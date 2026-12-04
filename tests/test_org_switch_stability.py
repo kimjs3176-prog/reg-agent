@@ -106,3 +106,34 @@ def test_agent_engine_org_switch_guards():
     assert "if(!st.length||!raHasProc())" in js and "if(!raHasProc()&&lv==='reg')" in js
     html = (ROOT / "index.html").read_text(encoding="utf-8-sig")
     assert "if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000);" in html
+
+
+def test_agent_examples_from_picked_org(ng, ready_org):  # noqa: F811
+    """예시 문장: 고른 기관은 그 기관 내규로 만들고(다른 기관 내규명을 쓰지 않음), 저장소 내규 기관은 화면의 손본 예시를 쓴다."""
+    ex = ready_org.get("/agent/api/regagent/config").get_json()["examples"]
+    titles = {"보수규정", "재무회계규정"}
+    amend = [t for k, t in ex if k == "개정"]
+    assert amend and all(any(t.startswith(r) for r in titles) for t in amend)
+    assert not any("여비규정" in t or "기획운영본부" in t for _, t in ex)
+    assert ng.app.test_client().get("/agent/api/regagent/config", headers={"X-Org": "-"}).get_json()["examples"] == []
+
+
+def test_org_examples_value_and_josa():
+    import reg_agent as ra
+    assert ra._euro("15일") == "로" and ra._euro("3년") == "으로" and ra._euro("2회") == "로" and ra._euro("행정안전부") == "로"
+    regs = [{"slug": "x", "title": "복무규정", "articles": [
+        {"no": "1", "title": "목적", "body": "이 규정은 복무에 관한 사항을 정한다.", "deleted": False},
+        {"no": "12", "title": "연차휴가", "body": "연차휴가는 연 15일로 한다. 행정자치부 지침을 따른다.", "deleted": False}]}]
+    ra._ex_cache.clear()
+    ex = dict((k, t) for k, t in reversed(ra.org_examples(regs)))
+    assert ex["개정"] == "복무규정 제12조의 연차휴가를 22일로 늘려줘"
+    assert ex["일괄 정비"] == "행정자치부를 행정안전부로 모든 내규에서 바꿔줘"
+    assert ex["자문"] == "복무규정에서 연차휴가는 어떻게 정해져 있나요?"
+    ra._ex_cache.clear()
+
+
+def test_agent_screen_uses_org_examples():
+    js = (ROOT / "assets" / "reg_agent.js").read_text(encoding="utf-8")
+    assert "raAgEx().forEach(" in js and "RA_AG_EX.forEach(" not in js
+    assert "예) ${_a(raAgEx1())}" in js and "raAgentEx('${_a(raAgEx1())}')" in js
+    assert "여비규정 제15조의 일비를 3만원으로 올려줘'),80)" not in js

@@ -3006,10 +3006,89 @@ def law_ready() -> bool:
     return bool(f()) if f else True
 
 
+# ── 에이전트 예시 문장 — 화면에서 고른 기관(ALIO)은 그 기관 내규에서 뽑는다(저장소 내규 기관은 화면의 손본 예시 그대로) ──
+_EX_STALE = [("행정자치부", "행정안전부"), ("안전행정부", "행정안전부"), ("미래창조과학부", "과학기술정보통신부"),
+             ("지식경제부", "산업통상자원부"), ("농림수산식품부", "농림축산식품부"), ("국토해양부", "국토교통부"),
+             ("교육과학기술부", "교육부"), ("기획예산처", "기획재정부"),
+             ("재정경제부", "기획재정부"), ("노동부", "고용노동부"), ("보건복지가족부", "보건복지부")]
+_EX_GENERIC = re.compile(r"^(?:일수|금액|기간|한도|횟수|시간|비율|기준|이상|이하|미만|초과|이내|매월|매년|연간|현행|다음|해당|각|그|이|위|동|본|"
+                         r"경우|때|날|후|전|부터|까지|최대|최소|연|월|기한|제출|통보|공고|시행)$")
+_EX_VAL = re.compile(r"(?<![가-힣])([가-힣]{2,8})(?:은|는|을|를|의)\s+(?:연\s*|월\s*|매년\s*|최대\s*)?(\d{1,3})\s*(일|개월|년|시간|회)")
+_EX_LAW = re.compile(r"「([^」]{2,40}법)」\s*제\s*(\d+)\s*조(?!의)")
+_ex_cache: dict = {}
+
+
+def _euro(w: str) -> str:
+    """‘으로/로’ — 받침이 없거나 ㄹ 받침이면 ‘로’(“15일로”·“3년으로”)."""
+    c = (w or " ")[-1]
+    if "가" <= c <= "힣":
+        jong = (ord(c) - 0xAC00) % 28
+        return "으로" if jong and jong != 8 else "로"
+    return "로"
+
+
+def _ex_word(w: str, pair=("을", "를")) -> str:
+    return w + _josa(w, pair)
+
+
+def org_examples(regs: list) -> list:
+    """[(종류, 예시 문장)] — 그 기관 내규에 실제로 있는 내규명·조문·값·인용 법령으로 만든다. 찾지 못한 종류는 뺀다."""
+    key = (ORG.get("org_name"), len(regs), regs[0]["slug"] if regs else "")
+    if key in _ex_cache:
+        return _ex_cache[key]
+    out, live = [], [r for r in regs if r.get("articles")]
+    cands = []
+    for r in live:
+        for a in r["articles"]:
+            if a.get("deleted") in (True, "True"):
+                continue
+            body = a.get("body") or ""
+            for m in _EX_VAL.finditer(body):
+                k, n, u = m.group(1), int(m.group(2)), m.group(3)
+                t = re.sub(r"\s+", "", a.get("title") or "")
+                if (_EX_GENERIC.match(k) or re.search(r"(하|되|있|없|지|기|한|된|함|됨|등)$", k) or body.count(k) != 1
+                        or not 1 <= n <= 365 or k not in t):      # 조 제목에 있는 낱말(“연차휴가” 조의 “연차휴가는 15일”)만
+                    continue
+                score = (0 if re.search(r"(복무|여비|보수|인사|휴가|취업|근무|급여)", r["title"]) else 1,
+                         0 if u in ("일", "회") else 1, r["title"], art_key(a["no"]))
+                cands.append((score, (r, a, k, n, u)))
+    val = min(cands, key=lambda x: x[0])[1] if cands else None
+    if val:
+        r, a, k, n, u = val
+        new = n + max(1, n // 2)
+        out.append(["개정", f"{r['title']} {art_label(a['no'])}의 {_ex_word(k)} {new}{u}{_euro(u)} 늘려줘"])
+    pick = val[0] if val else (max(live, key=lambda x: len(x["articles"])) if live else None)
+    if pick:
+        tit = next((a["title"] for a in pick["articles"] if a.get("title") and a.get("deleted") not in (True, "True")
+                    and not re.search(r"(목적|정의|적용\s*범위)$", a["title"])), "")
+        if tit:
+            out.append(["개정", f"{pick['title']}의 {tit} 조항을 현실에 맞게 고치고 싶어"])
+    titles = " ".join(r["title"] for r in regs)
+    out.append(["제정", next(t for t in ("업무용 드론 운영지침을 새로 만들어줘", "재택근무 운영지침을 새로 만들어줘",
+                                       "생성형 AI 활용지침을 새로 만들어줘") if t.split()[1 if t.startswith("업무용") else 0][:2] not in titles)])
+    text = "\n".join(a.get("body") or "" for r in live for a in r["articles"])
+    old = next(((o, n) for o, n in _EX_STALE if o != n and re.search(r"(?<![가-힣])" + o, text)), None)
+    if old:
+        out.append(["일괄 정비", f"{_ex_word(old[0])} {old[1]}{_euro(old[1])} 모든 {ORG['reg_word']}에서 바꿔줘"])
+    cites: dict = {}
+    for m in _EX_LAW.finditer(text):
+        cites[(m.group(1), m.group(2))] = cites.get((m.group(1), m.group(2)), 0) + 1
+    if cites:
+        (law, no), _ = max(cites.items(), key=lambda x: x[1])
+        out.append(["상위법", f"「{law}」 제{no}조가 개정됐어"])
+    out.append(["다른 기관", "다른 기관은 재택근무를 어떻게 규정했어?"])
+    if val:
+        out.append(["자문", f"{val[0]['title']}에서 {val[2]}{_josa(val[2], ('은', '는'))} 어떻게 정해져 있나요?"])
+    _ex_cache.clear()
+    _ex_cache[key] = out
+    return out
+
+
 @bp.route("/api/regagent/config")
 def ra_config():
     regs = all_regs()
     return jsonify({"success": True, "org": _deep_fmt(ORG), "reg_count": len(regs), "mcp_only": MCP_ONLY,
+                    "examples": org_examples(regs) if ORG.get("auto_examples") else [],
                     "semantic": bool(_CTX.get("vec_ready") and _CTX["vec_ready"]()), "ledger": ledger_enabled(),
                     "law": law_ready(),
                     "compat": {"ready": bool(_CTX.get("compat_ready") and _CTX["compat_ready"]()),

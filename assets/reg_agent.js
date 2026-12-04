@@ -105,7 +105,7 @@ const RA_PAGE={
 // 기관 프로필(org_config.json) — 기관명·기관장·내규관리 규칙·절차·심의기준. 서버 /api/regagent/config
 let RA_ORG=null;
 async function raLoadOrg(){
-  try{ const d=await raGet('/api/regagent/config'); if(d&&d.org){ RA_ORG=d.org; RA_ORG._count=d.reg_count; RA_ORG._ledger=!!d.ledger; RA_ORG._law=d.law!==false; RA_ORG._compat=!!(d.compat&&d.compat.ready); } }catch(e){}
+  try{ const d=await raGet('/api/regagent/config'); if(d&&d.org){ RA_ORG=d.org; RA_ORG._count=d.reg_count; RA_ORG._ledger=!!d.ledger; RA_ORG._law=d.law!==false; RA_ORG._compat=!!(d.compat&&d.compat.ready); RA_ORG._ex=Array.isArray(d.examples)?d.examples.filter(x=>Array.isArray(x)&&x.length===2):[]; } }catch(e){}
   if(!RA_ORG) RA_ORG={org_name:'○○기관',org_short:'기관',head:'기관장',deputy:'부기관장',reg_word:'내규',rules_name:'내규관리규칙',email_domain:'example.or.kr',notice_days:20,staff_days:7,rules_summary:[],review_criteria:[],procedure:{questions:[],steps:[]}};
   const sub=document.getElementById('orgSub'); if(sub){ sub.textContent=RA_ORG.org_name; sub.title=`${RA_ORG.org_name} ${RA_ORG.reg_word} 제정·개정 실무 지원`; }
   document.title=`규정 제·개정 에이전트 · ${RA_ORG.org_short}`;
@@ -975,7 +975,7 @@ function raAmendView(){
     ?`<label class="ra-f"><span>${_e(RA_ORG.reg_word)}명</span><input class="ra-in" id="raPasteTitle" value="${_e(A.title)}" placeholder="예) ○○ 운영규칙" oninput="raSet('amend.title',this.value)"></label>`+
       `<label class="ra-f"><span>현행 원문 ${raTip(`“제1조(목적) …” 형식 그대로 붙여 넣으세요. 등록되지 않은 ${RA_ORG.reg_word}나 다른 기관 규정도 됩니다.`)}</span><textarea class="ra-ta mono" id="raPasteText" rows="8" oninput="raSet('amend.pasteText',this.value)">${_e(A.pasteText)}</textarea></label>`+
       `<div class="ra-row"><button class="svc-btn" onclick="raPasteLoad()">조문 읽기</button></div><div id="raArts">${A.pasted?raArtsView():''}</div>`
-    :`<div class="ra-row"><input id="raRegIn" class="ra-in" list="raRegList" aria-label="개정할 ${_e(RA_ORG.reg_word)}명" style="max-width:340px" placeholder="${_e(RA_ORG.reg_word)}명 (예: 여비규정)" value="${_e(A.title)}" onkeydown="if(event.key==='Enter')raPickReg()"><datalist id="raRegList"></datalist>`+
+    :`<div class="ra-row"><input id="raRegIn" class="ra-in" list="raRegList" aria-label="개정할 ${_e(RA_ORG.reg_word)}명" style="max-width:340px" placeholder="${_e(RA_ORG.reg_word)}명 (예: ${_e(raExReg())})" value="${_e(A.title)}" onkeydown="if(event.key==='Enter')raPickReg()"><datalist id="raRegList"></datalist>`+
       `<button class="svc-btn" onclick="raPickReg()">불러오기</button>${A.slug?`<a class="ra-link" href="${raRegUrl(A.slug)}" target="_blank" rel="noopener">원문</a>`:''}</div><div id="raArts">${raArtsView()}</div>`);
   const vn=A.valNote?`<div class="ra-note ra-note-i">${raIc('check')}<span>${_e(A.valNote)}</span><button class="ra-x" aria-label="닫기" onclick="RA.amend.valNote='';_raSave();raRerender('amend')">${raIc('x')}</button></div>`:'';
   const has=A.changes.length||raArr(A.appx).length, fold=has&&!A.toolsOpen;
@@ -3289,17 +3289,21 @@ const RA_AG_EX=[
   ['다른 기관','다른 기관은 재택근무를 어떻게 규정했어?'],
   ['자문','국내 출장 숙박비 상한액은 얼마인가요?'],
 ];
+// 예시 — 화면에서 고른 기관은 서버가 그 기관 내규로 만든 예시(/api/regagent/config examples), 없으면 위 손본 예시
+function raAgEx(){ return RA_ORG&&raArr(RA_ORG._ex).length?RA_ORG._ex:RA_AG_EX; }
+function raExReg(){ const m=raAgEx1().match(/^(.+?)(?:\s+제\s*\d|의\s)/); return m?m[1].trim():'여비규정'; }   // 예시에 쓴 내규명
+function raAgEx1(){ const e=raAgEx(); return (e.find(x=>x[0]==='개정')||e[0]||['',''])[1]; }
 const RA_MODE_L={amend:'개정',enact:'제정',bulk:'일괄 정비',upper:'상위법 영향',compare:'다른 기관 사례',advise:'내규 자문'};
 function raAgentView(){
   const G=RA.agent;
   const mic={'개정':'amend','제정':'enact','일괄 정비':'bulk','상위법':'upper','다른 기관':'search','자문':'advise'};
   const exb=([k,t])=>`<button class="ra-ag-ex" onclick="raAgentEx('${_a(t)}')"><span class="ra-ag-ex-k">${raIc(mic[k]||'spark')}${_e(k)}</span><span class="ra-ag-ex-t">${_e(t)}</span></button>`;
-  const seen=new Set(), main=[], rest=[]; RA_AG_EX.forEach(x=>{ (seen.has(x[0])||main.length>=4?rest:main).push(x); seen.add(x[0]); });   // 종류마다 하나씩 넷만
+  const seen=new Set(), main=[], rest=[]; raAgEx().forEach(x=>{ (seen.has(x[0])||main.length>=4?rest:main).push(x); seen.add(x[0]); });   // 종류마다 하나씩 넷만
   const ex=main.map(exb).join('')+(rest.length?(RA.ui&&RA.ui.exMore?rest.map(exb).join(''):`<button class="ra-ag-ex ra-ag-more" onclick="RA.ui=RA.ui||{};RA.ui.exMore=true;_raSave();raRerender('agent')"><span class="ra-ag-ex-k">${raIc('spark')}더 보기</span><span class="ra-ag-ex-t">예시 ${rest.length}개 더 보기</span></button>`):'');
   const tip=`요청을 제정·개정·일괄 정비·상위법 영향 중 하나로 판단하고, 대상 ${RA_ORG.reg_word}와 조문을 찾아 초안 → 인용 영향 → 점검 → 심의 사전검토 → 절차 판단 → 문서 세트까지 이어서 수행합니다. `+(raHasAi()?'AI가 계획과 초안을 씁니다.':'AI 키가 없으면 규칙 기반으로 계획하고, 조문 문장은 결과 화면에서 직접 고칩니다.')+' (Ctrl+Enter로 실행)';
   return `<div class="ra-wide">`+raIntroView()+
     `<section class="ra-ag-hero"><div class="ra-ag-label"><label for="raAgIn">${_e(RA_ORG.reg_word)} 작업을 한 문장으로 지시하세요</label>${raTip(tip)}</div>`+
-    `<div class="ra-ag-box"><textarea id="raAgIn" class="ra-ag-in" rows="2" placeholder="예) 여비규정 제15조의 일비를 3만원으로 올려줘" oninput="raSet('agent.req',this.value)" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();raAgentRun();}">${_e(G.req)}</textarea>`+
+    `<div class="ra-ag-box"><textarea id="raAgIn" class="ra-ag-in" rows="2" placeholder="예) ${_a(raAgEx1())}" oninput="raSet('agent.req',this.value)" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();raAgentRun();}">${_e(G.req)}</textarea>`+
     `<button class="svc-btn yes ra-ag-go" onclick="raAgentRun()" ${G.running?'disabled':''}>${raIc('spark')}${G.running?'진행 중…':'에이전트 실행'}</button></div>`+
     `<div class="ra-ag-exs">${ex}</div>${raAiKeyNote('AI 키가 없으면 규칙 기반으로 계획하고 조문 문장은 직접 고칩니다. 키를 넣으면 AI가 계획·초안·검토의견을 씁니다.')}</section>`+
     `<div id="raAgOut" aria-live="polite">${raAgentOut()}</div></div>`;
@@ -3310,7 +3314,7 @@ function raIntroCards(inDialog){
   const card=(n,ic,t,d,acts)=>`<div class="ra-intro-c"><div class="ra-intro-h"><span class="ra-intro-n" aria-hidden="true">${n}</span>${raIc(ic)}<b>${t}</b></div><p>${d}</p><div class="ra-row">${acts}</div></div>`;
   return `<div class="ra-intro-g">`+
     card(1,'spark','한 문장으로 맡기기',`하고 싶은 일을 적으면 대상 ${_e(RA_ORG.reg_word)} 찾기부터 수정안·점검·문서까지 이어서 합니다. 끝나면 결과를 확인하고 고치기만 하면 됩니다.`,
-      `<button class="svc-btn sm yes" onclick="${go("raTab('agent');setTimeout(()=>raAgentEx('여비규정 제15조의 일비를 3만원으로 올려줘'),80)")}">예시로 해 보기</button>`)+
+      `<button class="svc-btn sm yes" onclick="${go(`raTab('agent');setTimeout(()=>raAgentEx('${_a(raAgEx1())}'),80)`)}">예시로 해 보기</button>`)+
     card(2,'health','우리 내규 상태 보기',`기관 ${_e(RA_ORG.reg_word)} 전체에서 없는 조문 인용·옛 명칭·오래된 개정을 찾아 점수로 보여 주고, 고칠 곳에서 바로 개정을 시작합니다.`,
       `<button class="svc-btn sm" onclick="${go("raTab('health')")}">건강검진 열기</button>`)+
     card(3,'amend','단계별로 직접 하기','개정은 대상 고르기 → 고치기 → 확인·검토 → 문서 받기, 제정은 기본 정보 → 참고 자료 → 조문 초안 순서로 화면이 안내합니다.',
@@ -4158,7 +4162,7 @@ function raAdviseView(){
   const ex=RA_ADV_EX.map(t=>`<button class="ra-chip btn" onclick="raAdvEx('${_a(t)}')">${_e(t)}</button>`).join('');
   const form=`<label class="ra-f"><span>질의 내용 ${raTip('상황과 궁금한 점을 한두 문장으로 적으세요. 내규 조문에서 근거를 찾아 답합니다. (Ctrl+Enter로 실행)')}</span>`+
     `<textarea id="raAdvQ" class="ra-ta" rows="3" maxlength="1000" placeholder="예) 출장 중 숙박비가 상한액을 넘으면 얼마까지 더 받을 수 있나요?" oninput="raSet('advise.q',this.value)" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();raAdvRun();}">${_e(V.q)}</textarea></label>`+
-    `<div class="ra-grid2"><label class="ra-f"><span>대상 ${_e(RA_ORG.reg_word)}(선택) ${raTip('비워 두면 모든 '+RA_ORG.reg_word+'에서 찾습니다.')}</span>${raIn('advise.scope',V.scope,'예) 여비규정','list="raRegList"')}<datalist id="raRegList"></datalist></label><div></div></div>`+
+    `<div class="ra-grid2"><label class="ra-f"><span>대상 ${_e(RA_ORG.reg_word)}(선택) ${raTip('비워 두면 모든 '+RA_ORG.reg_word+'에서 찾습니다.')}</span>${raIn('advise.scope',V.scope,'예) '+raExReg(),'list="raRegList"')}<datalist id="raRegList"></datalist></label><div></div></div>`+
     `<div class="ra-row"><button class="svc-btn yes" onclick="raAdvRun()">${raIc('advise')}자문 받기</button>`+
     (V.thread.length?`<button class="svc-btn ghost" onclick="raAdvNew()">새 질의</button><span class="ra-hint">이어서 물으면 앞 질의를 참고합니다(${V.thread.length}건)</span>`:'')+
     `<span class="ra-hint">${raHasAi()?'AI가 근거 조문만으로 회신을 씁니다.':''}</span></div>`+raAiKeyNote('AI 키가 없으면 관련 조문과 해당 문장만 안내합니다. 키를 넣으면 결론·조건·유의사항까지 회신합니다.')+
