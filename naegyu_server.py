@@ -6617,6 +6617,12 @@ _STATS_RATE_LOCK = threading.Lock()
 _STATS_ONLINE_MEM: dict = {}                # 파일 저장소의 '현재 접속'(방문자 해시 → 마지막 신호 시각) — 메모리에만
 _STATS_UV_CAP = 5000                        # 파일 저장소에 남기는 방문자 해시 목록 상한(오늘·누적 각각)
 _stats_cache: dict = {}
+STATS_NS = ""                               # 내규 랭킹·인기 검색어 칸 — 고른 기관 화면이면 'o:<기관코드>:'(naegyu_orgs 가 요청 동안 바꿔 끼움)
+
+
+def _st_file_key(base: str) -> str:
+    """파일 저장소에서 기관별 칸 이름(기본 기관은 예전 이름 그대로)."""
+    return base + ("@" + STATS_NS if STATS_NS else "")
 
 
 def _stats_backend() -> str:
@@ -6791,14 +6797,15 @@ def _stats_record_reg(title: str) -> None:
     month = day[:7]
     be = _stats_backend()
     if be == "redis":
-        _redis([["ZINCRBY", f"st:reg:d:{day}", "1", title], ["EXPIRE", f"st:reg:d:{day}", str(40 * 86400)],
-                ["ZINCRBY", f"st:reg:m:{month}", "1", title], ["EXPIRE", f"st:reg:m:{month}", str(_STATS_DAY_TTL)],
-                ["ZINCRBY", "st:reg:all", "1", title]])
+        ns = STATS_NS
+        _redis([["ZINCRBY", f"st:{ns}reg:d:{day}", "1", title], ["EXPIRE", f"st:{ns}reg:d:{day}", str(40 * 86400)],
+                ["ZINCRBY", f"st:{ns}reg:m:{month}", "1", title], ["EXPIRE", f"st:{ns}reg:m:{month}", str(_STATS_DAY_TTL)],
+                ["ZINCRBY", f"st:{ns}reg:all", "1", title]])
     elif be == "file":
         with _STATS_LOCK:
             d = _stats_file_load()
             for k in (f"d:{day}", f"m:{month}", "all"):
-                z = d.setdefault("reg", {}).setdefault(k, {})
+                z = d.setdefault(_st_file_key("reg"), {}).setdefault(k, {})
                 z[title] = z.get(title, 0) + 1
             _stats_file_save(d)
 
@@ -6814,17 +6821,18 @@ def _stats_rank(period: str, limit: int) -> list:
     be = _stats_backend()
     days = [_stats_day(i) for i in range(7)]
     agg: dict = {}
+    ns = STATS_NS
     if be == "redis":
         if period == "week":
-            res = _redis([["ZRANGE", f"st:reg:d:{d}", "0", "-1", "WITHSCORES"] for d in days])
+            res = _redis([["ZRANGE", f"st:{ns}reg:d:{d}", "0", "-1", "WITHSCORES"] for d in days])
             for flat in res:
                 for m, sc in _zpairs(flat):
                     agg[m] = agg.get(m, 0) + sc
         else:
-            key = "st:reg:all" if period == "all" else f"st:reg:m:{_stats_day()[:7]}"
+            key = f"st:{ns}reg:all" if period == "all" else f"st:{ns}reg:m:{_stats_day()[:7]}"
             agg = dict(_zpairs(_redis([["ZREVRANGE", key, "0", str(limit - 1), "WITHSCORES"]])[0]))
     elif be == "file":
-        reg = _stats_file_load().get("reg", {})
+        reg = _stats_file_load().get(_st_file_key("reg"), {})
         if period == "week":
             for d in days:
                 for m, sc in reg.get(f"d:{d}", {}).items():
@@ -7211,21 +7219,23 @@ def _query_safe(q: str) -> str:
 def _stats_record_query(q: str, vid: str) -> None:
     day = _stats_day()
     be = _stats_backend()
+    ns = STATS_NS
     if be == "redis":
-        _redis([["ZINCRBY", f"st:q:d:{day}", "1", q], ["EXPIRE", f"st:q:d:{day}", str(9 * 86400)],
-                ["PFADD", f"st:qv:d:{day}:{q}", vid], ["EXPIRE", f"st:qv:d:{day}:{q}", str(9 * 86400)]])
+        _redis([["ZINCRBY", f"st:{ns}q:d:{day}", "1", q], ["EXPIRE", f"st:{ns}q:d:{day}", str(9 * 86400)],
+                ["PFADD", f"st:{ns}qv:d:{day}:{q}", vid], ["EXPIRE", f"st:{ns}qv:d:{day}:{q}", str(9 * 86400)]])
     elif be == "file":
         import hashlib
         hv = hashlib.sha256(vid.encode()).hexdigest()[:10]   # 로컬 파일은 해시만(HLL 대체)
         with _STATS_LOCK:
             d = _stats_file_load()
-            z = d.setdefault("q", {}).setdefault(day, {})
+            qk = _st_file_key("q")
+            z = d.setdefault(qk, {}).setdefault(day, {})
             ent = z.setdefault(q, {"n": 0, "v": []})
             ent["n"] += 1
             if hv not in ent["v"]:
                 ent["v"].append(hv)
-            for old in [k for k in d["q"] if k < _stats_day(9)]:
-                d["q"].pop(old, None)
+            for old in [k for k in d[qk] if k < _stats_day(9)]:
+                d[qk].pop(old, None)
             _stats_file_save(d)
 
 
@@ -7233,17 +7243,18 @@ def _stats_top_queries(limit: int) -> list:
     days = [_stats_day(i) for i in range(7)]
     be = _stats_backend()
     agg: dict = {}
+    ns = STATS_NS
     if be == "redis":
-        for flat in _redis([["ZRANGE", f"st:q:d:{d}", "0", "-1", "WITHSCORES"] for d in days]):
+        for flat in _redis([["ZRANGE", f"st:{ns}q:d:{d}", "0", "-1", "WITHSCORES"] for d in days]):
             for m, sc in _zpairs(flat):
                 agg[m] = agg.get(m, 0) + sc
         cand = sorted(agg.items(), key=lambda x: (-x[1], x[0]))[:40]
         if not cand:
             return []
-        users = _redis([["PFCOUNT", *[f"st:qv:d:{d}:{m}" for d in days]] for m, _ in cand])
+        users = _redis([["PFCOUNT", *[f"st:{ns}qv:d:{d}:{m}" for d in days]] for m, _ in cand])
         rows = [(m, n, int(u or 0)) for (m, n), u in zip(cand, users)]
     else:
-        qd = _stats_file_load().get("q", {})
+        qd = _stats_file_load().get(_st_file_key("q"), {})
         vs: dict = {}
         for d in days:
             for m, ent in qd.get(d, {}).items():

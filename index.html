@@ -11,6 +11,13 @@ function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; retur
   history[k]=function(st, t, url){ var b=window.__ORG_PREFIX__||'';
     if(b && typeof url==='string' && url.charAt(0)==='/' && url.toUpperCase().indexOf(b+'/')!==0 && url.toUpperCase()!==b) url=b+(url==='/'?'':url);
     return f.call(history, st, t, url); }; }); })();
+/* 같은 사이트 요청에 이 화면의 기관(X-Org)을 붙인다 — 기관 쿠키는 탭끼리 함께 쓰므로, 다른 탭에서 기관을 바꿔도
+   이 화면은 자기 기관 내규로 묻는다('-' = 기관 없이 저장소 내규, 아직 고르지 않은 화면은 붙이지 않음) */
+(function(){ var f=window.fetch; if(!f) return;
+  window.fetch=function(u, opt){ try{ var o=window.__ORG__||{}, v=o.id||(o.mode==='bundled'?'-':'');
+    if(v && typeof u==='string' && u.charAt(0)==='/' && u.charAt(1)!=='/'){
+      opt=Object.assign({}, opt||{}); var h=new Headers(opt.headers||{}); if(!h.has('X-Org')) h.set('X-Org', v); opt.headers=h; } }catch(e){}
+    return f.call(window, u, opt); }; })();
 /* /policy: 규정조회 전용 화면 */ if(/^\/policy\/?$/.test(_locPath())) document.documentElement.classList.add('policy-only');</script>
 <title>AI내규똑똑 · {{ORG_BRAND}}</title>
 <meta name="description" content="{{ORG_NAME}} 내규(규정·규칙·세칙·예규)와 국가법령을 규정명·조문·질문으로 찾고, 조문 근거로 답을 받는 검색 서비스">
@@ -8278,9 +8285,11 @@ async function _orgPick(id, name){
   _orgCookie(id);
   _orgSetUrl(id);
   if(!id){ location.reload(); return; }
+  // 앞서 고른 기관을 뒤에서 채우던 중이어도 새 기관으로 — 앞 작업은 세대 번호가 바뀐 것을 보고 멈춘다
+  _orgGen++; _orgPrepping=false; _orgQuietEmpty=false;
   await _orgPrepare(id, name);
 }
-let _orgPrepping=false;
+let _orgPrepping=false, _orgGen=0;   // _orgGen: 기관을 새로 고를 때마다 올림 — 이전 기관 준비 작업이 스스로 멈추게
 const _PC_NOTE='불러온 내규는 다음에 빨리 열리도록 <b>이 브라우저에도 저장</b>됩니다(기관 3곳까지). 공개된 내규 본문만 저장하고 개인정보는 저장하지 않으며, 브라우저의 사이트 데이터를 지우면 함께 지워집니다.';
 const _pcOn=()=>!!(window.__ORG__||{}).pc_store;
 // ── 사용자 PC 보관 — 불러온 기관 내규(서버가 서명한 묶음)를 이 브라우저(IndexedDB)에 두었다가, 서버가 비어 있으면 올려서 채운다 ──
@@ -8361,16 +8370,19 @@ const _sleep=sec=>new Promise(r=>setTimeout(r,sec*1000));
 // 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
 async function _orgPrepareQuiet(id){
   if(_orgPrepping) return; _orgPrepping=true;
+  const gen=_orgGen;
   try{
     await _pcSeed(id);
     for(let i=0, errs=0;i<30;i++){
+      if(gen!==_orgGen) return;                       // 다른 기관을 골랐음
       const d=await _orgPrepCall(id);
+      if(gen!==_orgGen) return;
       if(!d.success){ if(d.transient && ++errs<5){ await _sleep(_orgBackoff(d,errs)); continue; } return; }
       errs=0;
       if(d.done){ _orgMarkDone(id); _pcSave(id, d.ready); if(_orgQuietEmpty){ _orgQuietEmpty=false; _orgReloadOnce(id); } return; }
       if(d.busy) await _sleep(_orgBackoff(d,1));
     }
-  } finally { _orgPrepping=false; }
+  } finally { if(gen===_orgGen) _orgPrepping=false; }
 }
 // 창 없이 채우는 동안 빈 서버에 닿아 화면 일부가 비었으면(409) 다 채운 뒤 한 번만 새로 그린다
 let _orgQuietEmpty=false;
@@ -8383,6 +8395,7 @@ function _orgReloadOnce(id){
 }
 async function _orgPrepare(id, name, retryFailed){
   if(_orgPrepping) return; _orgPrepping=true;
+  const gen=_orgGen;
   const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
     <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat" aria-live="polite">목록을 받는 중…(보통 1~2분)</div><div id="opErr"></div>`);
   let errs=0, busyN=0, last=-1, still=0, t0=0, n0=0, best=0, retry=!!retryFailed;
@@ -8394,7 +8407,7 @@ async function _orgPrepare(id, name, retryFailed){
     const rate=(t0 && done>=8)?done/Math.max(1,now-t0):1/PER;   // 8건 넘게 받으면 실제 속도로
     end=now+left/rate; return `남은 시간 약 ${fmtT(left/rate)}`; };
   // 준비 요청(약 20초) 사이에도 남은 시간이 1초마다 줄어들게
-  const tick=setInterval(()=>{ const st=document.getElementById('opStat'); if(!st||!document.getElementById('opBar')){ clearInterval(tick); return; }
+  const tick=setInterval(()=>{ const st=document.getElementById('opStat'); if(gen!==_orgGen||!st||!document.getElementById('opBar')){ clearInterval(tick); return; }
     if(end&&label){ const r=end-Date.now()/1000; st.textContent=label+(r>3?` · 남은 시간 약 ${fmtT(r)}`:' · 거의 다 됐습니다'); } },1000);
   const setStat=t=>{ const st=document.getElementById('opStat'); if(st){ end=0; st.textContent=t; } };
   const again=`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">이어서 받기</button>`;
@@ -8412,7 +8425,9 @@ async function _orgPrepare(id, name, retryFailed){
       if(seeded) setStat(`이 PC에 저장된 내규 ${seeded}개로 채웠습니다. 바뀐 내규를 확인하는 중…`);
     } else setStat('받지 못한 내규를 다시 받는 중…');
     for(;;){
+      if(gen!==_orgGen) return;                        // 그 사이 다른 기관을 골랐음 — 그 기관 창이 이어 받는다
       const d=await _orgPrepCall(id, retry);
+      if(gen!==_orgGen) return;
       if(!d.success){
         if(d.transient && ++errs<=6){                   // 일시 오류 — 받은 것은 서버에 남아 있으니 쉬었다가 이어서(약 1분 반까지)
           const w=_orgBackoff(d,errs); setStat(`${d.error||'서버 응답이 늦습니다.'} ${w}초 뒤 이어서 받습니다…`);
@@ -8443,7 +8458,7 @@ async function _orgPrepare(id, name, retryFailed){
         if(st) st.textContent=`${d.ready}개 내규를 모두 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
       if(n===last){ if(++still>=6){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 받은 내규는 그대로 있으니 잠시 뒤 이어서 받으세요.'); return; } } else { last=n; still=0; }
     }
-  } finally { _orgPrepping=false; clearInterval(tick); }
+  } finally { if(gen===_orgGen) _orgPrepping=false; clearInterval(tick); }
 }
 // 서버가 '아직 준비 안 됨'(새 서버 인스턴스)·'기관을 먼저 고르세요'로 답하면 알아서 준비하거나 고르기 창을 연다
 (function(){
@@ -8958,19 +8973,28 @@ async function openUsageStats(){
 
 // ── ① 관심 규정·법령 개정 모니터링 ──────────────────────────────────
 const _REV_WATCH_KEY='koat_reg_watch';
-function _revWatchGet(){ try{ return JSON.parse(localStorage.getItem(_REV_WATCH_KEY)||'{}')||{}; }catch(e){ return {}; } }
+// 내규는 기관마다 따로 담는다 — 다른 기관에 같은 이름(여비규정·취업규칙 등)이 있어도 '개정됨'으로 잘못 알리지 않게
+const _revOrg=()=>String((window.__ORG__||{}).id||'');
+const _revOtherOrg=it=>it && it.type==='internal' && String(it.org||'')!==_revOrg();
+function _revWatchGet(){ let o; try{ o=JSON.parse(localStorage.getItem(_REV_WATCH_KEY)||'{}')||{}; }catch(e){ return {}; }
+  // 예전(기관 구분 없이 담은) 내규는 지금 화면의 기관 것으로 한 번 옮긴다
+  let ch=false; for(const k of Object.keys(o)){ const it=o[k]; if(it && it.type==='internal' && !('org' in it)){
+    delete o[k]; it.org=_revOrg(); o[_revKey('internal',it.name)]=it; ch=true; } }
+  if(ch) _revWatchSet(o);
+  return o; }
 function _revWatchSet(o){ try{ localStorage.setItem(_REV_WATCH_KEY, JSON.stringify(o)); }catch(e){} }
-function _revKey(type,name){ return type+'|'+_rnorm(name); }
+function _revKey(type,name){ return type==='internal' ? 'internal|'+_revOrg()+'|'+_rnorm(name) : type+'|'+_rnorm(name); }
 function _revCurrentInternal(name){ try{ const m=_regMeta&&_regMeta.get(_rnorm(name)); return (m&&(m.revision||m.effective_date))||''; }catch(e){ return ''; } }
 function _revIsWatched(type,name){ return !!_revWatchGet()[_revKey(type,name)]; }
 async function _revFetchCurrent(it){
+  if(_revOtherOrg(it)) return '';                       // 다른 기관 내규 — 이 화면의 목록과 견주지 않는다
   if(it.type==='internal'){ await loadRegNames().catch(()=>{}); return _revCurrentInternal(it.name); }
   try{ const r=await fetch('/api/law/history?name='+encodeURIComponent(it.name)); const d=await r.json();
     const h=(d.history||[])[0]; return h?((h.date||'')+' '+(h.desc||'')).trim():''; }catch(e){ return ''; }
 }
 function _revWatchRefreshBadge(){
   loadRegNames().catch(()=>{}).then(()=>{ const o=_revWatchGet(); let n=0;
-    for(const k in o){ const it=o[k]; if(it.type!=='internal') continue;   // 배지=내규(매니페스트) 즉시 집계
+    for(const k in o){ const it=o[k]; if(it.type!=='internal' || _revOtherOrg(it)) continue;   // 배지=이 기관 내규(매니페스트) 즉시 집계
       const cur=_revCurrentInternal(it.name); if(cur&&it.seenRev&&cur!==it.seenRev) n++; }
     const b=document.getElementById('revWatchBadge'); if(b){ b.textContent=n||''; b.style.display=n?'':'none'; } });
 }
@@ -8978,7 +9002,8 @@ async function _wsWatchToggle(id){
   const p=_wsPanes.find(x=>x.id===id); if(!p) return;
   const type=(p.docType==='law')?'law':'internal'; const o=_revWatchGet(), k=_revKey(type,p.name);
   if(o[k]){ delete o[k]; _revWatchSet(o); if(typeof _toast==='function')_toast('개정 모니터링에서 제외했습니다.',1600); }
-  else { const cur=await _revFetchCurrent({type,name:p.name}); o[k]={type,name:p.name,seenRev:cur}; _revWatchSet(o); if(typeof _toast==='function')_toast('개정 모니터링에 추가했습니다.',1800); }
+  else { const it={type,name:p.name}; if(type==='internal') it.org=_revOrg();
+    const cur=await _revFetchCurrent(it); it.seenRev=cur; o[k]=it; _revWatchSet(o); if(typeof _toast==='function')_toast('개정 모니터링에 추가했습니다.',1800); }
   _revWatchRefreshBadge();
   const btn=document.getElementById('wswatch_'+id); if(btn){ const on=_revIsWatched(type,p.name); btn.classList.toggle('on',on); btn.setAttribute('aria-pressed',on); }
 }
@@ -8995,8 +9020,9 @@ async function openRevWatch(){
     rows.map(r=>`<div class="rw-item${r.changed?' chg':''}">`+
       `<div class="rw-top"><span class="favm-ltype${r.it.type==='internal'?' int':''}">${r.it.type==='internal'?'내규':'법령'}</span>`+
       `<span class="rw-name">${escHtml(r.it.name)}</span>${r.changed?'<span class="rw-badge">개정됨</span>':''}</div>`+
+      (_revOtherOrg(r.it)?`<div class="rw-meta">다른 기관(${escHtml(r.it.org||'기본')})에서 담은 내규입니다 — 그 기관 화면에서 확인하세요.</div><div class="rw-acts">`:
       `<div class="rw-meta">확인한 개정: <b>${escHtml(r.it.seenRev||'(없음)')}</b> · 현재: <b>${escHtml(r.cur||'(확인 불가)')}</b></div>`+
-      `<div class="rw-acts"><button class="wp-btn" onclick="_revOpen('${argAttr(r.it.type)}','${argAttr(r.it.name)}')">전문 열기</button>`+
+      `<div class="rw-acts"><button class="wp-btn" onclick="_revOpen('${argAttr(r.it.type)}','${argAttr(r.it.name)}')">전문 열기</button>`)+
       `${r.changed?`<button class="wp-btn primary" onclick="_revAck('${argAttr(r.k)}','${argAttr(r.cur)}')">확인함</button>`:''}`+
       `<button class="wp-btn ghost" onclick="_revRemove('${argAttr(r.k)}')">해제</button></div></div>`).join('');
 }
