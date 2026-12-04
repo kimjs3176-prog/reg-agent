@@ -3440,7 +3440,7 @@ async function raAgentRun(){
     const d=await raPost('/api/regagent/plan',{request:G.req,...raAi()});
     if(!d.success) stop(s,d.error||'계획을 세우지 못했습니다.');
     const P=G.plan=d.plan;
-    fin(s,raArr(P.reasoning).map(_e).join('<br>'));
+    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
     const wm=raAgWorkMsg(P.mode);                                // 진행 중인 작업을 덮어쓰기 전에 묻는다
     if(wm&&!confirm(wm)) stop(step('작업 시작'),'진행 중인 작업을 지키려고 멈췄습니다. 해당 탭에서 작업을 마치거나 백업한 뒤 다시 실행하세요.');
     if(P.mode==='amend') await raAgAmend(P,step,fin,stop);
@@ -3491,7 +3491,7 @@ async function raAgCheck(mode, step, fin){
 }
 async function raAgAmend(P, step, fin, stop){
   const A=RA.amend; raGenBump('amend');
-  if(!P.reg||!P.reg.slug) stop(step('대상 내규 찾기'),'개정할 내규를 찾지 못했습니다. 요청에 내규명을 넣어 다시 시도하세요(예: “여비규정 제15조…”).');
+  if(!P.reg||!P.reg.slug) stop(step('대상 내규 찾기'),P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없습니다. 내규명을 확인해 다시 시도하세요.`:'개정할 내규를 찾지 못했습니다. 요청에 내규명을 넣어 다시 시도하세요(예: “여비규정 제15조…”).');
   let s=step(`「${P.reg.title}」 조문 불러오기`);
   const d=await raGet('/api/regagent/articles?slug='+encodeURIComponent(P.reg.slug));
   if(!d.success) stop(s,d.error||'불러오기 실패');
@@ -3499,7 +3499,8 @@ async function raAgAmend(P, step, fin, stop){
   Object.assign(A,{src:'reg',pasted:false,slug:d.slug,title:d.title,sel:{},selx:{},changes:[],appx:[],mv:{},impact:null,lint:null,review:null,valcmp:null,cf:null,purpose:'',main:[],addenda:'',notes:[],intent:P.intent||RA.agent.req,refText:'',model:'',valNote:''});
   const tg=raArr(P.articles).map(a=>raOld(a.no)).filter(Boolean);
   tg.forEach(a=>A.sel[a.no]=true);
-  fin(s,`${d.articles.length}개 조 중 ${tg.length?tg.map(a=>`${raLbl(a.no)}(${_e(a.title)})`).join(', '):'대상 조문 없음 — AI가 목차를 보고 고릅니다'}`+(raArr(P.missing).length?`<br>요청한 ${P.missing.map(raLbl).join(', ')}는 이 ${_e(RA_ORG.reg_word)}에 없어 내용이 가까운 조문을 골랐습니다.`:''), raArr(P.missing).length?'warn':'ok');
+  fin(s,`${d.articles.length}개 조 중 ${tg.length?tg.map(a=>`${raLbl(a.no)}(${_e(a.title)})`).join(', '):'대상 조문 없음 — AI가 목차를 보고 고릅니다'}`+(raArr(P.missing).length?`<br>요청한 ${P.missing.map(raLbl).join(', ')}는 이 ${_e(RA_ORG.reg_word)}에 없어 내용이 가까운 조문을 골랐습니다.`:'')
+    +(P.reg_missing?`<br>요청한 「${_e(P.reg_missing)}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${_e(RA_ORG.reg_word)}에 없어 내용이 가까운 이 ${_e(RA_ORG.reg_word)}${raJosa(RA_ORG.reg_word,['을','를'])} 골랐습니다 — 대상이 맞는지 확인하세요.`:''), raArr(P.missing).length||P.reg_missing?'warn':'ok');
   A.alioRefs=await raAgAlioStep('amend', raAlioGuess('amend'), [A.intent,...tg.map(a=>a.title)].join(' '), step, fin,   // 조를 짚은 요청·AI 없는 규칙 개정은 다른 기관 자료를 쓰지 않으니 기다리지 않는다
     P.explicit?`${tg.map(a=>raLbl(a.no)).join('·')}${raJosa(raLbl(tg[tg.length-1]?tg[tg.length-1].no:'1'),['을','를'])} 짚은 요청이라 다른 기관 조사는 건너뛰고 바로 고칩니다.`:!raHasAi()?'AI 키 없이 규칙으로 고치는 요청이라 다른 기관 조사는 건너뜁니다(AI 수정안을 쓸 때만 참고합니다).':'');
   s=step('자료 조사·정리'); { const R=await raResearch('amend'); fin(s, raResearchLine(R)+'<br>검토 보고서의 “자료조사 결과”에 정리합니다.'); }
@@ -3561,7 +3562,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   A.docTab='report';
-  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`,sub:vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':'지시대로 조를 삭제하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글·Word로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글·Word로 저장하세요.',
+  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing?' — 대상 확인 필요':''),sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」${raJosa(A.title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':'지시대로 조를 삭제하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글·Word로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글·Word로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
 async function raAgEnact(P, step, fin, stop){

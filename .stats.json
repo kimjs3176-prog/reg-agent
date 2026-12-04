@@ -1,1 +1,1 @@
-{"days": {"2026-12-03": {"pv": 5, "uv": ["61cd0d284d50", "8a977d35e22d", "0499b0116c70", "beeef06bddd1", "c0b43d38b1f5"]}}, "pv_total": 5, "uv_total": 5, "uv_all": ["61cd0d284d50", "8a977d35e22d", "0499b0116c70", "beeef06bddd1", "c0b43d38b1f5"]}
+{"days": {"2026-12-03": {"pv": 5, "uv_n": 5}, "2026-12-04": {"pv": 1, "uv": ["167de52406cb"]}}, "pv_total": 6, "uv_total": 6, "uv_all": ["61cd0d284d50", "8a977d35e22d", "0499b0116c70", "beeef06bddd1", "c0b43d38b1f5", "167de52406cb"]}
