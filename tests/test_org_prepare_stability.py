@@ -62,6 +62,8 @@ class Fake:
                 time.sleep(0.02)
         elif act == "net":
             raise alio.AlioError("NETWORK", "알리오 응답 오류(HTTP 503)")
+        elif act == "big":
+            raise alio.AlioError("BIG", "규정 파일이 너무 큽니다(180MB).")
         elif act == "parse":
             raise alio.AlioError("PARSE", "규정 파일이 손상되었거나 읽을 수 없는 형식입니다.")
         t = r["title"]
@@ -270,3 +272,19 @@ def test_alio_404_is_permanent_not_retried(monkeypatch):
             raise AssertionError("오류가 나야 한다")
         except Exception as e:                            # noqa: BLE001
             assert getattr(e, "kind", "") and O._transient(e) is (not perm), (code, getattr(e, "kind", ""))
+
+
+def test_too_big_file_skipped_with_notice(ng, o, monkeypatch):
+    """용량이 너무 큰 규정은 한 번만 확인하고 받지 않는다 — 실패가 아니라 too_big 알림(ALIO 링크), 준비는 끝난 것으로."""
+    f = Fake(monkeypatch, o, plan={"2": ["big"]})
+    st = o.prepare(ng, OID)
+    assert st["done"] and st["ready"] == 5 and st["failed"] == [] and st["pending"] == 0
+    assert [(x["title"], "180MB" in x["error"], "alio.go.kr" in x["url"]) for x in st["too_big"]] == [("규정02", True, True)]
+    assert o.prepare(ng, OID)["done"] and f.calls["2"] == 1          # 다시 받지 않는다
+
+
+def test_too_big_notice_on_screen():
+    import pathlib
+    html = (pathlib.Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8-sig")
+    assert "function _orgBigNote(d)" in html and "_orgBigToast(o.id, d)" in html
+    assert "n=(d.ready||0)+fl+tb" in html and "if(fl||tb)" in html

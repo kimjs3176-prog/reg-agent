@@ -52,7 +52,7 @@ KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청
 BUNDLE_V = 1                            # 브라우저 보관 묶음 형식 — 변환 결과 모양이 바뀌면 올린다(예전 묶음은 받지 않음)
 BUNDLE_PART = 1_000_000                 # 묶음 한 조각 크기(글자) — 한글 3바이트라 응답 약 3MB, Vercel 응답 상한(4.5MB) 안에
 SEED_MAX = 40 * 1024 * 1024             # 브라우저가 올리는 묶음 한 번의 최대 크기(압축 푼 뒤)
-FAIL_V = 2                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도
+FAIL_V = 3                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도(3: 큰 묶음 zip 받기)
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
 _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
@@ -519,7 +519,7 @@ def _store(oid: str, slug: str, item: dict) -> dict:
 TEMP_TRIES = int(os.environ.get("NAEGYU_TEMP_TRIES", "3"))   # 일시 오류를 이만큼 겪은 파일은 '읽지 못한 파일'로 보인다(다시 시도로 풀림)
 START_MIN = 8.0                         # 남은 시간이 이보다 적으면 새 파일을 시작하지 않는다(받다가 끊기면 헛일)
 GRACE = 5.0                             # 마감 뒤 이미 받는 중인 파일을 이만큼 더 기다린다(운영 측정: 마감 뒤 저장·KV 에 수 초 — 36+5+여유 < 60)
-_PERM_KINDS = ("NO_FILE", "PARSE", "GONE")
+_PERM_KINDS = ("NO_FILE", "PARSE", "GONE", "BIG")   # BIG: 받을 수 있는 크기를 넘는 파일 — 다시 받아도 같다
 
 
 def _transient(e: BaseException) -> bool:
@@ -540,6 +540,15 @@ def _load_failed(fp: str) -> dict:
     return {k: v for k, v in (_read_json(fp, {}) or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
 
 
+def _alio_url(r: dict) -> str:
+    try:
+        A = _alio()
+        return A.BASE + A.detail_url({"orgId": r.get("orgId", ""), "idx": r.get("idx", ""), "table": r.get("table"),
+                                      "idxName": r.get("idxName"), "category": r.get("category", "")})
+    except Exception:                                    # noqa: BLE001 — 링크는 덤
+        return ""
+
+
 def status(oid: str) -> dict:
     man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
     lst = _read_json(os.path.join(org_dir(oid), "list.json"))
@@ -548,14 +557,16 @@ def status(oid: str) -> dict:
     regs = (lst or {}).get("regs") or []
     cur = {_key(r) for r in regs}
     final = {k: v for k, v in failed.items() if _final(v) and k in cur and k not in have}
+    big = {k: final.pop(k) for k in [k for k, v in final.items() if v.get("kind") == "big"]}   # 용량이 커서 받지 않은 규정
     retrying = sum(1 for k, v in failed.items() if not _final(v) and k in cur and k not in have)
     total = len(regs)
     ready_n = len([m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur]) if lst else len(man)
-    done = bool(lst) and ready_n + len(final) >= total
+    done = bool(lst) and ready_n + len(final) + len(big) >= total
     return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": ready_n,
             "failed": [{"title": v.get("title", ""), "error": v.get("error", ""),
                         "kind": "temp" if v.get("kind") == "temp" else "perm"} for v in final.values()],
-            "retrying": retrying, "pending": max(0, total - ready_n - len(final)),
+            "too_big": [{"title": v.get("title", ""), "error": v.get("error", ""), "url": v.get("url", "")} for v in big.values()],
+            "retrying": retrying, "pending": max(0, total - ready_n - len(final) - len(big)),
             "done": done, "complete": done and not final,
             "stale": bool(lst) and time.time() - float((lst or {}).get("at") or 0) >= LIST_TTL}
 
@@ -658,6 +669,9 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                             if k not in requeued and tries < TEMP_TRIES and deadline - time.time() > 2 * START_MIN:
                                 requeued.add(k)          # 시간이 넉넉하면 이번에 한 번 더(잠깐 끊긴 것)
                                 queue.append(r)
+                        elif getattr(e, "kind", "") == "BIG":    # 용량이 너무 큰 규정 — 받지 않고 화면에 알린다(실패가 아님)
+                            failed[k] = {"title": r["title"], "error": str(e)[:120], "v": FAIL_V, "kind": "big", "tries": 1,
+                                         "at": time.time(), "url": _alio_url(r)}
                         else:
                             failed[k] = {"title": r["title"], "error": str(e)[:120] or type(e).__name__, "v": FAIL_V,
                                          "kind": "perm", "tries": 1, "at": time.time()}
