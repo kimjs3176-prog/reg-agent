@@ -540,6 +540,15 @@ def _load_failed(fp: str) -> dict:
     return {k: v for k, v in (_read_json(fp, {}) or {}).items() if isinstance(v, dict) and v.get("v") == FAIL_V}
 
 
+def _alio_url(r: dict) -> str:
+    try:
+        A = _alio()
+        return A.BASE + A.detail_url({"orgId": r.get("orgId", ""), "idx": r.get("idx", ""), "table": r.get("table"),
+                                      "idxName": r.get("idxName"), "category": r.get("category", "")})
+    except Exception:                                    # noqa: BLE001 — 링크는 덤
+        return ""
+
+
 def status(oid: str) -> dict:
     man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
     lst = _read_json(os.path.join(org_dir(oid), "list.json"))
@@ -548,14 +557,16 @@ def status(oid: str) -> dict:
     regs = (lst or {}).get("regs") or []
     cur = {_key(r) for r in regs}
     final = {k: v for k, v in failed.items() if _final(v) and k in cur and k not in have}
+    big = {k: final.pop(k) for k in [k for k, v in final.items() if v.get("kind") == "big"]}   # 용량이 커서 받지 않은 규정
     retrying = sum(1 for k, v in failed.items() if not _final(v) and k in cur and k not in have)
     total = len(regs)
     ready_n = len([m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur]) if lst else len(man)
-    done = bool(lst) and ready_n + len(final) >= total
+    done = bool(lst) and ready_n + len(final) + len(big) >= total
     return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": ready_n,
             "failed": [{"title": v.get("title", ""), "error": v.get("error", ""),
                         "kind": "temp" if v.get("kind") == "temp" else "perm"} for v in final.values()],
-            "retrying": retrying, "pending": max(0, total - ready_n - len(final)),
+            "too_big": [{"title": v.get("title", ""), "error": v.get("error", ""), "url": v.get("url", "")} for v in big.values()],
+            "retrying": retrying, "pending": max(0, total - ready_n - len(final) - len(big)),
             "done": done, "complete": done and not final,
             "stale": bool(lst) and time.time() - float((lst or {}).get("at") or 0) >= LIST_TTL}
 
@@ -658,6 +669,9 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                             if k not in requeued and tries < TEMP_TRIES and deadline - time.time() > 2 * START_MIN:
                                 requeued.add(k)          # 시간이 넉넉하면 이번에 한 번 더(잠깐 끊긴 것)
                                 queue.append(r)
+                        elif getattr(e, "kind", "") == "BIG":    # 용량이 너무 큰 규정 — 받지 않고 화면에 알린다(실패가 아님)
+                            failed[k] = {"title": r["title"], "error": str(e)[:120], "v": FAIL_V, "kind": "big", "tries": 1,
+                                         "at": time.time(), "url": _alio_url(r)}
                         else:
                             failed[k] = {"title": r["title"], "error": str(e)[:120] or type(e).__name__, "v": FAIL_V,
                                          "kind": "perm", "tries": 1, "at": time.time()}

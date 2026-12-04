@@ -183,7 +183,7 @@ a.sm-item{text-decoration:none;}
 .op-stat{font-size:13px;margin-top:8px}
 .op-err{font-size:13px;color:#b42318;margin:10px 0 0}
 .op-warn{font-size:13px;margin:10px 0 0;padding:8px 10px;border:1px solid var(--color-warn-line,#f5c26b);border-radius:8px;background:var(--color-warn-tint,#fff8e6);color:var(--color-warn-ink,#7a4b00)}
-.op-fails{font-size:13px;margin:8px 0 0}.op-fails ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}.op-fails em{color:var(--tx2,#555);font-style:normal;font-size:12px}
+.op-fails{font-size:13px;margin:8px 0 0}.op-big{padding-left:18px}.op-fails ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}.op-fails em{color:var(--tx2,#555);font-style:normal;font-size:12px}
 .op-pc{margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)}
 .op-pc-note{margin-top:8px;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf)}
 .op-pc-h{font-size:12px;font-weight:700;margin:4px 0 6px}
@@ -8334,9 +8334,11 @@ async function _orgPrepare(id, name, retryFailed){
   // 다 받았지만 읽지 못한 파일이 있음 — 어떤 규정인지 보여 주고, 다시 받거나 이대로 쓴다
   const partial=(d)=>{ end=0; const fl=d.failed||[], el=document.getElementById('opErr'); if(!el) return;
     const why=f=>f.kind==='temp'?'ALIO 응답이 계속 늦거나 끊김':(f.error||'읽을 수 없는 파일');
-    el.innerHTML=`<p class="op-warn">${d.ready}개 내규를 불러왔고, <b>${fl.length}개</b>는 받지 못했습니다.</p>`+
-      `<details class="op-fails"><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em></li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`+
-      `<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}',true)">받지 못한 내규 다시 받기</button> <button type="button" class="op-back" onclick="location.reload()">이대로 쓰기</button>`; };
+    el.innerHTML=(fl.length?`<p class="op-warn">${d.ready}개 내규를 불러왔고, <b>${fl.length}개</b>는 받지 못했습니다.</p>`+
+      `<details class="op-fails"><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em></li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`:'')+
+      _orgBigNote(d)+
+      (fl.length?`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}',true)">받지 못한 내규 다시 받기</button> `:'')+
+      `<button type="button" class="op-back" onclick="location.reload()">${fl.length?'이대로 쓰기':'확인'}</button>`; };
   try{
     if(!retry){
       const seeded=await _pcSeed(id,(n,t)=>{ const st=document.getElementById('opStat'); if(st) st.textContent=`이 PC에 저장된 내규로 채우는 중… ${n} / ${t}`; });
@@ -8359,7 +8361,7 @@ async function _orgPrepare(id, name, retryFailed){
         await _sleep(_orgBackoff(d,1)); continue;
       }
       busyN=0;
-      const tot=d.total||0, fl=(d.failed||[]).length, n=(d.ready||0)+fl, pct=tot?Math.round(n/tot*100):0;
+      const tot=d.total||0, fl=(d.failed||[]).length, tb=(d.too_big||[]).length, n=(d.ready||0)+fl+tb, pct=tot?Math.round(n/tot*100):0;
       if(d.ready<best){ t0=0; }                          // 다른 서버 인스턴스로 바뀜(받은 것이 줄어듦) — 이어서 받되 속도는 새로 잰다
       best=Math.max(best, d.ready||0);
       const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); }
@@ -8372,12 +8374,21 @@ async function _orgPrepare(id, name, retryFailed){
         partial(d); const w=document.querySelector('#opErr .op-warn'); if(w) w.textContent=`내규 파일 ${fl}개를 하나도 받지 못했습니다.`; return; }
       if(d.done){ end=0; if(d.ready) _orgMarkDone(id); if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
         await _pcSave(id, d.ready, name);
-        if(fl){ if(st) st.textContent=`${d.ready} / ${tot}개 내규를 불러왔습니다.`; partial(d); return; }
+        if(fl||tb){ if(st) st.textContent=`${d.ready} / ${tot}개 내규를 불러왔습니다.`; partial(d); if(tb) _orgBigSeen(id); return; }
         if(st) st.textContent=`${d.ready}개 내규를 모두 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
       if(n===last){ if(++still>=6){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 받은 내규는 그대로 있으니 잠시 뒤 이어서 받으세요.'); return; } } else { last=n; still=0; }
     }
   } finally { if(gen===_orgGen) _orgPrepping=false; clearInterval(tick); }
 }
+// 용량이 너무 커서 받지 않은 내규 — 실패가 아니라 알림(ALIO 원문 링크)
+function _orgBigNote(d){ const b=(d&&d.too_big)||[]; if(!b.length) return '';
+  return `<p class="op-warn">용량이 너무 큰 내규 <b>${b.length}개</b>는 받지 않았습니다. ALIO 에서 원문을 보세요.</p><ul class="op-fails op-big">`+
+    b.slice(0,20).map(f=>`<li>${f.url?`<a href="${escHtml(f.url)}" target="_blank" rel="noopener">${escHtml(f.title)}</a>`:escHtml(f.title)} <em>${escHtml(f.error||'')}</em></li>`).join('')+`</ul>`; }
+function _orgBigSeen(id){ try{ sessionStorage.setItem('ng_big_'+id,'1'); }catch(e){} }
+// 화면 없이(뒤에서) 다 받은 기관도 한 번은 알린다
+function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
+  try{ if(sessionStorage.getItem('ng_big_'+id)) return; }catch(e){}
+  _orgBigSeen(id); _toast(`용량이 너무 큰 내규 ${b.length}개(${b.slice(0,2).map(f=>'「'+f.title+'」').join(', ')}${b.length>2?' 등':''})는 받지 않았습니다. ALIO 에서 원문을 보세요.`, 9000); }
 // 서버가 '아직 준비 안 됨'(새 서버 인스턴스)·'기관을 먼저 고르세요'로 답하면 알아서 준비하거나 고르기 창을 연다
 (function(){
   const _f=window.fetch.bind(window);
@@ -8414,7 +8425,7 @@ async function _orgPrepare(id, name, retryFailed){
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
+      if(d.done){ _orgBigToast(o.id, d); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
       else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창
