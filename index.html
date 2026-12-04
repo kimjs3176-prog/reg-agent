@@ -672,6 +672,32 @@ body.dark .int-badge-law{background:var(--color-paper-3)!important;color:var(--c
 .ws-bar-btn{font-size:12px;font-weight:600;color:var(--mu);background:transparent;border:1px solid var(--color-rule);
   border-radius:var(--radius-ctl);padding:5px 11px;cursor:pointer;transition:var(--t-state);}
 .ws-bar-btn:hover{background:var(--bg);color:var(--tx);}
+/* 전문(작업공간)을 연 동안엔 결과 목록용 도구(분류 칩·정렬·CSV)가 작업공간 위로 잘려 비치지 않게 접는다 */
+body.ws-open #regToolbar{display:none!important;}
+/* 결과 머리: 요약 글과 정렬·CSV를 한 줄에 — 정렬·CSV만 오른쪽 끝에 따로 떠 있던 줄을 없앤다 */
+.res-head{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;}
+.res-head>#status{flex:1 1 260px;margin-bottom:0!important;min-height:36px;}
+.res-head>#regToolbar{flex:0 1 auto;margin:0 0 0 auto!important;}
+.res-head>#regToolbar .reg-tb-csv{margin-left:8px!important;}
+.res-head:has(>#regToolbar:not([style*="none"])){margin-bottom:12px;}
+.res-head:not(:has(>#regToolbar:not([style*="none"])))>#status:not(:empty){margin-bottom:8px!important;}
+/* 분류 칩이 보이는 좁은 화면: 칩은 한 줄을 다 쓰고 정렬·CSV는 그 아래 오른쪽 */
+@media (max-width:1099px){ .res-head>#regToolbar{flex:1 1 100%;margin:0!important;} .res-head>#regToolbar .reg-tb-sortlbl{margin-left:auto;} }
+/* 상단 상태 배지: 한 줄 유지, 휴대폰에선 짧은 말로 */
+.apibadge{white-space:nowrap;}
+.apibadge .ab-short{display:none;}
+@media (max-width:640px){ .apibadge .ab-long{display:none;} .apibadge .ab-short{display:inline;} }
+/* 결과 카드 '더보기'도 '전문'과 같은 버튼 모양(테두리 버튼)으로 */
+:root body .reg-actions-menu>summary{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:1px solid var(--bd);background:var(--cd);color:var(--tx);list-style:none;box-sizing:border-box;}
+:root body .reg-actions-menu>summary::-webkit-details-marker{display:none;}
+:root body .reg-actions-menu>summary:hover{border-color:var(--tx);background:var(--cd);}
+/* 검색 결과를 보는 동안: '즐겨찾기·최근 검색'·'검색 저장'을 도구 버튼(내규 자문 등) 줄 오른쪽에 붙여 따로 뜬 줄을 없앤다 */
+:root body.is-searching #searchRow>.spanel{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:12px;}
+:root body.is-searching #searchRow>.spanel>*{flex:1 1 100%;min-width:0;}
+:root body.is-searching #searchRow>.spanel>.scope-row{flex:1 1 auto;width:auto;}
+:root body.is-searching #searchRow>.spanel>#savedRow{flex:0 1 auto;width:auto;margin-left:auto;}
+/* 문서가 하나뿐이면 창 배치(타일·자유·가로·세로·균등·정렬)는 할 일이 없으니 숨긴다 */
+.ws.ws-single .ws-seg,.ws.ws-single #wsEqBtn,.ws.ws-single #wsArrBtn{display:none!important;}
 .ws-grid{display:flex;gap:14px;align-items:stretch;}
 .ws-pane{flex:1 1 0;display:flex;flex-direction:column;background:var(--sf);border:1px solid var(--color-rule);
   border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;min-width:0;
@@ -815,6 +841,7 @@ body.ws-zoomed{overflow:hidden;}
 .art-fav:hover{color:var(--color-warn-ink);background:var(--gl);}
 .art-fav.on{color:var(--color-warn-ink);}
 .rf-art .art-fav{margin-right:2px;}
+.ws-art-t>.art-fav{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;margin:-4px 0;padding:0 4px;box-sizing:border-box;}
 /* 내규 조문 도구(☆북마크📝) + 인라인 메모 편집기 */
 .rf-art-tools{display:inline-flex;align-items:center;gap:1px;margin-right:5px;vertical-align:middle;}
 /* 창이 넉넉하면(본문 양옆에 빈 여백) 조문 도구(☆·책갈피·메모·링크)를 왼쪽 여백으로 — 조문 제목이 줄 맨 앞에서 시작해 훑어 읽기 쉽다 */
@@ -825,6 +852,12 @@ body.ws-zoomed{overflow:hidden;}
 .art-bm,.art-memo,.art-link{flex-shrink:0;border:none;background:transparent;font-size:12px;line-height:1;cursor:pointer;padding:1px 3px;border-radius:5px;filter:grayscale(1) opacity(.5);transition:filter .12s,background .12s;}
 .art-bm:hover,.art-memo:hover,.art-link:hover{background:var(--gl);filter:grayscale(0) opacity(1);}
 .art-bm.on,.art-memo.on{filter:grayscale(0) opacity(1);}
+/* 조문 도구: 누르는 영역 24×24 이상(WCAG 2.2). 마우스 화면에선 평소 흐리게, 조문에 올리거나 키보드로 들어오면 또렷하게 — 조문마다 아이콘 4개가 반복되는 잡음을 줄인다 */
+.rf-art-tools>button{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;margin:-5px 0;padding:0 4px;box-sizing:border-box;}
+@media (hover:hover) and (pointer:fine){
+  .rf-art-tools{opacity:.45;transition:opacity .12s;}
+  .rf-art:hover>.rf-art-tools,.rf-art-tools:focus-within{opacity:1;}
+}
 /* 휴대폰·터치: 조문 도구(☆·책갈피·메모·링크) 누르는 영역 18×14 → 28×28(WCAG 2.2 최소 24px 넘김).
    위아래는 음수 여백으로 넓혀 조문 첫 줄 높이는 그대로, 아이콘도 조금 키워 알아보기 쉽게 */
 @media (max-width:640px), (pointer:coarse){
@@ -1080,6 +1113,7 @@ body.dark .reg-artidx-chip:hover{background:var(--g);color:var(--color-ink);}
 /* 파란 강조는 조번호+조항명(머리말)까지만, 본문은 일반색 */
 .rf-art .rf-art-no{font-weight:600;color:var(--gd);}
 .rf-art .rf-art-body{font-weight:400;color:var(--tx);}
+.rf-revnote{white-space:nowrap!important;text-wrap-mode:nowrap!important;}   /* text-wrap:pretty(본문 * 규칙)가 줄바꿈 모드를 되살리지 않게 */
 .rf-art+.rf-p,.rf-art+.rf-hang{margin-top:2px;}
 .rf-label{font-weight:600;color:var(--mu);margin:12px 0 4px;}
 .rf-p{margin:3px 0;}
@@ -2178,6 +2212,9 @@ footer{background:var(--bg)!important;}
 .ws-float svg,.st-foot-btn svg{display:inline-block;vertical-align:-2px;}
 .empty-icon{opacity:1;display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:50%;background:var(--gl);color:var(--g);font-size:30px;margin-bottom:14px;}
 .empty-icon svg{display:block;}
+.empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px;}
+.empty-act{font:600 13px/1 var(--font);color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:999px;padding:0 14px;min-height:36px;cursor:pointer;}
+.empty-act:hover{background:var(--gl);}
 .scenario-chip{border:1px solid var(--bd);background:var(--sub);color:var(--tx);font-weight:500;}
 .scenario-chip:hover{background:var(--gl);border-color:var(--g);color:var(--gp);}
 body.dark .scenario-chip{background:var(--sub);border-color:var(--bd);color:var(--tx);}
@@ -2651,6 +2688,8 @@ body:not(.is-searching) #savedRow.no-saved{display:none!important;}
 :root body .reference-links .int-law-chip{border:0;border-radius:0;background:transparent;box-shadow:none;padding:4px 0;text-align:left;line-height:1.6;}
 :root body .res-split.references-only:not(.two){display:flex;flex-direction:column;}
 .res-split.references-only:not(.two) #internalResults{order:-1;}
+/* 세로 쌓기에서 align-items:start 가 남아 참조 문서 칸이 글자 폭으로 줄던 것 — 결과 폭을 다 쓰게 */
+.res-split.references-only:not(.two)>*{align-self:stretch;}
 :root body .res-boot{min-height:180px;}
 :root body .reg-card .reg-badge{font-size:13px;}
 :root body .rrev-box{padding:20px 24px 8px;}
@@ -3051,6 +3090,8 @@ body.dark .ap-card{background:#1b2027;box-shadow:inset 0 0 0 1px rgba(255,255,25
   body[data-app="internal"].is-searching:not(.mode-agent):not(.ws-open) .main-content>*{grid-column:2;min-width:0;}
   body[data-app="internal"].is-searching:not(.mode-agent):not(.ws-open) #resRail{grid-column:1;grid-row:1/span 40;display:block;position:sticky;top:calc(var(--nav-h) + 20px);
     padding:20px 14px;border-radius:20px;background:var(--color-sheet);box-shadow:inset 0 0 0 1px var(--color-rule);max-height:calc(100dvh - var(--nav-h) - 40px);overflow-y:auto;scrollbar-width:thin;}
+  /* 보여 줄 분류·즐겨찾기가 하나도 없으면(결과 없음) 빈 상자 대신 자리만 비워 둔다 */
+  body[data-app="internal"].is-searching:not(.mode-agent):not(.ws-open) #resRail:not(:has(.rr-sec:not([hidden]))){visibility:hidden;}
   body[data-app="internal"].is-searching.amend-open:not(.mode-agent):not(.ws-open) #amendPanel{grid-column:3;grid-row:1/span 40;position:sticky;top:calc(var(--nav-h) + 20px);align-self:start;
     animation:apIn .32s var(--ease-soft) both;}
   /* 왼쪽 메뉴에 분류를 옮겼으니 결과 위 분류 칩은 접는다 */
@@ -3115,6 +3156,25 @@ body.mode-lookup .agent-rail-back:hover{border-color:var(--color-ink-2);color:va
 body.mode-lookup .agent-rail-back [data-icon]{display:inline-flex;font-size:16px;}
 body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
 @media (max-width:1023px){ body.mode-lookup .agent-rail-back{width:auto;} }
+/* ── 전문 본문 가독성 ──
+   ① 조문 제목(제N조(…))은 제 줄에 두고 본문은 그 아래에서 시작 — 줄 첫머리가 늘 같은 자리라 훑어 읽기 쉽다
+   ② 조문 첫 문장과 ①항·1.호가 같은 글자 크기·줄 간격(전엔 첫 문장 16px, 항·호 14px로 섞여 보였다)
+   ③ 한 줄 길이는 44em 안팎으로 묶고, 문단 사이를 조금 띄운다
+   ④ 조문 제목의 자기 번호엔 점선 밑줄을 긋지 않고, '<개정 …>' 연혁 표기는 흐리게 */
+:root body .rulefmt .rf-art{display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;margin:26px 0 6px;line-height:1.5;}
+:root body .rulefmt .rf-art:first-child{margin-top:8px;}
+:root body .rulefmt .rf-art>.rf-art-no{order:1;font-size:16px;font-weight:700;color:var(--gd);}
+:root body .rulefmt .rf-art>.rf-art-tools{order:2;margin:0 0 0 auto;}
+:root body .rulefmt .rf-art>.rf-art-body{order:3;flex:1 1 100%;margin-top:6px;line-height:1.85;}
+:root body .rulefmt .rf-art-no .art-xref{border-bottom:0;color:inherit;font-weight:inherit;}
+:root body .rulefmt :is(.rf-p,.rf-hang,.rf-num,.rf-ho,.rf-bul,.rf-dash){font-family:var(--font-law);font-size:16px;line-height:1.85;max-width:44em;}
+:root body .rulefmt :is(.rf-hang,.rf-num){margin:8px 0;}
+:root body .rulefmt :is(.rf-ho,.rf-bul,.rf-dash,.rf-p){margin:4px 0;}
+:root body .rulefmt .rf-revnote{color:var(--mu);font-size:.86em;}
+@media (max-width:640px){
+  :root body .rulefmt :is(.rf-art-body,.rf-p,.rf-hang,.rf-num,.rf-ho,.rf-bul,.rf-dash){font-size:15.5px;line-height:1.8;}
+  :root body .rulefmt .rf-art{margin-top:22px;}
+}
 </style>
 </head>
 <body>
@@ -3597,14 +3657,17 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
 
   <!-- 검색 상태 메시지 -->
   <h2 class="sr-only" id="resultsH">검색 결과</h2>
+  <!-- 결과 머리 한 줄: 왼쪽 검색 요약 · 오른쪽 정렬·CSV(좁으면 아래로 접힘) -->
+  <div class="res-head" id="resHead">
   <div id="status" role="status" aria-live="polite" style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mu);margin-bottom:8px;min-height:20px;"></div>
+  <!-- 결과 도구모음(카드 뷰): 건수 · 정렬 · CSV -->
+  <div id="regToolbar" class="reg-toolbar" style="display:none;"></div>
+  </div>
   <!-- 좁은 화면: 결과 뒤 멀리 붙는 교차 결과(법령 검색·관련 내규)로 가는 바로가기 -->
   <button type="button" id="crossJump" class="cross-jump" hidden onclick="_crossJumpGo()"></button>
 
   <!-- 내규 질의응답(문장으로 물으면 내규 조문을 근거로 답) -->
   <div id="askBox" class="ask-box" hidden></div>
-  <!-- 결과 도구모음(카드 뷰): 건수 · 정렬 · CSV -->
-  <div id="regToolbar" class="reg-toolbar" style="display:none;"></div>
   <!-- 결과 필터(카드 뷰) -->
   <div id="resFilter" class="res-filter" style="display:none;"></div>
   <!-- 2단 레이아웃: 왼쪽 주 결과 / 오른쪽 교차 결과 -->
@@ -5569,7 +5632,9 @@ function formatRuleText(raw){
       const h=k.length/2;                                // '인사규정 인사규정'(제목과 띄어 쓴 제목이 한 줄에) → '인사규정'
       if(k.length>=4 && k.length<=80 && Number.isInteger(h) && k.slice(0,h)===k.slice(h)){ k=k.slice(0,h); merged[i]=k; }
       if(k===prev && k.length<=40){ merged.splice(i,1); i--; continue; } prev=k; } }
-  const seg=s=>applyXref(applyTermTooltip(escHtml(s)),'',{},_intAbbrevMap);
+  // '<개정 2022.02.24.>'·'[본조신설 …]' 같은 연혁 표기는 줄 끝에서 '<'만 따로 떨어지지 않게 한 덩어리로 묶는다
+  const seg=s=>applyXref(applyTermTooltip(escHtml(s)),'',{},_intAbbrevMap)
+    .replace(/(&lt;|\[)((?:[^&<>\[\]]|&(?!lt;|gt;)#?\w+;){0,80}?(?:개정|신설|삭제|시행|전문개정|제정)(?:[^&<>\[\]]|&(?!lt;|gt;)#?\w+;){0,80}?)(&gt;|\])/g,'<span class="rf-revnote">$1$2$3</span>');
   // 마크다운 표 판별 도우미
   const isTableRow=s=>/\|/.test(s) && s.replace(/[^|]/g,'').length>=1;
   const isSepRow=s=>{
@@ -6592,8 +6657,8 @@ async function doSearchInternal(q, _mySeq){
       _intClearRelLaw(); return;
     }
     if(!d.success || (!hasText && !hasStruct && !hasName)){
-      setStatus(`"${escHtml(q)}" 내규 검색 결과가 없습니다`);
-      renderEmpty(`"${escHtml(q)}"에 해당하는 내규를 찾지 못했습니다`);
+      setStatus('');
+      renderEmpty(`"${escHtml(q)}"에 해당하는 내규를 찾지 못했습니다`, _emptyNext(q));
       _intClearRelLaw(); return;
     }
     if(!hasText && !hasStruct){ document.getElementById('results').innerHTML=''; }
@@ -7731,11 +7796,19 @@ function closePanel(){
   const rlb=document.getElementById('refListBtn'); if(rlb)rlb.style.cssText='';
 }
 
-function renderEmpty(msg){
+// 결과 없음 화면의 다음 할 일: 낱말 하나로 다시 찾기 · 내규 목록 · 에이전트
+function _emptyNext(q){
+  const ws=[...new Set(String(q||'').split(/\s+/).filter(w=>w.length>=2))].slice(0,3);
+  const again = ws.length>1 ? ws.map(w=>`<button type="button" class="empty-act" onclick="quick('${argAttr(w)}')">「${escHtml(w)}」만 찾기</button>`).join('') : '';
+  return again+
+    `<button type="button" class="empty-act" onclick="document.getElementById('listBadge').click()">내규 목록에서 찾기</button>`+
+    `<button type="button" class="empty-act" onclick="setAppMode('agent',{push:true})">내규 에이전트에 묻기</button>`;
+}
+function renderEmpty(msg, acts){
   const tb=document.getElementById('regToolbar'); if(tb){ tb.style.display='none'; tb.innerHTML=''; }
   const rf=document.getElementById('resFilter'); if(rf){ rf.style.display='none'; rf.innerHTML=''; }
   _currentResults=null;
-  document.getElementById('results').innerHTML=`<div class="empty"><div class="empty-icon">${_icon('search')}</div><p>${msg}</p></div>`;
+  document.getElementById('results').innerHTML=`<div class="empty"><div class="empty-icon">${_icon('search')}</div><p>${msg}</p>${acts?`<div class="empty-acts">${acts}</div>`:''}</div>`;
 }
 
 // ── API 상태 ──
@@ -7785,16 +7858,17 @@ async function checkStatus(){
     clearTimeout(tid2);
     const d2    = await r2.json();
     if(d2.law_api){
-      badge.textContent = 'API 연결됨';
+      badge.textContent = 'API 연결됨'; badge.removeAttribute('aria-label');
       badge.style.cssText = 'background:var(--color-ok-tint);color:var(--color-ok-ink);cursor:pointer;';
     } else {
       badge.hidden = false;
-      badge.textContent = '법령 연결 지연 · 재시도';
+      badge.innerHTML = '<span class="ab-long">법령 연결 지연 · 재시도</span><span class="ab-short" aria-hidden="true">법령 지연</span>';
+      badge.setAttribute('aria-label','법령 연결 지연 — 눌러서 다시 확인');
       badge.style.cssText = 'background:var(--color-warn-tint);color:var(--color-clay-ink);cursor:pointer;';
       badge.title = (d2.message||'') + ' · 클릭하면 다시 확인';
     }
   }catch{
-    badge.textContent = '서버 연결됨';
+    badge.textContent = '서버 연결됨'; badge.removeAttribute('aria-label');
     badge.style.cssText = 'background:var(--color-ok-tint);color:var(--color-ok-ink);cursor:pointer;';
     badge.title = '법제처 연결 확인 중... · 클릭하면 다시 확인';
   }
@@ -10222,6 +10296,7 @@ function wsBackToList(opt){
 }
 function wsUpdateCnt(){
   const c=document.getElementById('wsCnt'); if(c) c.textContent=_wsPanes.length;
+  { const w=document.getElementById('workspace'); if(w) w.classList.toggle('ws-single', _wsPanes.length<=1); }
   const h=document.getElementById('wsHint'); if(h) h.style.display=_wsPanes.length>1?'none':'';
 }
 function wsUpdateFloat(){
@@ -10946,7 +11021,7 @@ function _wsInjectArtFav(root, pane){
     const on=favHas(item);
     const btn=document.createElement('button');
     btn.className='art-fav'+(on?' on':''); btn.type='button';
-    btn.title='이 조문 즐겨찾기'; btn.setAttribute('aria-pressed', on); btn.textContent=on?'★':'☆';
+    btn.title='즐겨찾기 — 상단 ☆ 목록에 모아 둡니다'; btn.setAttribute('aria-label', art+' 즐겨찾기'); btn.setAttribute('aria-pressed', on); btn.textContent=on?'★':'☆';
     btn.addEventListener('click', ev=>{ ev.stopPropagation();
       const added=toggleFavItem(item); btn.classList.toggle('on',added); btn.textContent=added?'★':'☆'; btn.setAttribute('aria-pressed',added); });
     if(docType!=='internal'){ h.insertBefore(btn, h.firstChild); return; }
@@ -10955,13 +11030,13 @@ function _wsInjectArtFav(root, pane){
     const bmKey='bm__'+encodeURIComponent(name)+'__'+ak.enc;
     const memoKey='memo__'+ak.enc+'__'+encodeURIComponent(name);
     const bmBtn=document.createElement('button'); bmBtn.type='button';
-    bmBtn.className='art-bm'+(_lsGet(bmKey)?' on':''); bmBtn.title='이 조문 북마크'; bmBtn.innerHTML=_icon('bookmark');
+    bmBtn.className='art-bm'+(_lsGet(bmKey)?' on':''); bmBtn.title='북마크 — 읽던 자리 표시(북마크·메모 모음에 쌓입니다)'; bmBtn.setAttribute('aria-label', art+' 북마크'); bmBtn.setAttribute('aria-pressed', !!_lsGet(bmKey)); bmBtn.innerHTML=_icon('bookmark');
     bmBtn.addEventListener('click', ev=>{ ev.stopPropagation();
-      if(_lsGet(bmKey)){ _lsDel(bmKey); bmBtn.classList.remove('on'); }
-      else { if(!_lsSet(bmKey, JSON.stringify({law:name,docType:'internal',no:ak.no,title:artTitle,savedAt:new Date().toISOString()}))) return; bmBtn.classList.add('on');
+      if(_lsGet(bmKey)){ _lsDel(bmKey); bmBtn.classList.remove('on'); bmBtn.setAttribute('aria-pressed',false); }
+      else { if(!_lsSet(bmKey, JSON.stringify({law:name,docType:'internal',no:ak.no,title:artTitle,savedAt:new Date().toISOString()}))) return; bmBtn.classList.add('on'); bmBtn.setAttribute('aria-pressed',true);
         if(typeof _toast==='function') _toast('조문을 북마크했습니다.',1600); } });
     const moBtn=document.createElement('button'); moBtn.type='button';
-    moBtn.className='art-memo'+((_lsGet(memoKey)||'').trim()?' on':''); moBtn.title='이 조문 메모'; moBtn.innerHTML=_icon('memo');
+    moBtn.className='art-memo'+((_lsGet(memoKey)||'').trim()?' on':''); moBtn.title='이 조문 메모'; moBtn.setAttribute('aria-label', art+' 메모'); moBtn.innerHTML=_icon('memo');
     moBtn.addEventListener('click', ev=>{ ev.stopPropagation();
       const nx=h.nextSibling;
       if(nx && nx.classList && nx.classList.contains('rf-memo-ed')){ nx.remove(); return; }
