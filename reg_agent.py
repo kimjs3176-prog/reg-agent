@@ -5153,22 +5153,68 @@ def heuristic_plan(req: str) -> dict:
     return plan
 
 
+_REG_NAME_SUFFIX = r"(?:규정|규칙|지침|세칙|요령|정관)"
+_REG_NAME_GENERIC = {"관련", "해당", "상위", "하위", "내부", "기관", "우리", "모든", "다른", "각종", "이", "그", "위", "동", "본",
+                     "시행", "운영", "관리", "현행", "기존", "새", "신규", "내규", "사규", "법령", "법률"}
+
+
+def _named_regs(req: str) -> list:
+    """요청에 적힌 내규명 — 「…」 안의 이름, 또는 띄어 쓰지 않은 ‘○○규정·규칙·지침·세칙·요령·정관’ 낱말(일반어 앞말은 뺀다)."""
+    out = [x.strip() for x in re.findall(r"「([^」]{2,40})」", req) if re.search(_REG_NAME_SUFFIX + r"$", x.strip())]
+    rest = re.sub(r"「[^」]*」", " ", req)
+    for m in re.finditer(r"(?<![가-힣A-Za-z0-9·])([가-힣A-Za-z0-9·]{1,30}?" + _REG_NAME_SUFFIX + r"(?:시행세칙|시행규칙|운영지침|세칙)?)", rest):
+        name = m.group(1)
+        pre = re.sub(_REG_NAME_SUFFIX + r"(?:시행세칙|시행규칙|운영지침|세칙)?$", "", name)
+        if len(pre) >= 2 and pre not in _REG_NAME_GENERIC and not re.search(r"(법|령)$", pre):
+            out.append(name)
+    return list(dict.fromkeys(out))
+
+
+def _named_match(name: str, regs: list):
+    """내규명과 맞는 내규 — 이름이 같거나, 그 이름을 품은 내규가 하나뿐일 때(줄인 이름)."""
+    k = _nk(name)
+    same = [r for r in regs if _nk(r["title"]) == k]
+    if same:
+        return same[0]
+    part = [r for r in regs if k and k in _nk(r["title"])]
+    return part[0] if len(part) == 1 else None
+
+
 def _resolve_targets(plan: dict, req: str):
-    """개정: 대상 내규·조문을 고른다(명시된 내규명 우선, 없으면 유사 검색)."""
-    reg = None
-    for r in sorted(all_regs(), key=lambda x: -len(x["title"])):
-        if _nk(r["title"]) and _nk(r["title"]) in _nk(req):
-            reg = r
-            break
-    if not reg and plan.get("reg_hint"):
+    """개정: 대상 내규·조문을 고른다(명시된 내규명 우선, 없으면 유사 검색).
+    요청에 적은 내규명이 등록된 내규에 없으면 비슷한 내규로 조용히 바꾸지 않고 reg_missing 으로 알린다(화면은 ‘확인 필요’)."""
+    regs = all_regs()
+    named = _named_regs(req)
+    hits = [(n, _named_match(n, regs)) for n in named]
+    reg = next((r for _, r in hits if r), None)
+    if reg and _nk(reg["title"]) not in _nk(req):
+        n = next(n for n, r in hits if r is reg)
+        plan["reasoning"].append(f"요청의 「{n}」{_josa(n, ('을', '를'))} 「{reg['title']}」{_josa(reg['title'], ('으로', '로'))} 찾았습니다")
+    if not reg:
+        for r in sorted(regs, key=lambda x: -len(x["title"])):
+            if _nk(r["title"]) and _nk(r["title"]) in _nk(req):
+                reg = r
+                break
+    lost = [n for n, r in hits if not r] if not any(r for _, r in hits) else []
+    if reg and lost and any(_nk(reg["title"]) in _nk(n) for n in lost):
+        reg = None                                  # “여비규정시행세칙”이 없는데 그 안의 “여비규정”을 고른 경우 — 이름이 다르다
+    if not reg and plan.get("reg_hint") and not lost:
         reg = find_reg("", plan["reg_hint"])
     q = " ".join(x for x in [plan.get("intent") or req, req] if x)[:600]
     sim = similar_search(q, "", 15)
     if not reg and sim["regs"]:
         reg = find_reg(sim["regs"][0]["slug"])
-        plan["reasoning"].append(f"유사 검색으로 「{reg['title']}」{_josa(reg['title'], ('을', '를'))} 대상으로 선택(관련도 1위)")
+        if lost:
+            plan["reg_missing"] = lost[0]
+            plan["reasoning"].append(f"요청한 「{lost[0]}」{_josa(lost[0], ('은', '는'))} 등록된 {ORG['reg_word']}에 없습니다 — 내용이 가까운 "
+                                     f"「{reg['title']}」{_josa(reg['title'], ('을', '를'))} 골랐으니 대상이 맞는지 확인하세요(확인 필요)")
+        else:
+            plan["reasoning"].append(f"유사 검색으로 「{reg['title']}」{_josa(reg['title'], ('을', '를'))} 대상으로 선택(관련도 1위)")
     elif reg:
         plan["reasoning"].append(f"요청에 내규명 「{reg['title']}」{_josa(reg['title'], ('이', '가'))} 있어 대상으로 선택")
+    elif lost:
+        plan["reg_missing"] = lost[0]
+        plan["reasoning"].append(f"요청한 「{lost[0]}」{_josa(lost[0], ('은', '는'))} 등록된 {ORG['reg_word']}에 없습니다(확인 필요)")
     if not reg:
         return
     plan["reg"] = {"slug": reg["slug"], "title": reg["title"], "category": reg["category"]}
