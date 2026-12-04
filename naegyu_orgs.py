@@ -38,7 +38,9 @@ from flask import Response, g, jsonify, request
 ORG_ROOT = os.environ.get("NAEGYU_ORG_DIR") or os.path.join(tempfile.gettempdir(), "naegyu-orgs")
 COOKIE = "ng_org"
 _ID_RE = re.compile(r"^[A-Z]\d{3,6}$")
-LIST_KEEP = 30 * 86400                  # KV 에 목록을 남겨 두는 기간(변환본과 같게) — 하루 지난 목록으로도 새 서버를 채우고 뒤에서 새로 받는다
+KV_TTL = float(os.environ.get("NAEGYU_KV_DAYS", "14")) * 86400   # KV 에 기관 변환본을 두는 기간 — 쓰는 기관은 warm 때마다 늘린다(안 쓰는 기관만 사라짐)
+PREV_TTL = 7 * 86400                    # 이전 판 본문(비교용) — 다시 받을 수 있어 짧게
+LIST_KEEP = KV_TTL                      # KV 에 목록을 남겨 두는 기간(변환본과 같게) — 하루 지난 목록으로도 새 서버를 채우고 뒤에서 새로 받는다
 LIST_TTL = 24 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기 — KV 에 두어 서버끼리 같이 쓴다
 MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버에서 동시에 준비하는 기관 수(ALIO·서버 부담)
 MAX_ORGS = int(os.environ.get("NAEGYU_MAX_ORGS", "8"))             # 한 서버 임시 저장소에 두는 기관 수
@@ -267,7 +269,7 @@ def _kv_get(N, oid: str, keys: list) -> dict:
     return out
 
 
-def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float = 30 * 86400) -> dict | None:
+def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float = KV_TTL) -> dict | None:
     """큰 값(이미 압축한 바이트)을 KV_MAX 조각으로 나눠 둔다 — 조각마다 따로(Upstash 요청 1MB), 동시에. → {parts, sha} | None(너무 큼)."""
     b64 = base64.b64encode(raw).decode()
     parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
@@ -297,15 +299,18 @@ def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
     return raw if hashlib.sha256(raw).hexdigest() == meta.get("sha") else None
 
 
-def _kv_put(N, oid: str, k: str, item: dict, ttl: float = 30 * 86400) -> None:
+def _kv_put(N, oid: str, k: str, item: dict, ttl: float = KV_TTL) -> bool:
+    """값 하나 쓰기 — 썼으면 True(실패·너무 큼은 False, 예외는 내지 않는다)."""
     if not _kv_on(N):
-        return
+        return False
     try:
         v = base64.b64encode(zlib.compress(json.dumps(item, ensure_ascii=False).encode("utf-8"), 6)).decode()
         if len(v) <= KV_MAX:
             N._redis([["SET", f"ng:{oid}:{k}", v, "EX", str(int(ttl))]])
+            return True
     except Exception as e:
         print(f"[org] KV 쓰기 실패: {type(e).__name__}")
+    return False
 
 
 def _convert(N, oid: str, r: dict, deadline: float) -> dict:
@@ -419,7 +424,7 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
         if not text.strip():
             raise ValueError("이전 판 파일에서 본문을 읽지 못했습니다(스캔 문서 등). ALIO 원문으로 확인하세요.")
         if N is not None:
-            _kv_put(N, oid, kk, {"text": text})
+            _kv_put(N, oid, kk, {"text": text}, ttl=PREV_TTL)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -890,12 +895,16 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
         if prev is None:
             prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
         if not force and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
+            if not prev.get("dropped"):
+                _drop_items(N, oid, prev)
             return True
         base = f"{PACK_KEY}:{sha[:12]}"
         meta = _kv_put_parts(N, oid, base, raw, PACK_MAX_PARTS)
         if not meta:
             return False
-        _kv_put(N, oid, PACK_KEY, {**meta, "v": PACK_V, "base": base, "n": n, "at": time.time()})
+        meta = {**meta, "v": PACK_V, "base": base, "n": n, "at": time.time()}
+        if _kv_put(N, oid, PACK_KEY, meta):              # 목차까지 썼을 때만 — 묶음에 다 들었으니 규정별 키는 지운다(두 벌 두지 않게)
+            _drop_items(N, oid, meta)
         if isinstance(prev, dict) and isinstance(prev.get("base"), str) and prev.get("base") != base \
                 and prev["base"].startswith(PACK_KEY + ":"):
             try:                                         # 예전 묶음 조각 — 지금 읽는 중인 서버는 지문이 안 맞아 규정별 키로 넘어간다
@@ -906,6 +915,127 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
     except Exception as e:                               # noqa: BLE001
         print(f"[org] KV 묶음 저장 실패({oid}): {type(e).__name__}")
         return False
+
+
+def _kv_del(N, keys: list) -> int:
+    """KV 키 지우기(파이프라인 50개씩). 지운 수. 저장소가 가득 차도 지우기는 된다."""
+    n = 0
+    for i in range(0, len(keys), 50):
+        n += sum(int(x or 0) for x in N._redis([["DEL", k] for k in keys[i:i + 50]]))
+    return n
+
+
+def _drop_items(N, oid: str, meta: dict) -> None:
+    """묶음을 다 둔 기관의 규정별 키(ng:<기관>:<idx>:<mod>)를 지우고 묶음 목차에 표시한다.
+    규정별 키는 준비 도중(여러 번 나눠 부름·다른 인스턴스) 이어 받기용 — 묶음이 생기면 같은 내용이 두 벌이 된다.
+    지울 키는 manifest(이 서버가 묶음을 만든 목록)에서 고른다. 실패해도 TTL 로 사라진다."""
+    try:
+        man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
+        keys = [f"ng:{oid}:{_man_key(m)}" for m in man if m.get("alio_idx")]
+        if keys:
+            _kv_del(N, keys)
+        if isinstance(meta, dict):
+            _kv_put(N, oid, PACK_KEY, {**meta, "dropped": True})
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] 규정별 키 정리 실패({oid}): {type(e).__name__}")
+
+
+def _kv_touch(N, oid: str, head: dict) -> None:
+    """쓰는 기관의 KV 보관 기간을 늘린다(목록·묶음·색인·건강검진 — 조각 포함). 안 쓰는 기관만 KV_TTL 뒤에 사라진다."""
+    t = str(int(KV_TTL))
+    keys = ["list", PACK_KEY, DERIVED_KEY, HEALTH_KEY]
+    pk, dk = head.get(PACK_KEY), head.get(DERIVED_KEY)
+    if isinstance(pk, dict) and isinstance(pk.get("base"), str):
+        keys += [f"{pk['base']}:{i}" for i in range(min(int(pk.get("parts") or 0), PACK_MAX_PARTS))]
+    if isinstance(dk, dict):
+        keys += [f"{DERIVED_KEY}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
+    try:
+        N._redis([["EXPIRE", f"ng:{oid}:{k}", t] for k in keys])
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] KV 보관 기간 늘리기 실패({oid}): {type(e).__name__}")
+
+
+# ── KV 정리(gc) — 묶음이 있는 기관의 규정별 키·예전 묶음 조각을 지운다 ─────────────────────────────
+#  예전 서버가 남긴 중복(규정별 키 + 묶음)을 치운다. 서버마다 GC_EVERY 에 한 번(여러 서버면 KV 잠금으로 하나만),
+#  관리자는 /api/org/kv-gc 로 바로 돌리고 사용량(키 수·바이트)을 본다.
+GC_EVERY = 12 * 3600
+_gc_state = {"at": 0.0, "running": False}
+_ITEM_SUFFIX = re.compile(r"^\d+:\d*$")                 # 규정별 키 꼬리 '<idx>:<mod>'
+_PACK_PART = re.compile(r"^pack:([0-9a-f]{12}):\d+$")
+
+
+def _kv_scan(N, match: str = "ng:*") -> list:
+    keys, cur = [], "0"
+    for _ in range(10000):
+        res = N._redis([["SCAN", cur, "MATCH", match, "COUNT", "1000"]])[0] or ["0", []]
+        cur, part = str(res[0]), res[1] or []
+        keys += part
+        if cur == "0":
+            break
+    return keys
+
+
+def kv_gc(N, usage: bool = False) -> dict:
+    """묶음이 있는 기관(ng:<기관>:pack)의 규정별 키와, 지금 묶음이 아닌 예전 묶음 조각을 지운다.
+    usage 면 지우기 전 키 수·바이트(STRLEN)를 갈래별로 센다."""
+    keys = _kv_scan(N)
+    by: dict = {}
+    for k in keys:
+        parts = k.split(":", 2)
+        if len(parts) == 3 and valid_id(parts[1]) == parts[1]:
+            by.setdefault(parts[1], []).append(parts[2])
+    out = {"keys": len(keys), "orgs": len(by), "deleted": 0}
+    if usage and keys:
+        sizes = []
+        for i in range(0, len(keys), 200):
+            sizes += N._redis([["STRLEN", k] for k in keys[i:i + 200]])
+        cat: dict = {}
+        for k, n in zip(keys, sizes):
+            rest = k.split(":", 2)[2] if k.count(":") >= 2 else k
+            c = ("item" if _ITEM_SUFFIX.match(rest) else rest.split(":")[0])
+            a = cat.setdefault(c, [0, 0])
+            a[0] += 1
+            a[1] += int(n or 0)
+        out["usage"] = {c: {"keys": a[0], "mb": round(a[1] / 1e6, 2)} for c, a in sorted(cat.items(), key=lambda x: -x[1][1])}
+        out["mb"] = round(sum(a[1] for a in cat.values()) / 1e6, 2)
+    for oid, rest in by.items():
+        if PACK_KEY not in rest:
+            continue
+        meta = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
+        if not isinstance(meta, dict) or meta.get("v") != PACK_V or not isinstance(meta.get("base"), str):
+            continue
+        cur_sha = meta["base"].split(":", 1)[-1]
+        drop = [f"ng:{oid}:{r}" for r in rest if _ITEM_SUFFIX.match(r)
+                or ((m := _PACK_PART.match(r)) and m.group(1) != cur_sha)]
+        if drop:
+            out["deleted"] += _kv_del(N, drop)
+        if not meta.get("dropped"):
+            _kv_put(N, oid, PACK_KEY, {**meta, "dropped": True})
+    return out
+
+
+def _gc_maybe(N) -> None:
+    """이 서버에서 GC_EVERY 가 지났으면 뒤에서 한 번 정리한다(다른 서버가 방금 했으면 KV 잠금으로 건너뜀)."""
+    if not _kv_on(N) or _gc_state["running"] or time.time() - _gc_state["at"] < GC_EVERY \
+            or os.environ.get("NAEGYU_KV_GC", "1") == "0":
+        return
+    _gc_state.update(at=time.time(), running=True)
+
+    def run():
+        try:
+            try:
+                got = N._redis([["SET", "ng:gc:lock", "1", "NX", "EX", str(GC_EVERY)]])[0]
+            except Exception:                            # noqa: BLE001 — 가득 차 쓰기가 막혔어도 지우기는 된다
+                got = "OK"
+            if got:
+                r = kv_gc(N)
+                print(f"[org] KV 정리: 키 {r['keys']} · 기관 {r['orgs']} · 지움 {r['deleted']}", flush=True)
+        except Exception as e:                           # noqa: BLE001
+            print(f"[org] KV 정리 실패: {type(e).__name__}")
+        finally:
+            _gc_state["running"] = False
+
+    threading.Thread(target=run, name="org-kv-gc", daemon=True).start()
 
 
 def _pack_load(N, oid: str, meta) -> dict:
@@ -1040,6 +1170,12 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     if done and from_pack != set(cur) - final:           # 묶음이 없거나 모자랐다 — 다음 인스턴스를 위해 새로 둔다
         pack_save(N, oid, prev=head.get(PACK_KEY), force=True)
         tm.mark("pack_save")
+    elif from_pack:
+        pk = head.get(PACK_KEY)
+        if isinstance(pk, dict) and not pk.get("dropped"):   # 예전 서버가 남긴 규정별 키(묶음과 같은 내용) — 이번에 치운다
+            _drop_items(N, oid, pk)
+        _kv_touch(N, oid, head)                          # 쓰는 기관은 보관 기간을 늘린다
+        tm.mark("kv_touch")
     if stale:
         _refresh_list_bg(oid)
     return "done" if done else "partial"
@@ -1367,6 +1503,8 @@ def _before():
     oid = selected()
     if oid and oid == bundled_id():
         oid = ""                                         # 저장소 내규 그대로(의미 검색 색인까지 있는 판)
+    if oid and _mods.get("server") is not None:
+        _gc_maybe(_mods["server"])                       # 서버마다 12시간에 한 번 KV 중복 정리(뒤에서)
     mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
     if not oid:
         if require_pick():
@@ -1415,6 +1553,21 @@ def register(app, N) -> None:
     _pristine.update({"server": _clone_all(_snap(N, _SERVER_KEYS)), "attach": _clone_all(_snap(reg_attach, _ATTACH_KEYS))})
     app.before_request(_before)
     app.teardown_request(_teardown)
+
+    @app.route("/api/org/kv-gc", methods=["POST"])
+    def org_kv_gc():
+        """관리자: KV 중복(묶음이 있는 기관의 규정별 키·예전 묶음 조각)을 바로 지우고 사용량을 본다(X-Upload-Token)."""
+        ok, msg = N._upload_authorized()
+        if not ok:
+            return jsonify({"success": False, "error": msg}), 403
+        if not _kv_on(N):
+            return jsonify({"success": False, "error": "KV(Upstash)가 연결돼 있지 않습니다."}), 400
+        try:
+            r = kv_gc(N, usage=request.args.get("usage") == "1")
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": f"KV 정리 실패: {type(e).__name__}"}), 502
+        _gc_state["at"] = time.time()
+        return jsonify({"success": True, **r})
 
     @app.route("/api/org/search")
     def org_search():

@@ -12,6 +12,7 @@ if not os.environ.get("LAW_OC"):                 # 빈 값으로 내보낸 셸�
 os.environ.setdefault("MCP_PER_MIN", "1000000")
 # 법제처 공식 MCP 보완(law_mcp)은 밖으로 나가므로 시험에서는 끈다 — test_law_mcp 가 가짜 응답으로 켜서 시험한다
 os.environ["LAW_MCP_OFF"] = "1"
+os.environ.setdefault("NAEGYU_KV_GC", "0")          # 뒤에서 도는 KV 정리가 다른 시험의 KV 호출 기록에 섞이지 않게
 
 
 @pytest.fixture(scope="session")

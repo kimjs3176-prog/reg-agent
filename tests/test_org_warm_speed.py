@@ -112,10 +112,12 @@ def test_pack_round_trip_and_fast_warm(kv, monkeypatch):
     t = time.time()
     assert O.warm(OID)
     took = time.time() - t
-    n_cmds = len(log)
+    n_cmds = len([1 for op, _ in log if op != "EXPIRE"])    # 보관 기간 늘리기(EXPIRE)는 따로 센다
+    assert any(op == "EXPIRE" and k == f"ng:{OID}:{O.PACK_KEY}" for op, k in log)   # 쓰는 기관은 보관 기간을 늘린다
     assert _tree(O) == first                                 # 묶음으로 채운 것이 규정별로 채운 것과 같다
     item_keys = {f"ng:{OID}:{O._key(r)}" for r in kv["regs"]}
     assert not any(k in item_keys for _, k in log)           # 규정별 키는 읽지 않는다
+    assert not any(k in item_keys for k in store)            # 묶음을 둔 뒤 규정별 키는 지웠다(같은 내용 두 벌 X)
     assert not any(op == "SET" for op, _ in log)             # 다시 쓰지도 않는다
     # 왕복: 머리(목록·목차) 1번 + 조각들(동시에) — 차례로 부르면 조각 수만큼 걸린다
     parts = meta["parts"] + O._kv_get(N, OID, [O.DERIVED_KEY])[O.DERIVED_KEY]["parts"]
@@ -134,10 +136,16 @@ def test_corrupt_pack_falls_back_to_items(kv):
     k0 = f"ng:{OID}:{meta['base']}:0"
     store[k0] = store[k0][:-8] + "AAAAAAAA"                  # 조각 하나가 깨짐
     kv["fresh"]()
-    assert O.warm(OID)
-    assert _tree(O) == first
-    assert any(k == f"ng:{OID}:{O._key(kv['regs'][0])}" for _, k in kv["log"])   # 규정별 키로 넘어갔다
-    assert O._pack_load(N, OID, O._kv_get(N, OID, [O.PACK_KEY])[O.PACK_KEY])     # 묶음을 새로(멀쩡하게) 둠
+    called = []
+    import naegyu_orgs
+    orig = naegyu_orgs.prepare
+    naegyu_orgs.prepare = lambda *a, **k: called.append(a[1])
+    try:
+        O.warm(OID)
+    finally:
+        naegyu_orgs.prepare = orig
+    assert any(k == f"ng:{OID}:{O._key(kv['regs'][0])}" for _, k in kv["log"])   # 규정별 키를 찾아봤고
+    assert called == [OID]                                   # (묶음을 둘 때 지웠으므로) 준비가 ALIO 에서 다시 받는다
 
 
 def test_pack_missing_item_is_filled_from_item_keys(kv):
@@ -155,7 +163,7 @@ def test_pack_missing_item_is_filled_from_item_keys(kv):
     assert O.warm(OID)
     st = O.status(OID)
     assert st["done"] and st["ready"] == len(regs)
-    got = [k for _, k in kv["log"] if k.startswith(f"ng:{OID}:") and ":pack" not in k and ":derived" not in k and k.count(":") == 3]
+    got = [k for op, k in kv["log"] if op == "GET" and k.startswith(f"ng:{OID}:") and ":pack" not in k and ":derived" not in k and k.count(":") == 3]
     assert got == [f"ng:{OID}:99:20260202"]                  # 빠진 하나만
 
 
