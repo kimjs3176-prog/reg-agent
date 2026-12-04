@@ -57,7 +57,7 @@ FAIL_V = 2                              # 변환기를 고치면 올린다 — �
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
 _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
                 "_VEC_CACHE", "_VEC_BIN", "_VEC_META", "_INT_COMPACT_CNT", "_INTERNAL_LIST_CACHE", "_HIER_CACHE",
-                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS")
+                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS", "STATS_NS", "_stats_cache")
 _CHUNK_KEYS = ("REG_DIR", "MANIFEST")
 _ATTACH_KEYS = ("REG_DIR", "_CACHE")
 
@@ -67,6 +67,15 @@ _org_locks: dict = {}
 _ctx: dict = {}                         # 기관코드 → {모듈 이름: {전역 이름: 값}}
 _pristine: dict = {}                    # 처음(아무 데이터도 읽기 전) 캐시 모양 — 새 기관 캐시를 만들 때 복사
 _mods: dict = {}
+_ctx_gen: dict = {}                     # 기관코드 → 캐시를 버린 횟수 — 버린 뒤 끝난 요청이 옛 캐시를 되돌려 놓지 않게
+
+
+def _drop_ctx(oid: str) -> None:
+    """그 기관의 요청용 캐시(화면·에이전트)를 버린다 — 목록이 바뀌었거나 지웠을 때.
+    준비(prepare)는 _swap_lock 없이 이것을 부르므로, 그때 돌던 요청은 끝나며 캐시를 남기지 않는다(세대 번호로 가림)."""
+    _ctx_gen[oid] = _ctx_gen.get(oid, 0) + 1
+    _ctx.pop(oid, None)
+    _agent["ctx"].pop(oid, None)
 
 
 def _olock(oid: str) -> threading.Lock:
@@ -211,8 +220,7 @@ def evict(keep: str = "") -> list:
         try:
             with _swap_lock:
                 shutil.rmtree(org_dir(oid), ignore_errors=True)
-                _ctx.pop(oid, None)
-                _agent["ctx"].pop(oid, None)
+                _drop_ctx(oid)
             gone.append(oid)
         finally:
             lk.release()
@@ -665,8 +673,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             man = [m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur_keys] + added
             man.sort(key=lambda m: m["title"])
             _write_json(mp, man)
-            _ctx.pop(oid, None)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
-            _agent["ctx"].pop(oid, None)
+            _drop_ctx(oid)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
         _write_json(fp, failed)
         if json.dumps(failed, sort_keys=True) != failed0:
             _kv_put(N, oid, "failed", failed, ttl=LIST_TTL)
@@ -783,8 +790,7 @@ def seed(N, oid: str, items: list) -> dict:
             man = man + added
             man.sort(key=lambda m: m["title"])
             _write_json(mp, man)
-            _ctx.pop(oid, None)
-            _agent["ctx"].pop(oid, None)
+            _drop_ctx(oid)
             if status(oid)["done"]:
                 health_precompute(oid)                   # 브라우저 묶음으로 채운 서버도 첫 건강검진을 바로
                 derived_restore(oid) or derived_precompute(oid)
@@ -812,7 +818,7 @@ def _fresh(oid: str) -> dict:
     man = _read_json(os.path.join(d, "manifest.json"), []) or []
     s = _clone_all(_pristine["server"])
     s.update({"REG_DIR": os.path.join(d, "regulations"), "REG_MANIFEST_PATH": os.path.join(d, "manifest.json"),
-              "REG_URL_PREFIX": f"/org-regs/{oid}", "_REG_MANIFEST": man,
+              "REG_URL_PREFIX": f"/org-regs/{oid}", "_REG_MANIFEST": man, "STATS_NS": f"o:{oid}:",
               "_VEC_BIN": os.path.join(d, "no_vectors.bin"), "_VEC_META": os.path.join(d, "no_vectors.json")})
     c = {"REG_DIR": os.path.join(d, "regulations"), "MANIFEST": os.path.join(d, "manifest.json")}
     a = _clone_all(_pristine["attach"])
@@ -831,11 +837,24 @@ def _current() -> dict:
             "attach": _snap(_mods["attach"], _ATTACH_KEYS)}
 
 
+def _header_org(h) -> str | None:
+    """화면이 보내는 X-Org 머리글 — 그 화면을 연 기관. '-' 는 '기관 없음(저장소 내규)', 없으면 None.
+    쿠키는 브라우저 탭끼리 함께 쓰므로, 다른 탭에서 기관을 바꿔도 이 화면은 자기 기관으로 묻게 머리글을 먼저 본다."""
+    h = (h or "").strip()
+    if not h:
+        return None
+    return "" if h == "-" else valid_id(h)
+
+
 def selected() -> str:
-    """고른 기관 — 쿠키(화면), X-Org 머리글, ?org=(MCP 주소 등)."""
+    """고른 기관 — 주소(/기관번호), X-Org 머리글(그 화면의 기관), 쿠키(새 창·원문 보기), ?org=(MCP 주소 등)."""
     try:
-        return valid_id(g.get("_path_org") or request.cookies.get(COOKIE) or request.headers.get("X-Org")
-                        or request.args.get("org") or "")
+        if g.get("_path_org"):
+            return valid_id(g.get("_path_org"))
+        h = _header_org(request.headers.get("X-Org"))
+        if h is not None:
+            return h
+        return valid_id(request.cookies.get(COOKIE) or request.args.get("org") or "")
     except RuntimeError:                                 # 요청 밖
         return ""
 
@@ -1159,8 +1178,7 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     if der_raw:
         derived_restore(oid, raw=der_raw)                # '준비됨' 전에 — 그 사이 검색이 색인을 따로 만들지 않게
     _write_json(os.path.join(d, "manifest.json"), man)  # 마지막에 — 이것이 생기면 '준비됨'
-    _ctx.pop(oid, None)
-    _agent["ctx"].pop(oid, None)
+    _drop_ctx(oid)
     tm.mark("write_meta")
     if not derived_valid(oid):                           # KV 색인이 없거나 이 목록과 안 맞을 때만 새로 만든다(그리고 KV 에 둔다)
         derived_precompute(oid)
@@ -1458,6 +1476,9 @@ def agent_org(environ) -> str:
     """에이전트 요청의 고른 기관(쿠키 ng_org 또는 ?org=) — 저장소 내규 기관이면 ''."""
     from http.cookies import SimpleCookie
     from urllib.parse import parse_qs
+    h = _header_org(environ.get("HTTP_X_ORG"))
+    if h is not None:                                    # 그 화면의 기관(다른 탭에서 쿠키를 바꿔도 이 화면 기관으로)
+        return "" if not h or h == bundled_id() else h
     oid = ""
     try:
         ck = SimpleCookie(environ.get("HTTP_COOKIE") or "")
@@ -1474,17 +1495,21 @@ def agent_call(oid: str, fn):
         return fn()
     with _swap_lock:
         default = _agent_cur()
-        if oid not in _agent["ctx"]:
-            _agent["ctx"][oid] = _agent_fresh(oid)
-        _agent_apply(_agent["ctx"][oid])
+        gen = _ctx_gen.get(oid, 0)
         try:
+            if oid not in _agent["ctx"]:
+                _agent["ctx"][oid] = _agent_fresh(oid)
+            _agent_apply(_agent["ctx"][oid])
             return fn()
         finally:
-            _agent["ctx"][oid] = _agent_cur()
+            if _ctx_gen.get(oid, 0) == gen:               # 그 사이 캐시를 버렸으면(목록이 바뀜) 옛 것을 남기지 않는다
+                _agent["ctx"][oid] = _agent_cur()
             _agent_apply(default)
 
 
 _DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
+# 내규 랭킹·인기 검색어 — 기관마다 따로 센다(다른 기관 화면에 그 기관에 없는 내규 순위가 나오지 않게, 열람 기록도 그 기관 목록으로 확인)
+_STATS_PATHS = re.compile(r"^/api/stats/(?:reg|ranking|query|queries)/?$")
 
 
 def _mcp_error(msg: str):
@@ -1496,7 +1521,8 @@ def _mcp_error(msg: str):
 
 def _before():
     p = request.path or ""
-    if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
+    stats = bool(_STATS_PATHS.match(p))
+    if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/") or stats):
         return None
     if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/(?:api/)?regs/mcp/?$", p):
         return None                                      # MCP 연결 안내 화면·CORS 확인 — 기관 내규 채우기를 기다리지 않는다
@@ -1506,6 +1532,10 @@ def _before():
     if oid and _mods.get("server") is not None:
         _gc_maybe(_mods["server"])                       # 서버마다 12시간에 한 번 KV 중복 정리(뒤에서)
     mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
+    if stats and (not oid or not ready(oid)):
+        if oid:                                          # 아직 이 서버에 없는 기관 — 통계 때문에 채우기를 기다리지 않는다(빈 칸으로)
+            return jsonify({"ok": False, "enabled": True, "items": [], "org_not_ready": True})
+        return None                                      # 기관 없는 화면 — 예전 그대로
     if not oid:
         if require_pick():
             if mcp:
@@ -1525,10 +1555,19 @@ def _before():
     if time.time() - _last_used(oid) > 60:
         touch(oid)
     _swap_lock.acquire()
-    g._ng_org = (oid, _current())
-    if oid not in _ctx:
-        _ctx[oid] = _fresh(oid)
-    _apply(_ctx[oid])
+    default, gen = _current(), _ctx_gen.get(oid, 0)
+    try:
+        if oid not in _ctx:
+            _ctx[oid] = _fresh(oid)
+        _apply(_ctx[oid])
+    except BaseException:
+        # 바꿔 끼우다 멈추면 기본 데이터로 되돌리고 잠금을 푼다 — 기본 데이터가 그 기관 캐시로 남지 않게
+        try:
+            _apply(default)
+        finally:
+            _swap_lock.release()
+        raise
+    g._ng_org = (oid, default, gen)
     return None
 
 
@@ -1537,9 +1576,10 @@ def _teardown(_exc=None):
     if not st:
         return
     g._ng_org = None
-    oid, default = st
+    oid, default, gen = st
     try:
-        _ctx[oid] = _current()                           # 이 요청이 만든 기관 캐시를 남긴다
+        if _ctx_gen.get(oid, 0) == gen:                  # 이 요청이 만든 기관 캐시를 남긴다(그 사이 목록이 바뀌어 버렸으면 남기지 않음)
+            _ctx[oid] = _current()
         _apply(default)
     finally:
         _swap_lock.release()
