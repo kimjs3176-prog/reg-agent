@@ -329,19 +329,22 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
     pick = A.pick_latest(files)
     if not pick:
         raise ValueError("첨부 파일 없음")
-    _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
     fname = pick.get("fileName") or f"{title}.bin"
     ext = os.path.splitext(fname)[1].lower() or ".bin"
     category = N._guess_reg_category(title)
     meta = {"category": category, "revision": _revision(r.get("enf", "")), "effective_date": r.get("enf", ""),
             "department": "", "note": f"ALIO 공시본(시행 {r.get('enf', '')})", "uploader": "ALIO", "uploaded_at": N._now_kst()}
-    conv = _file_conv(N, title, fname, raw, meta)
+    with A.big_scope():                                  # 큰 파일은 받고 읽는 동안 이 서버에서 하나만(메모리)
+        _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+        conv = _file_conv(N, title, fname, raw, meta)
+        if len(raw) > MAX_ORIG:
+            raw = b""
     entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
              "alio_prev": _prev_list(A, files, pick)}
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
-            "orig": raw if len(raw) <= MAX_ORIG else b""}
+            "orig": raw}
 
 
 def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
@@ -422,11 +425,13 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
         text = got["text"]
     else:
         A = _alio()
-        _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={no}", binary=True, deadline=deadline)
         title = m.get("title") or "규정"
         meta = {"category": m.get("category", ""), "revision": f.get("label", ""), "effective_date": "", "department": "",
                 "note": "ALIO 이전 판", "uploader": "ALIO", "uploaded_at": ""}
-        text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta).get("text") or "")
+        with A.big_scope():
+            _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={no}", binary=True, deadline=deadline)
+            text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta).get("text") or "")
+            del raw
         if A.pdf_scrambled(text):
             text = A.pdf_unscramble(text)
         if not text.strip():
@@ -526,7 +531,7 @@ def _transient(e: BaseException) -> bool:
     kind = getattr(e, "kind", "")
     if kind in _PERM_KINDS:
         return False
-    if kind in ("NETWORK", "HTTP", "TIMEOUT", "SCHEMA") or isinstance(e, (TimeoutError, ConnectionError, OSError, cf.TimeoutError)):
+    if kind in ("NETWORK", "HTTP", "TIMEOUT", "SCHEMA", "BUSY") or isinstance(e, (TimeoutError, ConnectionError, OSError, cf.TimeoutError)):
         return True
     return "시간" in str(e) or "연결" in str(e)
 
@@ -635,13 +640,15 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         requeued: set = set()
         started: dict = {}                               # 파일별로 시작할 때 남아 있던 시간
 
-        def temp_fail(r, msg):
+        def temp_fail(r, msg, busy=False):
             """일시 오류 — 이번 준비의 마감에 잘렸는데 시간을 넉넉히 받지 못한 파일은 횟수를 세지 않는다(다음에 처음부터)."""
             k = _key(r)
             prev = failed.get(k) or {}
             n = int(prev.get("tries", 0)) if prev.get("kind") == "temp" else 0
             cut = time.time() >= deadline - 1.0
-            if not cut or started.get(k, 0) >= budget / 2:
+            if busy:
+                pass                                     # 큰 파일 차례를 기다리다 끝남 — 파일 탓이 아니니 세지 않는다
+            elif not cut or started.get(k, 0) >= budget / 2:
                 n += 1
             failed[k] = {"title": r["title"], "error": msg[:120], "v": FAIL_V, "kind": "temp", "tries": n, "at": time.time()}
             return n
@@ -665,7 +672,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                     except Exception as e:               # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
                         k = _key(r)
                         if _transient(e):
-                            tries = temp_fail(r, str(e) or type(e).__name__)
+                            tries = temp_fail(r, str(e) or type(e).__name__, getattr(e, "kind", "") == "BUSY")
                             if k not in requeued and tries < TEMP_TRIES and deadline - time.time() > 2 * START_MIN:
                                 requeued.add(k)          # 시간이 넉넉하면 이번에 한 번 더(잠깐 끊긴 것)
                                 queue.append(r)

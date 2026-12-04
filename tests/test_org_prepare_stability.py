@@ -62,6 +62,8 @@ class Fake:
                 time.sleep(0.02)
         elif act == "net":
             raise alio.AlioError("NETWORK", "알리오 응답 오류(HTTP 503)")
+        elif act == "busy":
+            raise alio.AlioError("BUSY", "다른 큰 규정 파일을 받는 중이라 이 파일은 잠시 뒤 이어서 받습니다.")
         elif act == "big":
             raise alio.AlioError("BIG", "규정 파일이 너무 큽니다(180MB).")
         elif act == "parse":
@@ -288,3 +290,15 @@ def test_too_big_notice_on_screen():
     html = (pathlib.Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8-sig")
     assert "function _orgBigNote(d)" in html and "_orgBigToast(o.id, d)" in html
     assert "n=(d.ready||0)+fl+tb" in html and "if(fl||tb)" in html
+
+
+def test_waiting_for_big_file_turn_is_not_counted_as_failure(ng, o, monkeypatch):
+    """큰 파일 차례를 기다리다 끝난 파일(BUSY)은 일시 오류지만 횟수를 세지 않는다 — 여러 번 겪어도 ‘받지 못한 파일’이 되지 않는다."""
+    f = Fake(monkeypatch, o, plan={"2": ["busy"] * 50})
+    for _ in range(o.TEMP_TRIES + 2):
+        st = o.prepare(ng, OID)
+        assert st["failed"] == [] and not st["done"] and st["ready"] == 5 and st["retrying"] == 1
+    assert f.calls["2"] > o.TEMP_TRIES                              # 세 번 넘게 겪어도 ‘받지 못한 파일’이 아님
+    f.plan["2"] = ["ok"] * 100                                      # 차례가 오면 받는다
+    st = _until_done(o, ng)
+    assert st["done"] and st["complete"] and st["ready"] == 6

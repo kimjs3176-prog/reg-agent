@@ -42,6 +42,37 @@ MAX_FILE = 25 * 1024 * 1024           # 규정 파일 하나(묶음 zip 안의 �
 MAX_DOWNLOAD = int(float(os.environ.get("ALIO_MAX_DOWNLOAD_MB", "150")) * 1024 * 1024)
 
 _lock = threading.Lock()
+# 큰 파일(MAX_FILE 넘음)은 서버 한 대에서 한 번에 하나만 받고 읽는다 — 파일 크기만큼 메모리에 올리므로(150MB 4개면 600MB)
+_BIG_GATE = threading.BoundedSemaphore(1)
+_tl = threading.local()                 # 이 스레드가 큰 파일 차례를 쥐었는지(big)·big_scope 안인지(scope)
+
+
+def _big_enter(deadline):
+    if getattr(_tl, "big", 0):
+        return
+    wait = max(0.0, (deadline - time.time() - 1.0) if deadline else RULE_BUDGET)
+    if not _BIG_GATE.acquire(timeout=wait):
+        raise AlioError("BUSY", "다른 큰 규정 파일을 받는 중이라 이 파일은 잠시 뒤 이어서 받습니다.")
+    _tl.big = 1
+
+
+def _big_leave():
+    if getattr(_tl, "big", 0):
+        _tl.big = 0
+        _BIG_GATE.release()
+
+
+@contextlib.contextmanager
+def big_scope():
+    """받은 큰 파일을 읽어 본문을 뽑을 때까지 차례를 쥐고 있게 한다(받기만 하고 놓으면 읽는 동안 다른 큰 파일이 또 올라온다)."""
+    outer = getattr(_tl, "scope", 0)
+    _tl.scope = outer + 1
+    try:
+        yield
+    finally:
+        _tl.scope = outer
+        if not outer:
+            _big_leave()
 TEXT_CACHE_CHARS = 20_000_000          # 본문 캐시 전체 글자 수 상한(서버 메모리 보호)
 _cache = {"orgs": None, "orgs_at": 0.0, "search": {}, "files": {}, "text": {}}
 
@@ -89,9 +120,16 @@ _S = _session()
 
 def _request(method: str, path: str, *, json_body=None, binary=False, retries=2, deadline=None):
     """deadline(time.time() 기준 마감 시각)이 있으면 그 안에서만 기다리고 다시 시도한다."""
+    if binary and not getattr(_tl, "scope", 0):          # big_scope 밖에서 받으면 받기가 끝날 때 차례를 놓는다
+        with big_scope():
+            return _request(method, path, json_body=json_body, binary=binary, retries=retries, deadline=deadline)
     last = None
     deadline = _cap(deadline)
-    for attempt in range(retries + 1):
+    wait_big = False
+    for attempt in range(retries + 2 if binary else retries + 1):   # 큰 파일 차례를 기다린 뒤 다시 묻는 한 번을 더
+        if wait_big:                                   # 연결을 닫고 차례를 기다린 뒤 다시 묻는다(연결을 오래 열어 두지 않게)
+            wait_big = False
+            _big_enter(deadline)
         left = (deadline - time.time()) if deadline else TIMEOUT
         if left < 0.8:
             break
@@ -117,6 +155,12 @@ def _request(method: str, path: str, *, json_body=None, binary=False, retries=2,
                     size = 0
                 if r.status_code == 200 and size > MAX_DOWNLOAD:
                     raise AlioError("BIG", f"규정 파일이 너무 큽니다({size // (1024 * 1024)}MB).")
+                if r.status_code == 200 and size > MAX_FILE and not getattr(_tl, "big", 0):
+                    if _BIG_GATE.acquire(blocking=False):
+                        _tl.big = 1
+                    else:
+                        wait_big = True
+                        continue
             if r.status_code != 200:
                 # 404·410 은 다시 받아도 같다(지운 공시·옮긴 파일) — 일시 오류(HTTP)와 따로 둔다
                 raise AlioError("GONE" if r.status_code in (404, 410) else "HTTP", f"알리오 응답 오류(HTTP {r.status_code})")
@@ -125,6 +169,8 @@ def _request(method: str, path: str, *, json_body=None, binary=False, retries=2,
                     buf = io.BytesIO()
                     for chunk in r.iter_content(65536):
                         buf.write(chunk)
+                        if buf.tell() > MAX_FILE:                # 크기를 미리 몰랐던 큰 파일 — 여기서 차례를 기다린다
+                            _big_enter(deadline)
                         if buf.tell() > MAX_DOWNLOAD:
                             raise AlioError("BIG", f"규정 파일이 너무 큽니다({MAX_DOWNLOAD // (1024 * 1024)}MB 넘음).")
                         if deadline and time.time() > deadline:
@@ -627,11 +673,13 @@ def rule_text(rule: dict, budget: float | None = None) -> dict:
     with _lock:
         t = _cache["text"].get(pick["fileNo"])
     if t is None:
-        r, raw = _request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
-        ct = r.headers.get("content-type", "")
-        if re.search(r"text/html|application/json", ct, re.I):
-            raise AlioError("SCHEMA", "알리오가 파일 대신 안내 페이지를 돌려주었습니다.")
-        t = file_text(pick["fileName"], raw)
+        with big_scope():
+            r, raw = _request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+            ct = r.headers.get("content-type", "")
+            if re.search(r"text/html|application/json", ct, re.I):
+                raise AlioError("SCHEMA", "알리오가 파일 대신 안내 페이지를 돌려주었습니다.")
+            t = file_text(pick["fileName"], raw)
+            del raw
         with _lock:
             _cache["text"][pick["fileNo"]] = t
             while len(_cache["text"]) > 200 or (len(_cache["text"]) > 1 and sum(map(len, _cache["text"].values())) > TEXT_CACHE_CHARS):
