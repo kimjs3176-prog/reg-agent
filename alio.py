@@ -36,7 +36,10 @@ RULE_BUDGET = float(os.environ.get("ALIO_RULE_BUDGET", "20"))   # 규정 파일 
 MAX_ORGS_PER_CALL = 12                # 한 요청에서 조회할 기관 수(화면이 나눠 부른다)
 CONCURRENCY = 4
 MAX_PAGES = 30
-MAX_FILE = 25 * 1024 * 1024
+MAX_FILE = 25 * 1024 * 1024           # 규정 파일 하나(묶음 zip 안의 본문 파일 포함)의 최대 크기
+# 받는 파일 전체의 최대 크기 — 별표·서식을 함께 묶은 zip 은 본문보다 훨씬 크다(국민건강보험공단 직제규정 시행규칙 묶음 > 25MB).
+# 본문만 꺼내 읽으니 묶음 크기는 넉넉히 둔다(서버는 icn1 — 알리오와 가까워 수십 MB 도 몇 초)
+MAX_DOWNLOAD = int(float(os.environ.get("ALIO_MAX_DOWNLOAD_MB", "150")) * 1024 * 1024)
 
 _lock = threading.Lock()
 TEXT_CACHE_CHARS = 20_000_000          # 본문 캐시 전체 글자 수 상한(서버 메모리 보호)
@@ -107,6 +110,13 @@ def _request(method: str, path: str, *, json_body=None, binary=False, retries=2,
             if r.status_code == 429 or r.status_code >= 500:
                 last = AlioError("NETWORK", f"알리오 응답 오류(HTTP {r.status_code})")
                 continue
+            if binary:                             # 크기를 미리 알면 받기 전에 거른다(다시 받아도 같으니 일시 오류가 아님)
+                try:
+                    size = int(r.headers.get("content-length") or 0)
+                except ValueError:
+                    size = 0
+                if r.status_code == 200 and size > MAX_DOWNLOAD:
+                    raise AlioError("BIG", f"규정 파일이 너무 큽니다({size // (1024 * 1024)}MB).")
             if r.status_code != 200:
                 # 404·410 은 다시 받아도 같다(지운 공시·옮긴 파일) — 일시 오류(HTTP)와 따로 둔다
                 raise AlioError("GONE" if r.status_code in (404, 410) else "HTTP", f"알리오 응답 오류(HTTP {r.status_code})")
@@ -115,8 +125,8 @@ def _request(method: str, path: str, *, json_body=None, binary=False, retries=2,
                     buf = io.BytesIO()
                     for chunk in r.iter_content(65536):
                         buf.write(chunk)
-                        if buf.tell() > MAX_FILE:
-                            raise AlioError("HTTP", "규정 파일이 너무 큽니다.")
+                        if buf.tell() > MAX_DOWNLOAD:
+                            raise AlioError("BIG", f"규정 파일이 너무 큽니다({MAX_DOWNLOAD // (1024 * 1024)}MB 넘음).")
                         if deadline and time.time() > deadline:
                             raise AlioError("NETWORK", "규정 파일을 받는 데 시간이 너무 오래 걸립니다.")
                     return r, buf.getvalue()
@@ -561,18 +571,30 @@ def pdf_unscramble(text: str) -> str:
     return "\n".join(out)
 
 
+def _zip_name(i) -> str:
+    """zip 안 파일 이름 — 한국어 이름은 흔히 CP949 로 적혀 있어 UTF-8 표시가 없으면 다시 읽는다."""
+    n = i.filename
+    if not i.flag_bits & 0x800:
+        try:
+            n = n.encode("cp437").decode("cp949")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return os.path.basename(n)
+
+
 def file_text(name: str, raw: bytes, depth: int = 0) -> str:
     import hwp5
     import reg_import
     k = _kind(name, raw)
     try:
-        if k == "zip" and depth == 0:              # 묶음(zip): 안의 한/글·Word·PDF 파일 가운데 가장 큰 것
+        if k == "zip" and depth == 0:              # 묶음(zip): 안의 한/글·Word·PDF 가운데 본문 파일(별표·서식·신구대비표가 아닌 것) — 그중 가장 큰 것
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 inner = [i for i in z.infolist() if os.path.splitext(i.filename)[1].lower() in (".hwpx", ".hwp", ".docx", ".pdf")
                          and 0 < i.file_size < MAX_FILE]
                 if not inner:
                     raise AlioError("PARSE", "묶음 파일 안에 읽을 수 있는 규정 파일이 없습니다.")
-                f = max(inner, key=lambda i: i.file_size)
+                body = [i for i in inner if not _AUX_NAME.search(_zip_name(i))]
+                f = max(body or inner, key=lambda i: i.file_size)
                 return file_text(f.filename, reg_import.safe_zip_read(z, f, MAX_FILE), depth + 1)
         if k == "hwpx":
             return reg_import._blocks_to_text(reg_import._hwpx_blocks(raw))
