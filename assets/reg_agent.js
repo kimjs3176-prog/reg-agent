@@ -4,7 +4,8 @@
 // _copyText·getAiSettings·openAiModal·_assistCloseBtn·closeAssist)를 사용한다.
 // 작업 내용은 이 브라우저(localStorage)에만 저장한다.
 // ══════════════════════════════════════════════════════════════════════════
-const RA_KEY='koat_regagent_v1';
+// 작업 저장 칸 — 화면에서 고른 기관(ALIO)마다 따로(다른 기관으로 바꾸면 앞 기관의 작업이 섞여 나오지 않게). 저장소 내규 기관은 예전 칸 그대로
+const RA_KEY='koat_regagent_v1'+(()=>{ try{ const o=typeof window!=='undefined'&&window.__ORG__; return o&&o.mode==='org'&&o.id?':'+o.id:''; }catch(e){ return ''; } })();
 const RA_HANG='①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿';
 // 하위 항목 기호: 가~하 다음은 거·너·더…(공문서 항목 기호 관례)
 const RA_GANA=i=>'가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허'[i]||String(i+1);
@@ -112,9 +113,13 @@ async function raLoadOrg(){
 // Gemini API 키 발급 페이지(Google AI Studio) — 키가 없을 때 화면 곳곳에서 바로 연다
 const RA_KEY_URL='https://aistudio.google.com/apikey';
 function raAiKeyNote(what){ return raHasAi()?'':`<div class="ra-note ra-keynote">${raIc('spark')}<span>${_e(what||'AI 키가 없으면 규칙 기반으로 처리합니다.')}</span><button class="svc-btn sm" onclick="openAiModal()">AI 설정</button></div>`; }   // 키 발급 링크는 AI 설정 창 안에
-function raRules(){ return (RA_ORG&&RA_ORG.rules_name)||'내규관리규칙'; }
+function raRules(){ return (RA_ORG&&RA_ORG.rules_known===false)?'':(RA_ORG&&RA_ORG.rules_name)||'내규관리규칙'; }
+// 「내규 관리 규정」 — 기관에 그런 규정이 없으면 빈 문자열(앞에 붙일 말 pre 와 함께)
+function raRulesQ(pre){ const r=raRules(); return r?(pre||'')+`「${r}」`:''; }
+// 기관 프로필에 제·개정 절차(질문·단계)가 있는가 — ALIO 로 고른 기관은 없다
+function raHasProc(){ const p=(RA_ORG||{}).procedure||{}; return !!((p.questions||[]).length||(p.steps||[]).length); }
 // 문서 문장에 붙이는 근거 조항 — 기관 프로필 doc_refs 에서만 읽는다(다른 기관 문서에 농진원 조 번호가 박히지 않게). 비면 근거 문구를 통째로 뺀다
-function raRef(k){ const r=RA_ORG&&RA_ORG.doc_refs; return r&&typeof r[k]==='string'?r[k].trim().replace(/\{reg\}/g,RA_ORG.reg_word||'내규'):''; }
+function raRef(k){ const r=RA_ORG&&RA_ORG.doc_refs; return raRules()&&r&&typeof r[k]==='string'?r[k].trim().replace(/\{reg\}/g,RA_ORG.reg_word||'내규'):''; }
 function raRefP(k){ const r=raRef(k); return r?`(「${raRules()}」 ${r})`:''; }                    // “(「내규관리규칙」 제15조의3)”
 function raRefBy(k){ const r=raRef(k); return r?`「${raRules()}」 ${r}에 따라 `:''; }             // “「내규관리규칙」 제15조의4에 따라 ”
 function _raBlank(){
@@ -479,7 +484,7 @@ function raTab(k){ if(k==='check'){ RA.health=RA.health||{}; RA.health.v=RA.chec
 function raOrgCard(){
   const c=document.getElementById('orgCard'); if(!c||!RA_ORG) return;
   const srv=(typeof _srvOk==='undefined'||_srvOk===null)?'<span class="badge">서버 확인 중</span>':_srvOk?'<span class="badge ok">서버 연결됨</span>':'<span class="badge no">서버 연결 실패</span>';
-  c.innerHTML=`<div class="oc-n">${_e(RA_ORG.org_name)}</div><div class="oc-m">등록 ${_e(RA_ORG.reg_word)} ${RA_ORG._count!=null?RA_ORG._count+'건':'—'}<br>근거 「${_e(raRules())}」</div>`+
+  c.innerHTML=`<div class="oc-n">${_e(RA_ORG.org_name)}</div><div class="oc-m">등록 ${_e(RA_ORG.reg_word)} ${RA_ORG._count!=null?RA_ORG._count+'건':'—'}${raRules()?`<br>근거 「${_e(raRules())}」`:''}</div>`+
     (_srvOk===false||typeof _srvOk==='undefined'||_srvOk===null?`<div class="oc-row">${srv}</div>`:'');   // 정상일 때는 상태를 보이지 않는다(문제가 있을 때만)
 }
 // 작업 내용은 이 브라우저(localStorage)에만 있으므로 파일로 백업·복원할 수 있게 한다
@@ -2688,7 +2693,7 @@ function raOutReview(c, mode){
   const items=d.rows.map(r=>({t:`${r.t}${r.ref?`(${r.ref})`:''}: ${RA_ST[r.status][0]}`, s:[...r.items.map(x=>x.msg), ...(r.ai?[`${ai}검토의견: ${r.ai}`]:[])]}));
   if(d.delegation) items.push({t:`${ai}위임 범위·상위법 저촉 검토`, s:[d.delegation]});
   if(d.overall) items.push({t:`${ai}종합의견`, s:[d.overall]});
-  return {title:`「${c.title}」 ${c.word}(안) 심의 사전검토 의견서`, lead:`검토 기준: 「${raRules()}」 심의사항, 검토일: ${raToday(0)}`+(d.model?` · (AI) 표시는 AI 검토의견(${d.model})`:''), items, tail:'끝.'};
+  return {title:`「${c.title}」 ${c.word}(안) 심의 사전검토 의견서`, lead:`검토 기준: ${raRulesQ()?raRulesQ()+' 심의사항':`${RA_ORG.reg_word||'내규'} 심의기준`}, 검토일: ${raToday(0)}`+(d.model?` · (AI) 표시는 AI 검토의견(${d.model})`:''), items, tail:'끝.'};
 }
 function raDocReason(c){ return raOutText(raOutReason(c)); }
 function raDocNotice(c, staff){ return raOutText(raOutNotice(c, staff)); }
@@ -2878,6 +2883,8 @@ function raReviewWay(title, mode){
   const sp=raPCfg().special||{}, key=String(title||'').replace(/\s+/g,''), has=a=>raArr(a).some(x=>String(x).replace(/\s+/g,'')===key);
   const lv=raSubNeeds(mode).level, W=RA_ORG.reg_word||'내규', R=raRules();
   const up=sp.upper, dl=sp.delegate;
+  // 절차가 등록되지 않은 기관(ALIO 로 고른 기관): 의결 기구를 지어내지 않는다
+  if(!raHasProc()&&lv==='reg') return {k:'rule', what:`${W}심의(의결 기구는 기관 규정 확인)`, ask:`${W}심의·의결을 받을 수 있도록 처리하여 주시기`, ref:''};
   if(up&&raArr(up.groups).some(g=>has(g.regs))||lv==='reg')
     return {k:'upper', what:`${up&&up.t||'상급위원회 심의'}(이사회 의결)`, ask:'이사회에 부의하여 주시기', ref:up&&up.ref?`「${R}」 ${up.ref}`:''};
   const row=dl&&raArr(dl.rows).find(r=>has(r[1]));
@@ -3144,7 +3151,7 @@ function raSubmitPanel(mode, B){
     `<label class="ra-f ra-me"><span>검토자(직위·성명)</span><input class="ra-in" value="${_e(raMe())}" placeholder="예) 주임 홍길동" oninput="raMeSet(this.value);raSubRedraw('${mode}')"></label>`+
     `<label class="ra-chk"><input type="checkbox" ${RA[mode].aiMark!==false?'checked':''} onchange="raSet('${mode}.aiMark',this.checked)"> 문서 끝에 작성 지원·검토 표기 ${raTip('저장하는 문서 끝에 “작성 지원: AI 초안 활용(모델), 조문 N개 중 M개 담당자 수정 · 검토: 검토자(날짜)”를 붙입니다. AI를 쓰지 않았으면 규칙 기반 작성 지원으로 적습니다.')}</label></div>`;
   const ck=raSubmitCheck(mode,B), ce=ck.filter(x=>x.st==='err').length, cw=ck.filter(x=>x.st==='warn').length;
-  return `<details class="ra-det ra-subp"${RA[mode].subOpen||ce?' open':''} ontoggle="RA['${mode}'].subOpen=this.open;_raSave()"><summary><b>${raIc('doc')}심의 제출 준비</b> <span class="ra-chip ${ce?'bad':cw?'warn':'ok'}">${ce?`고칠 문제 ${ce}건`:cw?`보완 권장 ${cw}건`:'제출 준비 완료'}</span> <span class="ra-sub">제안 부서·심의일 등 입력 · 「${_e(raRules())}」 [별지 제3호 서식] 기준</span></summary>`+
+  return `<details class="ra-det ra-subp"${RA[mode].subOpen||ce?' open':''} ontoggle="RA['${mode}'].subOpen=this.open;_raSave()"><summary><b>${raIc('doc')}심의 제출 준비</b> <span class="ra-chip ${ce?'bad':cw?'warn':'ok'}">${ce?`고칠 문제 ${ce}건`:cw?`보완 권장 ${cw}건`:'제출 준비 완료'}</span> <span class="ra-sub">제안 부서·심의일 등 입력${raRules()?` · 「${_e(raRules())}」 [별지 제3호 서식] 기준`:''}</span></summary>`+
     form+aiBox+need+`<div id="raSubCk">${raSubmitCheckView(mode,B)}</div>`+
     `<div class="ra-row"><button class="svc-btn yes" onclick="raSubmitExport('${mode}','hwpx')">${raIc('doc')}심의 제출 패키지 한글(.hwpx)</button><button class="svc-btn" onclick="raSubmitExport('${mode}','docx')">Word(.docx)</button>${raTip('아래에서 체크한 문서를 심의안건서 → 내규안 → 신구조문대비표 → 이유서 → 의견수렴 결과 → (자체 규제심사서·부패영향평가 기초자료) → 사전검토 의견서 순서로 한 파일에 담습니다. 심의안건서의 붙임 목록도 담은 문서에 맞춥니다.')}</div></details>`;
 }
@@ -3342,7 +3349,7 @@ function raHelpOpen(sec){
     `<h3 id="raHelpTerms" tabindex="-1">용어 풀이</h3><dl class="ra-gloss">`+RA_GLOSS.map(([t,d])=>`<dt>${_e(t)}</dt><dd>${_e(d)}</dd>`).join('')+`</dl>`+
     `<h3>설정·보관</h3><div class="ra-row"><button class="svc-btn sm" onclick="raHelpClose();openAiModal()">${raIc('spark')}AI 설정</button><a class="svc-btn sm ghost" href="${RA_KEY_URL}" target="_blank" rel="noopener">AI 키 발급(Google)</a>`+
     `<button class="svc-btn sm ghost" onclick="raBackup()" title="제정·개정·절차 작업 내용을 파일로 저장(이 브라우저에만 저장되어 있음)">작업 백업</button><button class="svc-btn sm ghost" onclick="raRestore()">복원</button></div>`+
-    `<p class="ra-hint">절차·심의기준의 근거: 「${_e(raRules())}」</p></div>`;
+    (raRules()?`<p class="ra-hint">절차·심의기준의 근거: 「${_e(raRules())}」</p>`:'')+`</div>`;
   bg.classList.add('show'); document.addEventListener('keydown',raHelpKey);
   setTimeout(()=>{ const t=document.getElementById(sec==='terms'?'raHelpTerms':'raHelpT'); if(t){ t.focus(); if(sec==='terms') t.scrollIntoView({block:'start'}); } },30);
 }
@@ -3417,6 +3424,7 @@ function raAgProc(category){
   if(prev.level!==level){ RA.proc.ans={level}; RA.proc.chk={}; }
   const a=RA.proc.ans;
   const st=raProcSteps();
+  if(!st.length||!raHasProc()) return `${_e(RA_ORG.reg_word)} 단계 <b>${a.level==='reg'?'규정':a.level==='ye'?'예규':'규칙·시행세칙'}</b>로 보았습니다. 이 기관의 제·개정 절차(의결 기구·의견수렴 기간)는 등록돼 있지 않아 절차 단계는 만들지 않았습니다 — 기관 규정에서 확인하세요.`;
   return `${_e(RA_ORG.reg_word)} 단계 <b>${a.level==='reg'?'규정(이사회 의결)':a.level==='ye'?'예규':'규칙·시행세칙(내규심의)'}</b>로 보고 ${st.length}단계 절차를 구성: `+st.map(s=>_e(s.t)).join(' → ');
 }
 async function raAgentRun(){
@@ -4960,7 +4968,7 @@ function raPlanIcs(){
 // 내규심의 특례 — 기관 프로필(procedure.special): 상급위원회 심의 대상 · 전문 위원회 심의로 대신하는 내규 · 유의사항
 // 내규 이름은 누르면 연다: 호스트(내규똑똑)가 window.raHostOpenReg 를 주면 그쪽(작업공간 창), 없으면 내규 목록에서
 // 근거 표기: 기관 규칙 조항이면 「규칙명」을 붙이고, 이미 「다른 규정」을 적은 근거는 그대로
-function raRefFull(ref){ ref=String(ref||'').trim(); return !ref?'':/^「/.test(ref)?ref:`「${raRules()}」 ${ref}`; }
+function raRefFull(ref){ ref=String(ref||'').trim(); return !ref?'':/^「/.test(ref)||!raRules()?ref:`「${raRules()}」 ${ref}`; }
 async function raOpenReg(title){
   const f=typeof window!=='undefined'&&window.raHostOpenReg;
   if(typeof f==='function'){ try{ if(f(title)!==false) return; }catch(e){} }
@@ -5037,7 +5045,7 @@ function raProcView(){
     raSec(3,'단계별 체크리스트',raTip(`앞 국면의 필수 단계와 선행 단계를 마쳐야 다음 단계가 열립니다(관문). 체크하면 완료일이 이 브라우저에 저장됩니다.${mode?' 문서 칩을 누르면 해당 문서로 이동합니다.':''}`),lanes)+
     raSec(4,'일정 계획',raTip('국면 순서대로 최소 기간을 더해 예정일을 계산합니다. 병행 국면은 가장 긴 기간만 셉니다.'),plan)+
     (raProcSpecial()?raSec(5,`${_e(RA_ORG.reg_word)}심의 특례`,raTip(`상급위원회에서 심의하거나 다른 위원회 심의로 ${RA_ORG.reg_word}심의를 대신하는 경우입니다(「${raRules()}」 ${raPCfg().special.ref||''}). ${RA_ORG.reg_word} 이름을 누르면 원문이 열립니다.`),raProcSpecial()):'')+
-    `<details class="ra-sec ra-sec-det"><summary class="ra-sec-h"><div class="ra-sec-t"><h2>작성 기준 요약 — 「${_e(raRules())}」</h2></div>${raTip('절차·심의기준·기관 명칭은 기관 프로필(org_config.json)에서 바꿀 수 있습니다')}</summary><div class="ra-rules">${sum||'<div class="ra-empty">기관 프로필에 작성 기준 요약이 없습니다.</div>'}</div></details>`+
+    `<details class="ra-sec ra-sec-det"><summary class="ra-sec-h"><div class="ra-sec-t"><h2>작성 기준 요약${raRules()?` — 「${_e(raRules())}」`:''}</h2></div>${raTip('절차·심의기준·기관 명칭은 기관 프로필(org_config.json)에서 바꿀 수 있습니다')}</summary><div class="ra-rules">${sum||'<div class="ra-empty">기관 프로필에 작성 기준 요약이 없습니다.</div>'}</div></details>`+
     `<div class="ra-foot"><button class="svc-btn ghost sm" onclick="if(confirm('해당 여부 답변·진행 체크·일정을 모두 지울까요?')){RA.proc={ans:{},chk:{},plan:{}};_raSave();raRender();}">절차 초기화</button></div></div>`;
 }
 
@@ -5142,10 +5150,15 @@ function raValText(B){ if(!B||!B.rows) return ''; const used=B.rows.filter(r=>r.
   return `유관 기관 사규(알리오, ${B.at} 조회)의 ${B.item}: ${st.n}곳 중앙값 ${raValFmt(st.med,B.unit)}(${raValFmt(st.min,B.unit)}~${raValFmt(st.max,B.unit)}). `+
     used.map(r=>`${r.org} ${raValFmt(r.matches[0].first,B.unit)}`).join(', ')+'.'; }
 function raValRef(){ const t=raValText(raVal()); if(!t) return; const A=RA.amend; A.refText=(A.refText?A.refText.replace(/\s+$/,'')+'\n':'')+t; _raSave(); raRerender('amend'); _toast('참고 자료에 넣었습니다. 이유서에 인용하기 전에 각 기관 원문을 확인하세요.'); }
-async function raAlioOrgs(){
+// 알리오가 안 될 때 화면을 다시 그릴 때마다 묻지 않게 — 저절로 부르는 곳(auto)은 실패를 1분 동안 기억한다.
+// 사람이 누른 조회·다시 시도는 언제나 다시 묻는다.
+let _raAlioFail=null;
+async function raAlioOrgs(auto){
   if(_raAlioOrgs) return _raAlioOrgs;
-  const d=await raGet('/api/regagent/alio/orgs'); if(!d.success) throw new Error(d.error||'알리오 기관 목록을 불러오지 못했습니다.');
-  _raAlioOrgs=d; return d;
+  if(auto && _raAlioFail && Date.now()-_raAlioFail.at<60000) throw new Error(_raAlioFail.msg);
+  const d=await raGet('/api/regagent/alio/orgs');
+  if(!d.success){ _raAlioFail={at:Date.now(), msg:d.error||'알리오 기관 목록을 불러오지 못했습니다.'}; throw new Error(_raAlioFail.msg); }
+  _raAlioFail=null; _raAlioOrgs=d; return d;
 }
 // 검색어 추정: 내규명에서 종류 끝말을 뗀 핵심어(“업무용 드론 운영지침” → “드론”, “여비규정” → “여비”)
 function raAlioGuess(mode){
@@ -5166,7 +5179,7 @@ function raAlioScopeIds(D, scope, picked){
 }
 function raAlioView(mode){
   const S=raAl(mode), D=_raAlioOrgs;
-  if(!D&&!_raBusy.alioOrgs){ _raBusy.alioOrgs=true; raAlioOrgs().then(()=>raAlioRedraw(mode)).catch(()=>{}).finally(()=>{ _raBusy.alioOrgs=false; }); }
+  if(!D&&!_raBusy.alioOrgs){ _raBusy.alioOrgs=true; raAlioOrgs(true).then(()=>raAlioRedraw(mode)).catch(()=>{}).finally(()=>{ _raBusy.alioOrgs=false; }); }
   if(!S.q) S.q=raAlioGuess(mode);
   const cats=D?Object.entries(D.categories):[['K1100','인사·복무·징계'],['K1200','보수'],['K1300','직제'],['K1400','기타'],['K1500','정관']];
   const n=k=>D?` ${raAlioScopeIds(D,k,S.picked).length}곳`:'';
@@ -5280,7 +5293,7 @@ function alioBase(t){ return String(t||'').replace(/[(（\[]\s*(?:제정|개정|
 async function raAlioCollect(q, ctx, o){
   o=Object.assign({maxRules:2, maxArts:2, scope:'peer'},o||{});
   const out={hits:[], refs:{}, opened:[], note:'', orgs:0, failed:[]};
-  let D; try{ D=await raAlioOrgs(); }catch(e){ out.note=e.message; return out; }
+  let D; try{ D=await raAlioOrgs(true); }catch(e){ out.note=e.message; return out; }
   const ids=raAlioScopeIds(D,o.scope);
   out.orgs=ids.length; if(!ids.length){ out.note='유관 기관이 설정되어 있지 않습니다(org_config.json alio.peer_depts).'; return out; }
   const B=D.batch||12;

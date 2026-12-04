@@ -80,3 +80,29 @@ def test_page_switch_and_watch_scoped():
     assert html.count("if(gen!==_orgGen) return;") >= 4 and "if(gen===_orgGen) _orgPrepping=false;" in html
     # 개정 알림: 내규는 기관마다 따로
     assert "'internal|'+_revOrg()+'|'+_rnorm(name)" in html and "_revOtherOrg(it)" in html
+
+
+def test_agent_profile_of_picked_org_has_no_invented_rules(ng, ready_org):  # noqa: F811
+    """ALIO 로 고른 기관에 내규 관리 규정이 없으면 에이전트가 「내규관리규칙」을 지어내지 않게 알린다."""
+    org = ready_org.get("/agent/api/regagent/config").get_json()["org"]
+    assert org["org_name"] == "시험공단" and org["rules_known"] is False
+    # 저장소 내규 기관은 예전 그대로(이 표시가 없으면 규정명을 쓴다)
+    org0 = ng.app.test_client().get("/agent/api/regagent/config", headers={"X-Org": "-"}).get_json()["org"]
+    assert org0.get("rules_known") is not False
+
+
+def test_agent_engine_org_switch_guards():
+    js = (ROOT / "assets" / "reg_agent.js").read_text(encoding="utf-8")
+    # 작업 저장 칸은 고른 기관마다
+    assert "const RA_KEY='koat_regagent_v1'+" in js and "o.mode==='org'&&o.id?':'+o.id:''" in js
+    # 「내규관리규칙」을 조건 없이 쓰는 곳이 없다(raRules() 가 빈 문자열일 수 있음)
+    import re
+    bare = [m.start() for m in re.finditer(r"「\$\{_e\(raRules\(\)\)\}」", js)]
+    assert bare
+    for i in bare:
+        assert "raRules()?" in js[max(0, i - 80):i], js[i - 80:i + 30]
+    assert "return raRules()&&r&&typeof r[k]" in js and "검토 기준: ${raRulesQ()?" in js
+    # 절차가 없는 기관: '0단계 절차'·이사회 의결로 단정하지 않는다
+    assert "if(!st.length||!raHasProc())" in js and "if(!raHasProc()&&lv==='reg')" in js
+    html = (ROOT / "index.html").read_text(encoding="utf-8-sig")
+    assert "if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000);" in html
