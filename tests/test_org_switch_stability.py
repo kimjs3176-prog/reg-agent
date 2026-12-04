@@ -3,8 +3,7 @@
   1. 화면이 보내는 X-Org(그 화면의 기관)가 쿠키보다 먼저 — 다른 탭에서 기관을 바꿔도 이 화면은 자기 기관으로
   2. 요청 도중 그 기관 목록이 바뀌어 캐시를 버렸으면, 끝난 요청이 옛 캐시를 되돌려 놓지 않는다
   3. 기관 데이터로 바꿔 끼우다 실패해도 잠금이 풀리고, 기본 데이터가 그 기관 캐시로 남지 않는다
-  4. 내규 랭킹·인기 검색어는 기관마다 따로 센다
-  5. 화면: 기관을 고르면 앞 기관의 준비 작업이 멈추고, 개정 알림은 기관마다 따로 담는다
+  4. 화면: 기관을 고르면 앞 기관의 준비 작업이 멈추고, 개정 알림은 기관마다 따로 담는다
 """
 import pathlib
 
@@ -70,25 +69,6 @@ def test_swap_failure_releases_lock_and_keeps_default(ng, ready_org, monkeypatch
     assert o._swap_lock.acquire(blocking=False)
     o._swap_lock.release()
     assert ng.REG_URL_PREFIX == "/regulations" and len(ng._load_reg_manifest()) > 100
-
-
-def test_stats_are_per_org(ng, ready_org, tmp_path, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(ng, "_STATS_FILE", str(tmp_path / "stats.json"))
-    monkeypatch.setattr(ng, "_STATS_URL", "")
-    monkeypatch.setattr(ng, "_STATS_ON_VERCEL", False)
-    ng._stats_cache.clear()
-    org = {"X-Org": OID}
-    assert ready_org.post("/api/stats/reg", json={"name": "보수규정"}, headers=org).get_json()["ok"]
-    rk = ready_org.get("/api/stats/ranking", headers=org).get_json()
-    assert [x["title"] for x in rk["items"]] == ["보수규정"]
-    # 기본(저장소 내규) 화면의 랭킹에는 섞이지 않는다
-    base = ng.app.test_client().get("/api/stats/ranking", headers={"X-Org": "-"}).get_json()
-    assert base["items"] == []
-    # 그 기관에 없는 내규 이름은 그 기관 랭킹에 오르지 않는다
-    assert ready_org.post("/api/stats/reg", json={"name": "여비규정"}, headers=org).status_code == 400
-    # 이 서버에 아직 없는 기관이면 채우기를 기다리지 않고 빈 칸으로
-    r = ng.app.test_client().get("/api/stats/ranking", headers={"X-Org": "C0001"})
-    assert r.status_code == 200 and r.get_json()["items"] == [] and r.get_json()["org_not_ready"]
 
 
 def test_page_switch_and_watch_scoped():

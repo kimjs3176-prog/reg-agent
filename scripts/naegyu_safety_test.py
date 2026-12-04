@@ -6,11 +6,11 @@
   3. 잘못된 입력: 배열·숫자·문자열 JSON, limit=abc 등에 500 대신 400/정상 응답
   4. 사용자 간 공유되던 서버 메모리 API(즐겨찾기·최근 검색) 제거
   5. 요청 본문 크기 제한(413)
-  6. 인기 검색어: 개인정보 형태·사람 이름 미기록, 2명 이상만 노출, 방문자 ID 미저장
+  6. 내규 랭킹·인기 검색어 기능 없음(열람·검색어를 모으지 않는다)
   7. 조문 판별 정규식 과부하 방지, 오류 응답의 서비스키 가림·502, ?debug=1 관리자 전용
   8. 동시 조회 시간 제한, 캐시 상한, 무거운 검색 호출 제한, Ollama 미설정 차단
   9. Gemini 키는 URL 대신 헤더, AI 가 배열 JSON 을 돌려줘도 500 없음, 원본 파일 보안 헤더, 쓰지 않는 API 정리
- 10. 방문자 수·내규 랭킹: 운영 저장소(Upstash Redis) 경로를 메모리 흉내로 재현해 집계·저장 내용 확인
+ 10. 방문자 수: 운영 저장소(Upstash Redis) 경로를 메모리 흉내로 재현해 집계·저장 내용 확인
  11. 내규 체계도: 시행세칙→모규정 연결, 순환 없음, 규정끼리는 상하로 묶지 않음
  12. 내규 검색 보강: '규정명 제N조' 직접 조회·없는 조문 안내·문장형 질문 낱말 검색, 법령명 확인 묶음 요청
  13. 법령 검색: 긴 행정규칙 이름 전체를 넣으면 그 규정(문장 검색으로 오인하지 않음)
@@ -124,14 +124,13 @@ check("function jsArg(" in _up_html and "esc(u.title).replace(" not in _up_html 
 
 print("3) 잘못된 입력 → 500 없음")
 posts = ["/api/internal/ask", "/regs/mcp", "/api/regs/upload/delete",
-         "/api/stats/visit", "/api/stats/reg"]
+         "/api/stats/visit"]
 bad_bodies = ["[1, 2]", "123", '"str"', "{not json",
               json.dumps({"query": 12345, "name": [1], "vid": 5, "slug": ["a"], "rows": "x", "art_content": 5})]
 for u in posts:
     worst = max(c.post(u, data=b, content_type="application/json").status_code for b in bad_bodies)
     check(worst < 500, f"POST {u} 최대 상태 {worst}")
-for u, qs in [("/api/stats/ranking", "limit=abc"), ("/api/stats/ranking", "limit=-5&period=zzz"),
-              ("/api/internal/semantic", "query=여비&top=zz")]:
+for u, qs in [("/api/internal/semantic", "query=여비&top=zz")]:
     st = c.get(f"{u}?{qs}").status_code
     check(st < 500, f"GET {u}?{qs} → {st}")
 
@@ -142,24 +141,16 @@ for u in ["/api/favorites", "/api/favorites/toggle?name=x", "/api/favorites/remo
     ok = r.status_code == 404 or "favorites" not in r.get_data(as_text=True) and "recent" not in r.get_data(as_text=True)
     check(ok, f"{u} 없음 ({r.status_code})")
 
-print("6) 인기 검색어 — 개인정보 보호")
+print("6) 내규 랭킹·인기 검색어 없음 — 열람·검색어를 모으지 않는다")
 import tempfile
 A._STATS_FILE = os.path.join(tempfile.mkdtemp(), "st.json")
-for q in ["010-1234-5678", "900101-1234567", "abc@koat.or.kr", "김철수", "홍길동 징계", "최민수 퇴직",
-          "https://x.com", "12345678", "어제 팀장이 저한테 화를 내서 너무 힘들어요 어떻게 해요"]:
-    check(A._query_safe(q) == "", f"기록 안 함: {q}")
-for q in ["여비", "출장 여비", "농지법 전용허가", "감사규정 제15조", "육아휴직 기간"]:
-    check(A._query_safe(q) == q, f"기록함: {q}")
-c.post("/api/stats/query", json={"vid": "aaaaaaaaaaaa1", "q": "여비"})
-c.post("/api/stats/query", json={"vid": "aaaaaaaaaaaa1", "q": "연차휴가"})
-c.post("/api/stats/query", json={"vid": "aaaaaaaaaaaa1", "q": "연차휴가"})
-c.post("/api/stats/query", json={"vid": "bbbbbbbbbbbb2", "q": "여비"})
-A._stats_cache.clear()
-got = [x["q"] for x in c.get("/api/stats/queries").get_json()["items"]]
-check(got == ["여비"], f"서로 다른 2명 이상이 찾은 말만 노출 {got}")
-raw = open(A._STATS_FILE, encoding="utf-8").read()
-check("aaaaaaaaaaaa1" not in raw and "bbbbbbbbbbbb2" not in raw, "방문자 ID 원문을 검색어와 함께 저장하지 않음")
-check(c.post("/api/stats/query", data="[1]", content_type="application/json").status_code == 400, "잘못된 본문 400")
+for u in ("/api/stats/reg", "/api/stats/query"):
+    check(c.post(u, json={"vid": "aaaaaaaaaaaa1", "q": "여비", "name": "여비규정"}).status_code in (404, 405), f"POST {u} 없음")
+for u in ("/api/stats/ranking", "/api/stats/queries"):
+    check(c.get(u).status_code == 404, f"GET {u} 없음")
+_idx = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+check(not any(k in _idx for k in ("openRegRanking", "/api/stats/reg", "/api/stats/quer", "/api/stats/ranking", "인기 검색어")),
+      "화면에 내규 랭킹·인기 검색어 없음")
 
 print("5) 요청 크기 제한")
 r = c.post("/api/regs/upload", data={"file": (__import__("io").BytesIO(b"0" * (7 * 1024 * 1024)), "big.hwpx")},
@@ -224,7 +215,7 @@ if f:
           f"원본 파일 nosniff·CSP ({r.status_code})")
 check(c.get("/api/ai/models").status_code == 404, "쓰지 않던 /api/ai/models 제거")
 
-print("10) 방문자 수·내규 랭킹(Redis 경로)·저장 내용")
+print("10) 방문자 수(Redis 경로)·저장 내용")
 c.post("/api/stats/visit", json={"vid": "ffffffffffff9", "new": True})
 check("ffffffffffff9" not in open(A._STATS_FILE, encoding="utf-8").read(), "로컬 파일에도 방문자 ID 원문 없음")
 DB = {}
@@ -271,12 +262,6 @@ for vid, new in [("aaaaaaaaaaaa1", True), ("aaaaaaaaaaaa1", False), ("aaaaaaaaaa
 sm = c.get("/api/stats/summary").get_json()
 check(sm["today"]["pv"] == 3 and sm["today"]["uv"] == 2 and sm["online"] == 2 and sm["total"] == {"pv": 3, "uv": 2},
       f"방문 3·방문자 2·현재 접속 2 ({sm['today']}, {sm['online']})")
-t1, t2 = (m["title"] for m in A._load_reg_manifest()[:2])
-for n in (t1, t1, t2, "임의 문자열"):
-    c.post("/api/stats/reg", json={"name": n})
-rk = c.get("/api/stats/ranking?period=week&limit=5").get_json()["items"]
-check(rk[:2] == [{"title": t1, "views": 2}, {"title": t2, "views": 1}] and len(rk) == 2, f"주간 랭킹 {rk}")
-check(all(c.get(f"/api/stats/ranking?period={p}").get_json()["items"][0]["views"] == 2 for p in ("month", "all")), "월간·누적 랭킹")
 dump = repr(DB)
 hv = A._vid_anon("aaaaaaaaaaaa1")
 vid_keys = sorted(k for k, v in DB.items() if isinstance(v, (set, dict)) and hv in v)
@@ -1988,13 +1973,12 @@ check("다른 AI에서 쓰기 (VS Code · Cursor · Claude Code · Gemini CLI)" 
       "ChatGPT 는 접어 둔 '다른 AI' 목록이 아니라 Claude 다음 절로")
 
 
-print("51) 화면 배치 — 검색 결과를 볼 때 랭킹 접기, 휴대폰 '작업공간' 단추는 아래 탭 위로")
+print("51) 화면 배치 — 검색 결과를 볼 때 검색 단 한 줄, 휴대폰 '작업공간' 단추는 아래 탭 위로")
 _html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
 _cr51 = _html[_html.find("function clearResults("):][:400]
 check("document.body.classList.toggle('is-searching', !!forSearch);" in _cr51
-      and "body.is-searching .search-row.has-rank > .rk-side{display:none!important;}" in _html
       and "body.is-searching .search-row.has-rank{display:block!important;}" in _html,
-      "검색 결과 화면에서는 오른쪽 랭킹을 접어 검색 카드가 늘어나지 않게(PC 첫 결과 Y 840→690, 화면: Playwright 로 확인), 첫 화면에서는 그대로")
+      "검색 결과 화면에서는 검색 단을 한 줄로 두어 검색 카드가 늘어나지 않게(PC 첫 결과 Y 840→690, 화면: Playwright 로 확인)")
 check("@media(max-width:640px){ .ws-float{bottom:calc(72px + env(safe-area-inset-bottom, 0px));right:14px;} }" in _html
       and "color:var(--mu);font-size:11px;font-weight:600;" in _html,
       "휴대폰: '작업공간' 단추가 아래 탭 막대(60px) 위로(예전엔 '화면' 탭을 가림), 탭 글자 9px→11px")

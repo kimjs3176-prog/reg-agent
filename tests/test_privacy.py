@@ -67,7 +67,7 @@ def test_visitor_id_is_not_stored_raw(monkeypatch):
     a = N._vid_anon("abcdefghijkl1234")
     assert a != "abcdefghijkl1234" and len(a) == 24 and a == N._vid_anon("abcdefghijkl1234")
     src = (ROOT / "naegyu_server.py").read_text(encoding="utf-8")
-    assert src.count("    vid = _vid_anon(vid)") == 2
+    assert src.count("    vid = _vid_anon(vid)") == 1      # 방문 기록만 방문자 번호를 받는다(검색어 기록은 없앰)
 
 
 def test_page_says_no_personal_data_and_rotates_vid():
