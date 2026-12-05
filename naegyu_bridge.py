@@ -184,7 +184,7 @@ class AgentMount:
                                    "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
                                    "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰고, "
                                    "amend_regulation·check_regulation·enact_regulation 도 agency(기관명·기관코드)를 받습니다 — 다른 기관 규정은 agency 와 regulation(규정명)만 주면 그 기관 알리오 공시본으로 개정·점검합니다. "
-                                   "‘개정안 서류(세트) 만들어 줘’는 직접 문서를 쓰지 말고 amend_regulation(제정은 enact_regulation)의 download 링크(한글·Word 문서 세트)를 주세요.").strip()}
+                                   "‘개정안 서류(세트) 만들어 줘’는 직접 문서를 쓰지 말고 amend_regulation(제정은 enact_regulation)의 download 링크(한글 hwpx 문서 세트)를 주세요.").strip()}
         return 200, ah, json.dumps({**a, "result": ar}, ensure_ascii=False).encode("utf-8")
 
     def _mcp(self, environ, start_response):

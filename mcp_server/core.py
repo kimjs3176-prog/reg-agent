@@ -982,10 +982,10 @@ def _with_docs(op, inp, out_dir, fmt, documents):
         if documents is not False and not res.get("error") and res.get("doc_ready"):
             tok = make_token(op, _compact(link_inp))
             if len(tok) <= MAX_LINK and _base_url():
-                hw, dx = f"{_base_url()}/api/mcp/doc/hwpx/{tok}", f"{_base_url()}/api/mcp/doc/docx/{tok}"
-                res["download"] = {"hwpx": hw, "docx": dx,
+                hw = f"{_base_url()}/api/mcp/doc/hwpx/{tok}"           # 서류 세트는 한글(hwpx)로만 준다
+                res["download"] = {"hwpx": hw,
                                    # 주소가 길어(요청을 링크에 담는다) 그대로 보이면 화면을 덮는다 — 이름 붙은 링크로 보여 준다
-                                   "markdown": f"[한글(hwpx) 문서 세트 내려받기]({hw}) · [Word(docx) 내려받기]({dx})",
+                                   "markdown": f"[한글(hwpx) 문서 세트 내려받기]({hw})",
                                    "note": "심의안건서·개정문·신구조문대비표·이유서 등 문서 세트. 링크를 열면 그때 만들어 내려받는다(링크는 24시간 동안 쓸 수 있다). "
                                            "사용자에게는 markdown 을 그대로 보여 주고 긴 주소를 글로 풀어 쓰지 않는다."}
             else:
@@ -1053,7 +1053,7 @@ _STR = {"type": "string"}
 _ARTS = {"type": "array", "items": _STR}
 _SAVE = {"output_dir": {"type": "string", "description": "문서 세트(심의안건서·개정문·신구조문대비표·이유서 등)를 저장할 폴더. 비우면 저장하지 않는다."},
          "format": {"type": "string", "enum": ["hwpx", "docx"], "description": "저장 형식: 한글(hwpx, 기본) 또는 Word(docx)"}}
-_LINK = {"documents": {"type": "boolean", "description": "문서 세트(한글·Word) 내려받기 링크를 함께 줄지(기본 true)"}}
+_LINK = {"documents": {"type": "boolean", "description": "문서 세트(한글 hwpx) 내려받기 링크를 함께 줄지(기본 true)"}}
 _ORG = {"org": {"type": "object", "description": "다른 기관 규정을 다룰 때 그 기관 이름(문서·개정문의 기관명·직위에 쓰임). 주면 이 서버에 등록된 내규와는 대조하지 않는다",
                 "properties": {"org_name": {"type": "string", "description": "기관명(예: 한국○○공단)"}, "org_short": {"type": "string", "description": "약칭"},
                                "head": {"type": "string", "description": "기관장 직위(예: 이사장)"}, "deputy": {"type": "string", "description": "부기관장 직위"},
@@ -1079,7 +1079,7 @@ TOOLS = [
      "범용: 이 서버에 등록되지 않은 규정도 된다 — 다른 기관 사규는 source_text(현행 원문)나 alio_id(알리오 공시 규정)와 org(그 기관 이름)를 주면 "
      "그 원문을 현행으로 같은 개정문·대비표·검증·문서를 만든다(이때 다른 규정과의 인용 영향은 같은 규정 안만 본다). "
      "알리오 공시 기관이면 agency(기관명·기관코드)와 regulation(규정명)만 줘도 그 공시본을 찾아 쓴다. "
-     "개정 서류 세트(심의안건서·개정문·신구조문대비표·이유서 등, 기관 서식)는 결과 download 의 한글·Word 링크로 받는다 — ‘개정안 서류 만들어 줘’도 이 도구로.",
+     "개정 서류 세트(심의안건서·개정문·신구조문대비표·이유서 등, 기관 서식)는 결과 download 의 한글(hwpx) 링크로 받는다 — ‘개정안 서류 만들어 줘’도 이 도구로.",
      {"type": "object", "properties": {
          "regulation": {"type": "string", "description": "내규명(예: 여비규정). 이 서버에 등록된 내규면 이름만, source_text·alio_id 를 줄 때는 그 규정의 이름"},
          "source_text": {"type": "string", "description": "범용: 등록되지 않은 규정(다른 기관 사규 등)의 현행 원문 전체(제1조(목적) … 형식). 주면 이 원문을 현행으로 개정한다"},
@@ -1097,7 +1097,7 @@ TOOLS = [
          "effective": {"type": "string", "description": "시행일(선택, 예: 2027. 1. 1.)"},
          **_AGENCY, **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["changes"]}),
     ("enact_regulation", "제정안 → 점검·사전검토·문서", t_enact_regulation,
-     "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등, 기관 서식)를 만들어 결과 download 의 한글·Word 링크로 준다. "
+     "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등, 기관 서식)를 만들어 결과 download 의 한글(hwpx) 링크로 준다. "
      "다른 기관 조문을 참고했으면 references 로 넘겨 근거로 남긴다. 처음부터 규칙으로 초안을 만들려면 run_agent(“○○ 지침을 새로 만들어줘”)를 쓴다.",
      {"type": "object", "properties": {
          "title": {"type": "string", "description": "만들 내규명(예: 업무용 드론 운영지침)"},
@@ -1248,10 +1248,10 @@ def _instructions():
              "개정문·신구조문대비표·개정문 검증·조문 점검·문서는 서버가 규칙으로 만듭니다. 형식 점검만이면 check_regulation(text 또는 alio_id, org). "
              "새 규정은 enact_regulation(title, text, org). 다른 기관 수치는 alio_compare_values 로 견주고, 참고한 조문은 references 로 넘겨 근거로 남기세요. "
              "금액·기한은 원문에서 확인한 값만 쓰고, 근거는 「규정명」 제N조로 밝히세요. "
-             "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation(한 문장 개정이면 run_agent)을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx)·Word(docx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
+             "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
          "검증 결과(verification.ok=false)나 점검 오류가 있으면 사용자에게 그대로 알리세요.")
         if _mode() == "http":
-            s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx)·Word(docx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요)."
+            s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요)."
         return s
     s = ("이 서버는 기관 내규(규정·규칙·지침)의 제·개정을 돕는 ‘규정 제·개정 에이전트’입니다. "
          "답에는 근거를 「내규명」 제N조 형태로 밝히고, 금액·기한은 조문·별표 원문에서 확인한 값만 쓰세요. "
@@ -1262,10 +1262,10 @@ def _instructions():
          "이 서버에 등록되지 않은 다른 기관 사규도 됩니다: 알리오 공시 규정이면 alio_search_regulations 의 id 를 alio_id 로, 아니면 현행 원문 전체를 source_text 로 "
          "amend_regulation·check_regulation 에 넣고, org 에 그 기관 이름(org_name·head·reg_word 등)을 주세요. 이때는 등록 내규와 대조하지 않습니다. "
          "run_agent·health_check·bulk_rename 은 등록 기관 내규 전체가 필요해 등록 내규에만 씁니다. "
-         "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation(한 문장 개정이면 run_agent)을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx)·Word(docx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
+         "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
          "검증 결과(verification.ok=false)나 점검 오류가 있으면 사용자에게 그대로 알리세요.")
     if _mode() == "http":
-        s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx)·Word(docx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요). 원문 링크(url)도 함께 주세요."
+        s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요). 원문 링크(url)도 함께 주세요."
     return s
 
 
