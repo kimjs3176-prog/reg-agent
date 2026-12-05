@@ -4,14 +4,15 @@
 첫 화면(/)과 내규·법령 조회 API 는 내규똑똑이, 아래 주소는 에이전트가 받는다.
 
     /mcp, /api/mcp                   → 하나로 합친 MCP: 내규 조회 도구(내규똑똑 naegyu_mcp — 알리오 공시 기관 누구든 agency 로)와
-                                       제·개정·점검 도구(에이전트 mcp_server)를 한 주소에서. /regs/mcp 는 같은 MCP 의 옛 주소(별칭)
+                                       제·개정·점검 도구(에이전트 mcp_server)를 한 주소에서. /mcp/기관코드 는 그 기관 전용
     /api/mcp/doc/…                   → 에이전트 MCP 문서 내려받기 링크
     /.well-known/…                   → 에이전트 MCP 안내(OAuth 메타데이터 등)
     /api/regagent/…                  → 에이전트 API(MCP 문서 내려받기 링크 등 예전 주소)
     /agent/api/…                     → 에이전트 API(내규똑똑 화면의 ‘내규 에이전트’ 탭 — 앞의 /agent 를 떼고 넘긴다)
 
-두 서비스를 합칠 때 MCP 가 /mcp(에이전트)·/regs/mcp(내규 조회)로 나뉘었던 것을 하나로 묶었다(UnifiedMcp) —
+두 서비스를 합칠 때 MCP 가 /mcp(에이전트)·/regs/mcp(내규 조회)로 나뉘었던 것을 /mcp 하나로 묶었다(옛 /regs/mcp 는 없앰) —
 메시지마다 도구 이름으로 어느 쪽이 답할지 정하고, initialize·tools/list 는 두 쪽 답을 합친다.
+조회 도구는 내규똑똑 앱의 내부 경로(naegyu_mcp.INTERNAL_PATH)로 넘기고, 그 경로를 바깥에서 부르면 404 다.
 두 앱은 같은 내규 데이터(regulations/·regulations_manifest.json·regulations_vectors.*)와 기관 설정(org_config.json)을 쓴다.
 """
 from __future__ import annotations
@@ -53,11 +54,16 @@ def _json(start_response, status: str, body: str):
     return [data]
 
 
-_MCP_PATHS = re.compile(r"^/(?:api/)?(?:regs/)?mcp/?$")
+_MCP_PATHS = re.compile(r"^/(?:api/)?mcp/?$")
 # 자기 기관 전용 주소 — /mcp/C0046 은 /mcp?org=C0046 과 같다(agency 를 비우면 그 기관 내규, 제·개정 도구도 그 기관 내규로)
-_MCP_ORG_PATH = re.compile(r"^(/(?:api/)?(?:regs/)?mcp)/([A-Za-z]\d{3,6})/?$")
+_MCP_ORG_PATH = re.compile(r"^(/(?:api/)?mcp)/([A-Za-z]\d{3,6})/?$")
 _MCP_MAX = 1_000_000
 _REGS_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/templates/list")
+
+
+def _regs_path() -> str:
+    import naegyu_mcp
+    return naegyu_mcp.INTERNAL_PATH
 
 
 def _regs_tool_names() -> set:
@@ -91,9 +97,13 @@ def _call_wsgi(app, environ, path: str, body: bytes):
     return code, st.get("headers", []), data
 
 
+def _no_constant(c):
+    raise ValueError(f"JSON 이 아닌 값: {c}")
+
+
 def _jload(data: bytes):
     try:
-        return json.loads(data.decode("utf-8")) if data else None
+        return json.loads(data.decode("utf-8"), parse_constant=_no_constant) if data else None
     except (ValueError, UnicodeDecodeError, RecursionError):   # 깨진 JSON·아주 깊은 중첩 — 에이전트가 Parse error 로 답한다
         return None
 
@@ -106,6 +116,8 @@ class AgentMount:
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "") or ""
+        if path.startswith("/_mcp/") or re.match(r"^/(?:api/)?regs/mcp(?:/|$)", path):   # 내부 경로·없앤 옛 주소
+            return _json(start_response, "404 NOT FOUND", '{"success":false,"error":"없는 주소입니다. MCP 주소는 /mcp 입니다."}')
         m = _MCP_ORG_PATH.match(path)
         if m:                                            # /mcp/기관코드 → /mcp?org=기관코드(주소의 기관이 앞서게)
             qs = environ.get("QUERY_STRING") or ""
@@ -132,7 +144,7 @@ class AgentMount:
 
     def _send(self, environ, which: str, body: bytes):
         if which == "regs":
-            return _call_wsgi(self.main, environ, "/regs/mcp", body)
+            return _call_wsgi(self.main, environ, _regs_path(), body)
         return _call_wsgi(self._agent, environ, "/mcp", body)
 
     def _both(self, environ, m):
@@ -153,13 +165,14 @@ class AgentMount:
             ar = {**ar, "tools": mine + [t for t in ar.get("tools") or [] if t.get("name") not in names]}
         else:
             info = rr.get("serverInfo") or {}
+            org_url = "org=" in (environ.get("QUERY_STRING") or "")
             ar = {**ar,
                   "capabilities": {**(rr.get("capabilities") or {}), **(ar.get("capabilities") or {})},
                   "serverInfo": {**(ar.get("serverInfo") or {}),
-                                 # 기관 주소(/mcp/기관코드·?org=)·옛 주소(/regs/mcp)면 내규 서버 이름(c0046-regulations), 아니면 reg-agent
-                                 "name": (info.get("name") if ("org=" in (environ.get("QUERY_STRING") or "")
-                                                               or "regs/" in (environ.get("PATH_INFO") or "")) else "") or "reg-agent",
-                                 "title": f"{info.get('title') or '내규똑똑'} · 규정 제·개정 에이전트"},
+                                 # 기관 주소(/mcp/기관코드·?org=)면 그 기관 이름(c0046-regulations), 아니면 reg-agent
+                                 "name": (info.get("name") if org_url else "") or "reg-agent",
+                                 # 커넥터 이름은 ‘내규똑똑’ — 기관 세부 주소면 ‘내규똑똑 — ○○ 내규’
+                                 "title": (info.get("title") if org_url else "") or "내규똑똑"},
                   "instructions": (f"{rr.get('instructions', '')}\n\n[제·개정·점검 도구]\n{ar.get('instructions', '')}\n"
                                    "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
                                    "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰세요.").strip()}
@@ -189,7 +202,7 @@ class AgentMount:
             env = dict(environ, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw))})
             return self._agent(env, start_response)
         if set(targets) == {"regs"}:
-            env = dict(environ, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw)), "PATH_INFO": "/regs/mcp"})
+            env = dict(environ, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw)), "PATH_INFO": _regs_path()})
             return self.main(env, start_response)
         out, cors = [], []
         for m, t in zip(msgs, targets):

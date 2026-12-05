@@ -31,8 +31,10 @@ def test_one_mcp_has_lookup_and_amend_tools(ng):
     tools = {t["name"]: t for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
     assert "agency" in tools["get_article"]["inputSchema"]["properties"]
     assert "offset" in tools["get_regulation"]["inputSchema"]["properties"]   # 겹치는 이름은 조회 도구 것
-    # 옛 주소 /regs/mcp 도 같은 MCP
-    assert [t["name"] for t in _rpc(c, "/regs/mcp", "tools/list")["result"]["tools"]] == names
+    # 옛 주소 /regs/mcp 와 내부 경로는 없다(바깥에서 부르면 404)
+    for u in ("/regs/mcp", "/api/regs/mcp", "/regs/mcp/C0046", "/_mcp/regs"):
+        assert c.post(u, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 404, u
+        assert c.get(u).status_code == 404, u
     # 조회·제·개정 도구 모두 한 주소에서 답한다(묶음도)
     r = c.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                               "params": {"name": "get_article", "arguments": {"regulation": "보수규정", "article": "1"}}},
@@ -80,7 +82,7 @@ def test_org_sub_address(ng, fake_alio):
 def test_generic_deploy_needs_agency_only_for_lookup(ng, monkeypatch):
     monkeypatch.setenv("NAEGYU_REQUIRE_ORG", "1")
     c = ng.app.test_client()
-    init = _rpc(c, "/regs/mcp", "initialize", {"protocolVersion": "2025-06-18"})
+    init = _rpc(c, "/mcp", "initialize", {"protocolVersion": "2025-06-18"})
     assert "result" in init                                                # 연결은 된다
     d = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "일비"}})
     assert d["result"]["isError"] and "agency" in _text(d) and "find_org" in _text(d)

@@ -1,4 +1,4 @@
-"""범용 MCP — 기관을 고르지 않은 범용 화면은 /mcp 를 안내하고, 기관 없이 부른 /regs/mcp 는 이유를 JSON-RPC 오류로 답한다."""
+"""범용 MCP — 기관을 고르지 않은 범용 화면은 /mcp 를 안내하고, 기관 없이 부른 /mcp 는 이유를 JSON-RPC 오류로 답한다."""
 import pathlib
 
 from test_naegyu_orgs import ng  # noqa: F401  (픽스처)
@@ -10,9 +10,9 @@ def test_regs_mcp_without_org_gives_reason(ng, monkeypatch):
     """범용 배포에서 기관 없이 부른 조회 도구는 agency 를 넣으라고 도구 결과로 답한다(연결·도구 목록은 된다)."""
     monkeypatch.setenv("NAEGYU_REQUIRE_ORG", "1")
     c = ng.app.test_client()
-    r = c.post("/regs/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {}})
+    r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {}})
     assert r.status_code == 200 and r.get_json()["id"] == 7 and "result" in r.get_json()
-    d = c.post("/regs/mcp", json={"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+    d = c.post("/mcp", json={"jsonrpc": "2.0", "id": 8, "method": "tools/call",
                                   "params": {"name": "list_regulations", "arguments": {}}}).get_json()
     assert d["id"] == 8 and d["result"]["isError"] and "agency" in d["result"]["content"][0]["text"]
     assert c.get("/api/internal/list").status_code == 409             # 화면 API 는 그대로(고르기 창)
@@ -24,7 +24,7 @@ def test_regs_mcp_unknown_org_gives_reason(ng, monkeypatch):
     monkeypatch.setattr(O, "ready", lambda oid: False)
     monkeypatch.setattr(O, "warm", lambda oid, budget=20.0: False)
     monkeypatch.setattr(alio, "list_orgs", lambda deadline=None: [{"id": "C0001", "name": "다른공사", "type": "", "dept": "", "apbaType": ""}])
-    d = ng.app.test_client().post("/regs/mcp?org=C7777", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+    d = ng.app.test_client().post("/mcp?org=C7777", json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                   "params": {"name": "list_regulations", "arguments": {}}}).get_json()
     assert d["id"] == 3 and d["result"]["isError"] and "C7777" in d["result"]["content"][0]["text"]
 

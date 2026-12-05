@@ -39,11 +39,11 @@ def test_ping_and_guide_do_not_wait_for_org_warm(monkeypatch):
     assert called == ["C0046"] and r.status_code == 409
 
 
-def test_regs_mcp_get_does_not_wait_for_org_warm(monkeypatch):
+def test_mcp_get_does_not_wait_for_org_warm(monkeypatch):
     import naegyu_orgs as O
     N, c = _app()
     called = []
     monkeypatch.setattr(O, "ready", lambda oid: False)
     monkeypatch.setattr(O, "warm", lambda oid, budget=20.0: called.append(oid) or False)
-    r = c.get("/regs/mcp?org=C0046", headers={"Accept": "text/html"})
+    r = c.get("/mcp?org=C0046", headers={"Accept": "text/html"})
     assert called == [] and r.status_code != 409

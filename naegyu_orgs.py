@@ -1590,7 +1590,7 @@ def agent_call(oid: str, fn):
             _agent_apply(default)
 
 
-_DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
+_DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|_mcp/regs)")
 
 
 _FETCH_ORG = re.compile(r"^([A-Z]\d{3,6})::")
@@ -1700,10 +1700,10 @@ def _before():
     p = request.path or ""
     if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
         return None
-    if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/(?:api/)?regs/mcp/?$", p):
+    if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/_mcp/regs/?$", p):
         return None                                      # MCP 연결 안내 화면·CORS 확인 — 기관 내규 채우기를 기다리지 않는다
     t0 = time.time()
-    mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
+    mcp = bool(re.match(r"^/_mcp/regs/?$", p))           # 합친 MCP(/mcp)가 넘긴 조회 도구 호출
     body = None
     if mcp:
         body = _mcp_body()

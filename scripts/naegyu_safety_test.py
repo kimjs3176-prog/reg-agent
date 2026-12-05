@@ -123,7 +123,7 @@ check("function jsArg(" in _up_html and "esc(u.title).replace(" not in _up_html 
       "업로드 화면: 되돌리기·선택 버튼의 규정명·slug 를 JS 문자열로 안전하게(역슬래시·따옴표로 빠져나가지 못함)")
 
 print("3) 잘못된 입력 → 500 없음")
-posts = ["/api/internal/ask", "/regs/mcp", "/api/regs/upload/delete",
+posts = ["/api/internal/ask", "/mcp", "/api/regs/upload/delete",
          "/api/stats/visit"]
 bad_bodies = ["[1, 2]", "123", '"str"', "{not json",
               json.dumps({"query": 12345, "name": [1], "vid": 5, "slug": ["a"], "rows": "x", "art_content": 5})]
@@ -675,7 +675,7 @@ check("d.annex_ref||d.annex_missing" in _html and "function _renderAnnexResult("
 
 print("26) MCP(/mcp) — 각자 쓰는 AI 에서 내규 찾기 · 화면의 AI 설정 제거")
 import json as _json
-def _mcp(body, headers=None, path="/regs/mcp", qs=None):
+def _mcp(body, headers=None, path="/mcp", qs=None):
     r = c.post(path, data=_json.dumps(body), content_type="application/json", headers=headers or {}, query_string=qs or {})
     return r.status_code, (r.get_json(silent=True) if r.data else None)
 def _rpc(method, params=None, mid=1, **kw):
@@ -687,10 +687,10 @@ def _tool(name, args):
 _st, _d = _rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
 _ri = (_d or {}).get("result") or {}
 check(_st == 200 and _ri.get("protocolVersion") == "2025-06-18" and _ri.get("capabilities", {}).get("tools") is not None
-      and _ri.get("serverInfo", {}).get("name") == "koat-regulations" and "근거" in _ri.get("instructions", ""),
+      and _ri.get("serverInfo", {}).get("name") == "reg-agent" and "근거" in _ri.get("instructions", ""),
       "initialize: 요청한 프로토콜 판·서버 정보·사용 안내")
 check(_rpc("initialize", {"protocolVersion": "1999-01-01"})[1]["result"]["protocolVersion"] == "2025-11-25", "모르는 판이면 지원하는 가장 새 판")
-_r = c.post("/regs/mcp", data=_json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}), content_type="application/json")
+_r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}), content_type="application/json")
 check(_r.status_code == 202 and not _r.data, "알림은 202·본문 없음")
 _tl = _rpc("tools/list")[1]["result"]["tools"]
 _names = {t["name"] for t in _tl}
@@ -699,7 +699,7 @@ check({"search_regulations", "get_article", "get_annex", "get_regulation_outline
       "도구 목록 — 모두 읽기 전용")
 check("get_procedure" in _names, "도구 목록에 제·개정 절차 안내(get_procedure)")
 def _toolP(name, args):                              # 다른 IP 로(분당 상한 셈이 앞뒤 시험과 섞이지 않게)
-    r = c.post("/regs/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+    r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": name, "arguments": args}}),
                content_type="application/json", environ_base={"REMOTE_ADDR": "10.27.0.1"})
     res = (r.get_json(silent=True) or {}).get("result") or {}
     return res.get("isError"), ((res.get("content") or [{}])[0]).get("text", "")
@@ -736,16 +736,16 @@ _fr = _json.loads(_tool("fetch", {"id": "여비규정#별표2"})[1])
 check(_fr["id"] == "여비규정#별표2" and "국내여비지급표" in _fr["text"] and _fr["url"], "ChatGPT 호환 fetch(JSON)")
 check(_rpc("tools/call", {"name": "delete_everything", "arguments": {}})[1]["error"]["code"] == -32602, "없는 도구 → -32602")
 check(_rpc("foo/bar")[1]["error"]["code"] == -32601, "없는 메서드 → -32601")
-_r = c.post("/regs/mcp", data="{깨진", content_type="application/json")
+_r = c.post("/mcp", data="{깨진", content_type="application/json")
 check(_r.status_code == 400 and _r.get_json()["error"]["code"] == -32700, "깨진 JSON → -32700")
 _st, _d = _mcp([{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "notifications/x"},
                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}])
 check(_st == 200 and isinstance(_d, list) and [x["id"] for x in _d] == [1, 2], "묶음 요청(알림은 답 없음)")
-_r = c.get("/regs/mcp")
+_r = c.get("/mcp")
 check(_r.status_code == 405 and "POST" in _r.headers.get("Allow", ""), "GET → 405(SSE 스트림 없음, 무상태)")
-_r = c.open("/regs/mcp", method="OPTIONS")
-check(_r.status_code == 204 and _r.headers.get("Access-Control-Allow-Origin") == "*", "브라우저형 MCP 도구용 CORS")
-check(_rpc("ping", path="/api/regs/mcp")[0] == 200, "/api/regs/mcp 도 같은 서버")
+check(all(c.post(u, data="{}", content_type="application/json").status_code == 404 and c.open(u, method="OPTIONS").status_code == 404
+          for u in ("/regs/mcp", "/api/regs/mcp", "/_mcp/regs")), "옛 주소 /regs/mcp·내부 경로는 없음(404)")
+check(_rpc("ping", path="/api/mcp")[0] == 200, "/api/mcp 도 같은 서버")
 os.environ["MCP_TOKEN"] = "t0ken-123"
 check(_rpc("ping")[0] == 401 and c.get("/api/mcp/info").get_json()["token_required"] is True, "MCP_TOKEN 이 있으면 토큰 필요(값은 알려 주지 않음)")
 check(_rpc("ping", headers={"Authorization": "Bearer t0ken-123"})[0] == 200 and _rpc("ping", qs={"token": "t0ken-123"})[0] == 200
@@ -785,9 +785,9 @@ check(_pg["messages"][0]["role"] == "user" and "search_regulations" in _pt and "
       "업무 절차 체크리스트: 도구 쓰는 법·금액 기준·업무가 들어간 질문")
 check(_rpc("prompts/get", {"name": "regulation_answer", "arguments": {}})[1]["error"]["code"] == -32602
       and _rpc("prompts/get", {"name": "없는틀"})[1]["error"]["code"] == -32602, "필수 인자 없음·없는 틀 → -32602")
-_r = c.get("/regs/mcp", headers={"Accept": "text/html,application/xhtml+xml"})
-check(_r.status_code == 302 and _r.headers["Location"].endswith("/?guide=mcp"), "브라우저로 /mcp 를 열면 연결 안내 화면으로")
-check(c.get("/regs/mcp", headers={"Accept": "text/event-stream"}).status_code == 405, "MCP 클라이언트의 GET(SSE)은 그대로 405")
+_r = c.get("/mcp", headers={"Accept": "text/html,application/xhtml+xml"})
+check(_r.status_code == 200 and "연결 주소" in _r.get_data(as_text=True), "브라우저로 /mcp 를 열면 연결 안내 화면")
+check(c.get("/mcp", headers={"Accept": "text/event-stream"}).status_code == 405, "MCP 클라이언트의 GET(SSE)은 그대로 405")
 _t = _tool("search_regulations", {"query": "육아휴직 기간", "limit": 5})[1]
 check("1~3위는 전문" in _t and "제55조(휴직기간)" in _t, "검색 결과 상위는 전문(도구를 다시 부르는 수 줄임)")
 _html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
@@ -1055,7 +1055,7 @@ print("38) 별표·별지 번호 읽기 — 하나의 읽기(reg_attach)·가지
 def _q38(q):
     return c.get("/api/internal/search", query_string={"query": q}).get_json()
 def _tool38(name, args):                              # 다른 IP 로(분당 상한 셈이 앞 시험과 섞이지 않게)
-    r = c.post("/regs/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 38, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+    r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 38, "method": "tools/call", "params": {"name": name, "arguments": args}}),
                content_type="application/json", environ_base={"REMOTE_ADDR": "10.38.0.1"})
     res = (r.get_json(silent=True) or {}).get("result") or {}
     return res.get("isError"), ((res.get("content") or [{}])[0]).get("text", "")
@@ -1549,7 +1549,7 @@ console.log(JSON.stringify({real:run(a.real), mut:run(a.mut)}));"""
 print("43) 통합 검토 고침(server) — 커넥터 부칙 조문·'<삭제 날짜>' 조문·장 제목 뒤 개정 표기·한 호를 나눈 서식·개정문 별표")
 import naegyu_chunks as _rc43  # noqa: E402  (앞 40)절이 _rc 이름을 다른 값으로 씀)
 def _tool43(name, args):                              # 다른 IP 로(분당 상한 셈이 앞 시험과 섞이지 않게)
-    r = c.post("/regs/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 43, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+    r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 43, "method": "tools/call", "params": {"name": name, "arguments": args}}),
                content_type="application/json", environ_base={"REMOTE_ADDR": "10.43.0.1"})
     res = (r.get_json(silent=True) or {}).get("result") or {}
     return res.get("isError"), ((res.get("content") or [{}])[0]).get("text", "")
@@ -2013,12 +2013,12 @@ check(sys.modules["naegyu_server"] is A and sys.modules["api_server"] is not A
       and getattr(sys.modules.get("naegyu_mcp"), "__file__", "").endswith("naegyu_mcp.py")
       and os.path.isdir(os.path.dirname(getattr(sys.modules.get("mcp_server"), "__file__", "") or "/x/y")),
       "내규똑똑(naegyu_*)과 에이전트(api_server·mcp_server 패키지)가 이름이 겹치지 않게 함께 뜸")
-for _u, _who in (("/mcp", "reg-agent"), ("/regs/mcp", "-regulations")):
+for _u, _who in (("/mcp", "reg-agent"), ("/mcp/C0046", "-regulations")):
     _r = c.post(_u, data=_json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26",
                 "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}), content_type="application/json",
                 headers={"Accept": "application/json, text/event-stream"}, environ_base={"REMOTE_ADDR": "10.9.13.9"})
     check(_r.status_code == 200 and _who in ((_r.get_json() or {}).get("result") or {}).get("serverInfo", {}).get("name", ""),
-          f"{_u} → {'합친 MCP(이미 등록한 커넥터 주소 그대로)' if _u == '/mcp' else '같은 MCP(옛 주소 — 내규 서버 이름)'}")
+          f"{_u} → {'합친 MCP(이미 등록한 커넥터 주소 그대로)' if _u == '/mcp' else '기관 세부 주소(그 기관 내규 서버 이름)'}")
 _h = c.get("/").get_data(as_text=True)
 check("{{" not in _h and "window.__ORG__=" in _h and A.ORG["name"] in _h, "첫 화면: 기관 이름을 기관 설정(org_config.json)에서 채움")
 _r = c.get("/agent/api/regagent/catalog")
@@ -2073,7 +2073,7 @@ check(not _ls and not re.search(r"border-left\s*:\s*[2-9]px", _html), f"왼쪽 �
 
 print("60) 코드 점검(MCP) — 이상한 입력에도 500 없이 JSON-RPC 오류로, 묶음 호출도 상한에 셈, 별표 가지 번호")
 def _raw(body, ip="198.51.100.60"):                # 앞 구간들이 쓴 분당 상한과 섞이지 않게 따로 된 접속 주소로
-    r = c.post("/regs/mcp", data=body, content_type="application/json", environ_base={"REMOTE_ADDR": ip})
+    r = c.post("/mcp", data=body, content_type="application/json", environ_base={"REMOTE_ADDR": ip})
     return r.status_code, r.get_data(as_text=True)
 def _mcp60(body):
     st, b = _raw(_json.dumps(body, ensure_ascii=False))
@@ -2104,7 +2104,7 @@ _e, _t = _tool60("search_regulations", {"query": "연구개발비 정산 이의�
 check("가리키는 별표: 별표 7-2" in _t, "조문이 가리키는 별표 — 하이픈 가지 번호(별표7-2)를 별표 7 로 자르지 않음")
 os.environ["MCP_PER_MIN"] = "10"
 _bat = [{"jsonrpc": "2.0", "id": k, "method": "tools/call", "params": {"name": "list_regulations", "arguments": {"limit": 1}}} for k in range(20)]
-_r = c.post("/regs/mcp", data=_json.dumps(_bat), content_type="application/json", environ_base={"REMOTE_ADDR": "198.51.100.61"})
+_r = c.post("/mcp", data=_json.dumps(_bat), content_type="application/json", environ_base={"REMOTE_ADDR": "198.51.100.61"})
 check(_r.status_code == 429, f"묶음 요청의 도구 호출 20개도 분당 상한에 셈({_r.status_code})")
 os.environ.pop("MCP_PER_MIN", None)
 

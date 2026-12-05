@@ -54,7 +54,7 @@ def _cold(N, monkeypatch, reg_dir):
 
 def _search(N, q):
     c = N.app.test_client()
-    r = c.post("/regs/mcp", headers=H, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    r = c.post("/mcp", headers=H, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                              "params": {"name": "search_regulations", "arguments": {"query": q}}})
     assert r.status_code == 200
     return r.get_json()["result"]["content"][0]["text"]

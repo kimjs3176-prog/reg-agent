@@ -2,7 +2,8 @@
 내규똑똑 MCP 서버 — 직원이 각자 쓰는 AI(Claude·ChatGPT·Gemini·Copilot 등)에서 기관 내규를 찾아 쓰게 한다.
   (기관 이름은 org_config.json — 아래 문구의 __ORG__·__SHORT__ 는 register 때 바뀐다)
 
-· 전송: MCP Streamable HTTP(무상태, JSON 응답). 주소는 https://<서비스 주소>/regs/mcp(/mcp 는 규정 제·개정 에이전트 MCP)
+· 전송: MCP Streamable HTTP(무상태, JSON 응답). 공개 주소는 https://<서비스 주소>/mcp 하나 — 제·개정 에이전트 도구와 함께
+  (naegyu_bridge 가 조회 도구 호출을 내부 경로 INTERNAL_PATH 로 넘긴다. 바깥에서는 이 경로를 부를 수 없다)
   (Vercel 서버리스에서도 동작하도록 세션·SSE 스트림 없이 요청마다 바로 답한다)
 · 도구: 모두 읽기 전용. 내규 검색·조문·별표·목차·전문·목록 + ChatGPT 호환 search/fetch
 · 접근: 기본은 누구나(내규는 ALIO 공개 자료). MCP_TOKEN 을 두면 그 토큰이 있어야 한다
@@ -24,6 +25,7 @@ from urllib.parse import quote
 from flask import Response, jsonify, request
 
 SERVER_NAME = "org-regulations"
+INTERNAL_PATH = "/_mcp/regs"                        # 합친 MCP(/mcp)가 조회 도구를 넘기는 내부 경로 — 바깥 요청은 naegyu_bridge 가 404
 SERVER_TITLE = "내규똑똑 — __ORG__ 내규"
 SERVER_VERSION = "1.2.0"
 # 지원하는 프로토콜 판(새 것 먼저). 클라이언트가 이 중 하나를 요청하면 그대로, 아니면 가장 새 판으로 답한다.
@@ -370,7 +372,7 @@ def _apply_org(org: dict) -> None:
 
 
 def register(app, A):
-    """내규똑똑 서버 모듈(A)의 검색 함수를 써서 /regs/mcp 를 붙인다."""
+    """내규똑똑 서버 모듈(A)의 검색 함수를 써서 내부 경로(INTERNAL_PATH)에 조회 MCP 를 붙인다(공개 주소는 /mcp)."""
     _apply_org(getattr(A, "ORG", {}) or {})
 
     # ── 공통 ──────────────────────────────────────────────────────────────
@@ -399,7 +401,7 @@ def register(app, A):
         return f"{proto}://{host}" if host else ""
 
     def _link(q: str) -> str:
-        # 고른 기관(/regs/mcp?org=)으로 부른 결과면 링크도 그 기관 화면으로 연다
+        # 고른 기관(/mcp/기관코드·agency)으로 부른 결과면 링크도 그 기관 화면으로 연다
         import naegyu_orgs
         oid = naegyu_orgs.selected()
         org = f"&org={oid}" if oid and oid != naegyu_orgs.bundled_id() else ""
@@ -1363,11 +1365,9 @@ def register(app, A):
     @app.route("/api/mcp/info")
     def mcp_info():
         """화면의 'AI에서 쓰기' 안내용 — 주소 경로와 토큰 필요 여부(토큰 값은 주지 않는다)."""
-        return jsonify({"path": "/regs/mcp", "name": SERVER_NAME, "version": SERVER_VERSION,
+        return jsonify({"path": "/mcp", "name": SERVER_NAME, "version": SERVER_VERSION,
                         "token_required": bool((os.environ.get("MCP_TOKEN") or "").strip()),
                         "tools": [t["name"] for t in TOOLS]})
 
-    for path in ("/regs/mcp", "/api/regs/mcp"):
-        app.add_url_rule(path, f"mcp_endpoint_{path.strip('/').replace('/', '_') or 'root'}",
-                         mcp_endpoint, methods=["GET", "POST", "OPTIONS"], strict_slashes=False)
+    app.add_url_rule(INTERNAL_PATH, "mcp_endpoint_internal", mcp_endpoint, methods=["GET", "POST", "OPTIONS"], strict_slashes=False)
     app.extensions["koat_mcp_tools"] = HANDLERS          # 시험용

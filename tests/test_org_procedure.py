@@ -1,4 +1,4 @@
-"""기관 주소(/regs/mcp?org=)의 get_procedure — 그 기관의 내규 관리 규정 조문을 읽어 단계별 절차로 정리한다."""
+"""기관 주소(/mcp?org=)의 get_procedure — 그 기관의 내규 관리 규정 조문을 읽어 단계별 절차로 정리한다."""
 import json
 import os
 import shutil
@@ -55,7 +55,7 @@ def test_org_get_procedure_reads_that_orgs_rules(ng, fake_alio):
     json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
     naegyu_orgs._ctx.pop(OID, None)
     try:
-        url = f"/regs/mcp?org={OID}"
+        url = f"/mcp?org={OID}"
         r = _rpc(c, url, "tools/call", {"name": "get_procedure", "arguments": {"regulation": "보수규정"}})
         txt = r["result"]["content"][0]["text"]
         assert "## 시험공단 내규 제·개정 절차 — 「사규관리규정」 조문에서 정리" in txt
@@ -63,7 +63,7 @@ def test_org_get_procedure_reads_that_orgs_rules(ng, fake_alio):
         assert "「감사 운영규정 시행세칙」 에서 search_regulations" in txt   # 일상감사 조문이 없으면 감사 규정을 가리킨다
         assert f"org={OID}" in txt                         # 원문 링크도 그 기관 화면으로
         # 기본 기관은 여전히 고정 절차표
-        base = _rpc(ng.app.test_client(), "/regs/mcp", "tools/call", {"name": "get_procedure", "arguments": {}})
+        base = _rpc(ng.app.test_client(), "/mcp", "tools/call", {"name": "get_procedure", "arguments": {}})
         assert "사규관리규정" not in base["result"]["content"][0]["text"]
     finally:
         man[:] = [m for m in man if m["title"] not in ("사규관리규정", "감사 운영규정 시행세칙")]
@@ -139,7 +139,7 @@ def test_org_rules_regulation_without_procedure_articles(ng, fake_alio, monkeypa
     json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
     naegyu_orgs._ctx.pop(OID, None)
     try:
-        r = _rpc(c, f"/regs/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+        r = _rpc(c, f"/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
         txt = r["result"]["content"][0]["text"]
         assert txt.startswith("⚠ 절차 자동 정리 불가 — 시험공단")
         assert "「사규관리규정」에서 입안·심의·확정·시행 같은 절차 조문을 찾지 못했습니다" in txt

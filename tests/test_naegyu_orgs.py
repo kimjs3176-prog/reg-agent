@@ -184,7 +184,7 @@ def test_regs_mcp_links_carry_org(ng, fake_alio):
     c = ng.app.test_client()
     c.set_cookie(key="ng_org", value=OID)
     _prep(c)
-    r = ng.app.test_client().post(f"/regs/mcp?org={OID}", data=_j.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    r = ng.app.test_client().post(f"/mcp?org={OID}", data=_j.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                   "params": {"name": "get_article", "arguments": {"regulation": "보수규정", "article": "1"}}}),
                                   content_type="application/json", headers={"Accept": "application/json, text/event-stream"})
     txt = "".join(x.get("text", "") for x in r.get_json()["result"]["content"])
