@@ -8441,9 +8441,9 @@ async function _orgPrepare(id, name, retryFailed, review){
     const st0=document.getElementById('opStat'); if(st0) st0.hidden=true;
     const eb=document.getElementById('opEarly'); if(eb) eb.hidden=true;
     say('end', fl.length?`${d.ready}개를 불러왔고 ${fl.length}개는 받지 못했습니다.`:`${d.ready}개 내규를 불러왔습니다.`);
-    const why=f=>f.kind==='temp'?'ALIO 응답이 계속 늦거나 끊김':(!f.error||/[A-Za-z]{4,}/.test(f.error)?'파일을 읽을 수 없음(형식이 다르거나 깨짐)':f.error);   // 영문 오류 문구는 그대로 보이지 않게
+    const why=f=>f.kind==='temp'?(/^시간 안에/.test(f.error||'')?'시간 안에 끝내지 못함(파일이 크거나 복잡함)':'ALIO 응답이 계속 늦거나 끊김'):(!f.error||/[A-Za-z]{4,}/.test(f.error)?'파일을 읽을 수 없음(형식이 다르거나 깨짐)':f.error);   // 영문 오류 문구는 그대로 보이지 않게
     el.innerHTML=(fl.length?`<p class="op-warn">${d.ready}개 내규를 불러왔고, <b>${fl.length}개</b>는 받지 못했습니다.</p>`+
-      `<details class="op-fails"${fl.length<=5?' open':''}><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em></li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`:'')+
+      `<details class="op-fails"${fl.length<=5?' open':''}><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em>${f.key?` · <a href="/api/org/file?org=${encodeURIComponent(id)}&key=${encodeURIComponent(f.key)}" download>원본 받기</a>`:''}${f.url?` · <a href="${escHtml(f.url)}" target="_blank" rel="noopener">ALIO에서 보기</a>`:''}</li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`:'')+
       _orgBigNote(d)+
       `<div class="op-acts"><button type="button" class="op-go" onclick="location.reload()">${fl.length?'이대로 쓰기':'확인'}</button>`+
       (fl.length?`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}',true)">받지 못한 내규 다시 받기</button>`:'')+`</div>`; };

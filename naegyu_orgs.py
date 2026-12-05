@@ -26,6 +26,7 @@ import hmac
 import concurrent.futures as cf
 import copy
 import json
+import urllib.parse
 import os
 import re
 import tempfile
@@ -321,10 +322,27 @@ def _kv_put(N, oid: str, k: str, item: dict, ttl: float = KV_TTL) -> bool:
     return False
 
 
+_STAGE: dict = {}                       # (기관, 규정 키) → 지금 단계 — 시간 안에 못 끝낸 파일이 어디서 막혔는지 실패 기록에 남긴다
+
+
+def _stage_note(oid: str, r: dict) -> str:
+    st = _STAGE.get((oid, _key(r))) or {}
+    if not st:
+        return ""
+    bits = [st.get("stage", "")]
+    if st.get("ext"):
+        bits.append(st["ext"])
+    if st.get("size"):
+        bits.append(f"{st['size'] / (1024 * 1024):.1f}MB")
+    return " · ".join(b for b in bits if b)
+
+
 def _convert(N, oid: str, r: dict, deadline: float) -> dict:
     """ALIO 현행본 파일 하나 → {entry, html, text, orig_name, orig}(내규똑똑 업로드와 같은 변환기)."""
     A = _alio()
     title = r["title"].strip()
+    sk = (oid, _key(r))
+    _STAGE[sk] = {"stage": "첨부 목록 받는 중"}
     files = A.rule_files(r, deadline)
     pick = A.pick_latest(files)
     if not pick:
@@ -334,11 +352,14 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
     category = N._guess_reg_category(title)
     meta = {"category": category, "revision": _revision(r.get("enf", "")), "effective_date": r.get("enf", ""),
             "department": "", "note": f"ALIO 공시본(시행 {r.get('enf', '')})", "uploader": "ALIO", "uploaded_at": N._now_kst()}
+    _STAGE[sk] = {"stage": "파일 받는 중", "ext": ext}
     with A.big_scope():                                  # 큰 파일은 받고 읽는 동안 이 서버에서 하나만(메모리)
         _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+        _STAGE[sk] = {"stage": "본문으로 바꾸는 중", "ext": ext, "size": len(raw)}
         conv = _file_conv(N, title, fname, raw, meta)
         if len(raw) > MAX_ORIG:
             raw = b""
+    _STAGE.pop(sk, None)
     entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
@@ -561,6 +582,7 @@ def status(oid: str) -> dict:
     have = {f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" for m in man}
     regs = (lst or {}).get("regs") or []
     cur = {_key(r) for r in regs}
+    byk = {_key(r): r for r in regs}
     final = {k: v for k, v in failed.items() if _final(v) and k in cur and k not in have}
     big = {k: final.pop(k) for k in [k for k, v in final.items() if v.get("kind") == "big"]}   # 용량이 커서 받지 않은 규정
     retrying = sum(1 for k, v in failed.items() if not _final(v) and k in cur and k not in have)
@@ -568,8 +590,9 @@ def status(oid: str) -> dict:
     ready_n = len([m for m in man if f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" in cur]) if lst else len(man)
     done = bool(lst) and ready_n + len(final) + len(big) >= total
     return {"org": (lst or {}).get("org") or {"id": oid}, "total": total, "ready": ready_n,
-            "failed": [{"title": v.get("title", ""), "error": v.get("error", ""),
-                        "kind": "temp" if v.get("kind") == "temp" else "perm"} for v in final.values()],
+            "failed": [{"title": v.get("title", ""), "error": v.get("error", ""), "key": k,
+                        "url": _alio_url(byk[k]) if k in byk else "",
+                        "kind": "temp" if v.get("kind") == "temp" else "perm"} for k, v in final.items()],
             "too_big": [{"title": v.get("title", ""), "error": v.get("error", ""), "url": v.get("url", "")} for v in big.values()],
             "retrying": retrying, "pending": max(0, total - ready_n - len(final) - len(big)),
             "done": done, "complete": done and not final,
@@ -685,7 +708,8 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                         continue
                     keep(r, item, True)
             for r in futs.values():                      # 마감까지 못 끝낸 파일 — 결과를 버리고 다음 준비 때 처음부터
-                temp_fail(r, "시간 안에 받거나 바꾸지 못했습니다.")
+                note = _stage_note(oid, r)
+                temp_fail(r, "시간 안에 받거나 바꾸지 못했습니다." + (f"({note})" if note else ""))
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         tm.mark("convert")
@@ -1720,6 +1744,40 @@ def register(app, N) -> None:
                                 ensure_ascii=False, separators=(",", ":")), mimetype="application/json")
         r.headers["Cache-Control"] = "no-store"
         return r
+
+    @app.route("/api/org/file")
+    def org_file():
+        """받지 못한 내규의 ALIO 원본 파일을 그대로 내려준다(화면의 '원본 받기'). ?org=&key=idx:mod
+        Vercel 응답 한도(4.5MB) 때문에 4MB 를 넘으면 파일 대신 이름·크기만 알려 준다."""
+        oid = valid_id(request.args.get("org")) or selected()
+        key = str(request.args.get("key") or "")[:80]
+        if not oid or not key:
+            return jsonify({"success": False, "error": "기관 코드와 규정이 필요합니다."}), 400
+        if N._stats_limited("org-file", 10):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        lst = _read_json(os.path.join(org_dir(oid), "list.json")) or {}
+        r = next((x for x in lst.get("regs") or [] if _key(x) == key), None)
+        if not r:
+            return jsonify({"success": False, "error": "그 규정을 목록에서 찾지 못했습니다."}), 404
+        A = _alio()
+        deadline = time.time() + 40
+        try:
+            pick = A.pick_latest(A.rule_files(r, deadline))
+            if not pick:
+                return jsonify({"success": False, "error": "첨부 파일 없음"}), 404
+            t0 = time.time()
+            _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": str(e)[:200] or type(e).__name__}), 502
+        name = pick.get("fileName") or "file.bin"
+        if len(raw) > 4 * 1024 * 1024:
+            return jsonify({"success": True, "too_large": True, "name": name, "size": len(raw),
+                            "seconds": round(time.time() - t0, 1), "url": _alio_url(r)})
+        resp = Response(raw, mimetype="application/octet-stream")
+        resp.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(name)
+        resp.headers["X-Download-Seconds"] = f"{time.time() - t0:.1f}"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     @app.route("/api/org/seed", methods=["POST"])
     def org_seed():
