@@ -84,3 +84,10 @@ def test_generic_deploy_needs_agency_only_for_lookup(ng, monkeypatch):
     assert "result" in init                                                # 연결은 된다
     d = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "일비"}})
     assert d["result"]["isError"] and "agency" in _text(d) and "find_org" in _text(d)
+
+
+def test_odd_tool_names_do_not_crash(ng):
+    c = ng.app.test_client()
+    for name in (["get_article"], {"a": 1}, None, 3):
+        r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": name, "arguments": {}}})
+        assert r.status_code == 200 and r.get_json()["error"]["code"] == -32602

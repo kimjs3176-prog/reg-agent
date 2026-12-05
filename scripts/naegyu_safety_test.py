@@ -2018,7 +2018,7 @@ for _u, _who in (("/mcp", "reg-agent"), ("/regs/mcp", "-regulations")):
                 "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}), content_type="application/json",
                 headers={"Accept": "application/json, text/event-stream"}, environ_base={"REMOTE_ADDR": "10.9.13.9"})
     check(_r.status_code == 200 and _who in ((_r.get_json() or {}).get("result") or {}).get("serverInfo", {}).get("name", ""),
-          f"{_u} → {'에이전트 MCP(이미 등록한 커넥터 주소 그대로)' if _u == '/mcp' else '내규 검색 MCP'}")
+          f"{_u} → {'합친 MCP(이미 등록한 커넥터 주소 그대로)' if _u == '/mcp' else '같은 MCP(옛 주소 — 내규 서버 이름)'}")
 _h = c.get("/").get_data(as_text=True)
 check("{{" not in _h and "window.__ORG__=" in _h and A.ORG["name"] in _h, "첫 화면: 기관 이름을 기관 설정(org_config.json)에서 채움")
 _r = c.get("/agent/api/regagent/catalog")

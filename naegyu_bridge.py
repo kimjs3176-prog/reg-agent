@@ -94,7 +94,7 @@ def _call_wsgi(app, environ, path: str, body: bytes):
 def _jload(data: bytes):
     try:
         return json.loads(data.decode("utf-8")) if data else None
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):   # 깨진 JSON·아주 깊은 중첩 — 에이전트가 Parse error 로 답한다
         return None
 
 
@@ -124,7 +124,8 @@ class AgentMount:
         method = m.get("method")
         if method == "tools/call":
             p = m.get("params") if isinstance(m.get("params"), dict) else {}
-            return "regs" if p.get("name") in regs else "agent"
+            name = p.get("name")
+            return "regs" if isinstance(name, str) and name in regs else "agent"   # 이름이 글이 아니면 에이전트가 Invalid params 로
         if method in ("initialize", "tools/list"):
             return "both"
         return "regs" if method in _REGS_METHODS else "agent"
@@ -155,8 +156,9 @@ class AgentMount:
             ar = {**ar,
                   "capabilities": {**(rr.get("capabilities") or {}), **(ar.get("capabilities") or {})},
                   "serverInfo": {**(ar.get("serverInfo") or {}),
-                                 # 기관 주소(/mcp/기관코드·?org=)면 그 기관 이름(c0046-regulations), 아니면 reg-agent
-                                 "name": (info.get("name") if "org=" in (environ.get("QUERY_STRING") or "") else "") or "reg-agent",
+                                 # 기관 주소(/mcp/기관코드·?org=)·옛 주소(/regs/mcp)면 내규 서버 이름(c0046-regulations), 아니면 reg-agent
+                                 "name": (info.get("name") if ("org=" in (environ.get("QUERY_STRING") or "")
+                                                               or "regs/" in (environ.get("PATH_INFO") or "")) else "") or "reg-agent",
                                  "title": f"{info.get('title') or '내규똑똑'} · 규정 제·개정 에이전트"},
                   "instructions": (f"{rr.get('instructions', '')}\n\n[제·개정·점검 도구]\n{ar.get('instructions', '')}\n"
                                    "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
