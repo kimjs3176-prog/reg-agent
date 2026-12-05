@@ -181,7 +181,26 @@ a.sm-item{text-decoration:none;}
 .op-bar{height:10px;border:1px solid var(--bd);border-radius:999px;overflow:hidden;background:var(--sf)}
 .op-bar i{display:block;height:100%;background:#3b82f6;transition:width .4s}
 .op-stat{font-size:13px;margin-top:8px}
-.op-err{font-size:13px;color:#b42318;margin:10px 0 0}
+/* 먼저 쓰기: 받은 내규로 바로 쓰고 나머지는 뒤에서 */
+.op-early{margin-top:14px;padding:12px 14px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.op-early[hidden]{display:none}
+.op-early p{margin:0;flex:1 1 220px;font-size:13px;line-height:1.55}
+.op-go{flex:none;min-height:40px;padding:0 16px;border:0;border-radius:999px;background:var(--tx);color:var(--bg);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.op-go:hover{opacity:.9}
+/* 뒤에서 받는 동안 화면 구석의 진행 표시 */
+.org-bg{position:fixed;right:16px;bottom:16px;z-index:290;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:8px 8px 8px 14px;border:1px solid var(--color-rule,var(--bd));border-radius:999px;background:var(--color-sheet,var(--sf));color:var(--tx);font-size:13px;box-shadow:0 8px 24px -12px rgba(0,0,0,.35)}
+.org-bg[hidden]{display:none}
+.org-bg-acts{display:flex;gap:6px}.org-bg-acts:empty{display:none}.org-bg-bar[hidden]{display:none}
+.org-bg-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.org-bg-bar{flex:none;width:56px;height:6px;border-radius:999px;background:var(--bd);overflow:hidden}
+.org-bg-bar i{display:block;height:100%;background:#3b82f6;transition:width .4s}
+.org-bg button{flex:none;min-height:32px;padding:0 12px;border:1px solid var(--bd);border-radius:999px;background:var(--bg);color:inherit;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.org-bg .org-bg-x{min-width:32px;padding:0;border:0;background:transparent;color:var(--mu);font-size:14px}
+@media (max-width:640px){ .org-bg{bottom:72px;right:12px;left:12px;max-width:none;border-radius:16px} .org-bg-t{white-space:normal;line-height:1.4} }
+.op-err{font-size:13px;margin:10px 0 0;padding:8px 10px;border:1px solid var(--color-danger-line);border-radius:8px;background:var(--color-danger-tint);color:var(--color-danger-ink)}
+.op-now{font-style:normal;font-size:11px;font-weight:600;margin-left:6px;padding:1px 7px;border-radius:999px;border:1px solid var(--bd);background:var(--bg);color:var(--mu)}
+.op-cur-end{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--bd)}
+.op-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}.op-acts .op-back{margin-top:0}
 .op-warn{font-size:13px;margin:10px 0 0;padding:8px 10px;border:1px solid var(--color-warn-line,#f5c26b);border-radius:8px;background:var(--color-warn-tint,#fff8e6);color:var(--color-warn-ink,#7a4b00)}
 .op-fails{font-size:13px;margin:8px 0 0}.op-big{padding-left:18px}.op-fails ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}.op-fails em{color:var(--tx2,#555);font-style:normal;font-size:12px}
 .op-pc{margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)}
@@ -8241,11 +8260,11 @@ function openOrgPicker(){
   const o=window.__ORG__||{};
   // 지금 기관의 공유 주소(/기관번호) — 받은 사람도 이 기관 화면이 바로 열린다
   const link=(o.mode==='org'&&o.id)?location.origin+'/'+o.id:'';
-  const cur=o.mode==='org'?`<div class="op-cur"><span>지금: <b>${escHtml(o.name||'')}</b></span>${link?`<span class="op-share"><code class="op-link">${escHtml(link.replace(/^https?:\/\//,''))}</code><button type="button" class="op-back op-copy" onclick="_orgCopyLink(this)" aria-label="${escHtml(o.name||'')} 공유 링크 복사">공유 링크 복사</button></span>`:''}</div>`:'';
+  const cur=o.mode==='org'?`<div class="op-cur op-cur-end"><span>지금: <b>${escHtml(o.name||'')}</b></span>${link?`<span class="op-share"><code class="op-link">${escHtml(link.replace(/^https?:\/\//,''))}</code><button type="button" class="op-back op-copy" onclick="_orgCopyLink(this)" aria-label="${escHtml(o.name||'')} 공유 링크 복사">공유 링크 복사</button></span>`:''}</div>`:'';
   const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
-  _wpModal('orgPick','기관 고르기',`${cur}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
+  _wpModal('orgPick','기관 고르기',`<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
     <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
-    <div id="opList" class="op-list" role="listbox" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div>${back}
+    <div id="opList" class="op-list" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div><div id="opListLive" class="sr-only" aria-live="polite"></div>${cur}${back}
     ${_pcOn()?`<div class="op-pc"><p class="op-note">${_PC_NOTE}</p><div id="opPcList"></div></div>`:''}`);
   if(_pcOn()) _pcListView();
   setTimeout(()=>{ const q=document.getElementById('opQ'); if(q) q.focus(); },30);
@@ -8266,8 +8285,11 @@ function _orgSearch(q){
     let d; try{ d=await (await fetch('/api/org/search?q='+encodeURIComponent(q))).json(); }catch(e){ d={success:false,error:'연결하지 못했습니다.'}; }
     if(seq!==_opSeq) return;
     if(!d.success){ box.innerHTML=`<div class="op-empty">${escHtml(d.error||'ALIO 기관 목록을 받지 못했습니다.')}</div>`; return; }
-    if(!(d.orgs||[]).length){ box.innerHTML='<div class="op-empty">ALIO 에서 그 이름의 기관을 찾지 못했습니다.</div>'; return; }
-    box.innerHTML=d.orgs.map(x=>`<button type="button" class="op-item" role="option" onclick="_orgPick('${argAttr(x.id)}','${argAttr(x.name)}')"><b>${escHtml(x.name)}</b><span>${escHtml([x.type,x.dept].filter(Boolean).join(' · '))}</span></button>`).join('');
+    if(!(d.orgs||[]).length){ box.innerHTML='<div class="op-empty">ALIO 에서 그 이름의 기관을 찾지 못했습니다.</div>'; const lv=document.getElementById('opListLive'); if(lv) lv.textContent='찾은 기관 없음'; return; }
+    const o=window.__ORG__||{}, curId=o.mode==='org'?o.id:'';
+    box.innerHTML=d.orgs.map(x=>{ const now=x.id===curId;
+      return `<button type="button" class="op-item" onclick="${now?`_wpClose('orgPick')`:`_orgPick('${argAttr(x.id)}','${argAttr(x.name)}')`}"><b>${escHtml(x.name)}${now?' <i class="op-now">지금 사용 중</i>':''}</b><span>${escHtml([x.type,x.dept].filter(Boolean).join(' · '))}</span></button>`; }).join('');
+    const lv=document.getElementById('opListLive'); if(lv) lv.textContent=`${d.orgs.length}개 기관`;
   },250);
 }
 // 기관 주소로 옮긴다(공유하면 그 기관이 바로 열린다) — id 가 없으면 번호를 뗀 주소
@@ -8364,6 +8386,9 @@ async function _orgPrepareQuiet(id){
   if(_orgPrepping) return; _orgPrepping=true;
   const gen=_orgGen;
   try{
+    const rec=_orgBgRec(id);                        // '먼저 쓰기'로 막 다시 연 화면 — 곧바로 '이어 받는 중'
+    let shownBg=false;
+    if(rec && !_orgQuietEmpty){ shownBg=true; _orgBgShow(id, {ready:rec.ready, total:rec.total, done:false}); }
     await _pcSeed(id);
     for(let i=0, errs=0;i<30;i++){
       if(gen!==_orgGen) return;                       // 다른 기관을 골랐음
@@ -8371,6 +8396,8 @@ async function _orgPrepareQuiet(id){
       if(gen!==_orgGen) return;
       if(!d.success){ if(d.transient && ++errs<5){ await _sleep(_orgBackoff(d,errs)); continue; } return; }
       errs=0;
+      const shown=!_orgQuietEmpty && d.total && !d.busy && (shownBg || !d.done);   // 받는 중인 것을 본 사람에게만(이미 다 된 기관은 조용히)
+      if(shown){ shownBg=true; _orgBgShow(id, d); }
       if(d.done){ _orgMarkDone(id); _pcSave(id, d.ready); if(_orgQuietEmpty){ _orgQuietEmpty=false; _orgReloadOnce(id); } return; }
       if(d.busy) await _sleep(_orgBackoff(d,1));
     }
@@ -8385,36 +8412,44 @@ function _orgReloadOnce(id){
   try{ sessionStorage.setItem(k, String(Date.now())); }catch(e){}
   location.reload();
 }
-async function _orgPrepare(id, name, retryFailed){
+async function _orgPrepare(id, name, retryFailed, review){
   if(_orgPrepping) return; _orgPrepping=true;
   const gen=_orgGen;
-  const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
-    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat" aria-live="polite">목록을 받는 중…(보통 1~2분)</div><div id="opErr"></div>`);
+  const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note" id="opNote">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫아도 뒤에서 계속 받고, 화면 구석에 진행을 보여 드립니다.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
+    <div class="op-bar" role="progressbar" aria-label="내규 받기 진행" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…(보통 1~2분)</div><div class="op-early" id="opEarly" hidden></div><div id="opErr"></div><div id="opLive" class="sr-only" aria-live="polite"></div>`);
   let errs=0, busyN=0, last=-1, still=0, t0=0, n0=0, best=0, retry=!!retryFailed;
   const PER=0.6;                                   // 운영 측정: 내규 1건에 약 0.6초(122건 약 70초)
   const fmtT=sec=>{ sec=Math.max(5,Math.round(sec/5)*5); return sec<60?`${sec}초`:`${Math.floor(sec/60)}분${sec%60?` ${sec%60}초`:''}`; };
-  let end=0, label='';
+  let end=0, label='', leftN=0, said={};
+  // 화면낭독기: 보이는 줄은 매초 바뀌므로 읽히지 않게 두고, 이정표(먼저 쓸 수 있음·25/50/75%·끝)만 한 번씩 알린다
+  const say=(k,t)=>{ if(said[k]) return; said[k]=1; const lv=document.getElementById('opLive'); if(lv) lv.textContent=t; };
+  const open=()=>{ const m=document.getElementById('orgPick'); return !!(m&&m.classList.contains('show')&&document.getElementById('opBar')); };
   const eta=(n,tot)=>{ const left=tot-n; if(left<=0){ end=0; return ''; }
     const now=Date.now()/1000, done=n-n0;
     const rate=(t0 && done>=8)?done/Math.max(1,now-t0):1/PER;   // 8건 넘게 받으면 실제 속도로
     end=now+left/rate; return `남은 시간 약 ${fmtT(left/rate)}`; };
   // 준비 요청(약 20초) 사이에도 남은 시간이 1초마다 줄어들게
   const tick=setInterval(()=>{ const st=document.getElementById('opStat'); if(gen!==_orgGen||!st||!document.getElementById('opBar')){ clearInterval(tick); return; }
-    if(end&&label){ const r=end-Date.now()/1000; st.textContent=label+(r>3?` · 남은 시간 약 ${fmtT(r)}`:' · 거의 다 됐습니다'); } },1000);
+    if(end&&label){ const r=end-Date.now()/1000; st.textContent=label+(r>3?` · 남은 시간 약 ${fmtT(r)}`:` · ${leftN}개 남음`); } },1000);
   const setStat=t=>{ const st=document.getElementById('opStat'); if(st){ end=0; st.textContent=t; } };
   const again=`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">이어서 받기</button>`;
   const fail=(msg)=>{ end=0; const el=document.getElementById('opErr');
     if(el) el.innerHTML=`<p class="op-err" role="alert">${escHtml(msg)}</p>${again} <button type="button" class="op-back" onclick="_orgPick('','')">기관 선택 지우기</button>`; };
   // 다 받았지만 읽지 못한 파일이 있음 — 어떤 규정인지 보여 주고, 다시 받거나 이대로 쓴다
   const partial=(d)=>{ end=0; const fl=d.failed||[], el=document.getElementById('opErr'); if(!el) return;
-    const why=f=>f.kind==='temp'?'ALIO 응답이 계속 늦거나 끊김':(f.error||'읽을 수 없는 파일');
+    const nt=document.getElementById('opNote'); if(nt) nt.textContent='불러오기를 마쳤습니다.';
+    const st0=document.getElementById('opStat'); if(st0) st0.hidden=true;
+    const eb=document.getElementById('opEarly'); if(eb) eb.hidden=true;
+    say('end', fl.length?`${d.ready}개를 불러왔고 ${fl.length}개는 받지 못했습니다.`:`${d.ready}개 내규를 불러왔습니다.`);
+    const why=f=>f.kind==='temp'?(/^시간 안에/.test(f.error||'')?'시간 안에 끝내지 못함(파일이 크거나 복잡함)':'ALIO 응답이 계속 늦거나 끊김'):(!f.error||/[A-Za-z]{4,}/.test(f.error)?'파일을 읽을 수 없음(형식이 다르거나 깨짐)':f.error);   // 영문 오류 문구는 그대로 보이지 않게
     el.innerHTML=(fl.length?`<p class="op-warn">${d.ready}개 내규를 불러왔고, <b>${fl.length}개</b>는 받지 못했습니다.</p>`+
-      `<details class="op-fails"><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em></li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`:'')+
+      `<details class="op-fails"${fl.length<=5?' open':''}><summary>받지 못한 내규 보기</summary><ul>${fl.slice(0,50).map(f=>`<li>${escHtml(f.title)} <em>${escHtml(why(f))}</em>${f.key?` · <a href="/api/org/file?org=${encodeURIComponent(id)}&key=${encodeURIComponent(f.key)}" download>원본 받기</a>`:''}${f.url?` · <a href="${escHtml(f.url)}" target="_blank" rel="noopener">ALIO에서 보기</a>`:''}</li>`).join('')}${fl.length>50?`<li>…외 ${fl.length-50}개</li>`:''}</ul></details>`:'')+
       _orgBigNote(d)+
-      (fl.length?`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}',true)">받지 못한 내규 다시 받기</button> `:'')+
-      `<button type="button" class="op-back" onclick="location.reload()">${fl.length?'이대로 쓰기':'확인'}</button>`; };
+      `<div class="op-acts"><button type="button" class="op-go" onclick="location.reload()">${fl.length?'이대로 쓰기':'확인'}</button>`+
+      (fl.length?`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}',true)">받지 못한 내규 다시 받기</button>`:'')+`</div>`; };
   try{
-    if(!retry){
+    if(review) setStat('결과를 확인하는 중…');
+    else if(!retry){
       const seeded=await _pcSeed(id,(n,t)=>{ const st=document.getElementById('opStat'); if(st) st.textContent=`이 PC에 저장된 내규로 채우는 중… ${n} / ${t}`; });
       if(seeded) setStat(`이 PC에 저장된 내규 ${seeded}개로 채웠습니다. 바뀐 내규를 확인하는 중…`);
     } else setStat('받지 못한 내규를 다시 받는 중…');
@@ -8436,23 +8471,76 @@ async function _orgPrepare(id, name, retryFailed){
       }
       busyN=0;
       const tot=d.total||0, fl=(d.failed||[]).length, tb=(d.too_big||[]).length, n=(d.ready||0)+fl+tb, pct=tot?Math.round(n/tot*100):0;
+      leftN=Math.max(0,tot-n);
       if(d.ready<best){ t0=0; }                          // 다른 서버 인스턴스로 바뀜(받은 것이 줄어듦) — 이어서 받되 속도는 새로 잰다
       best=Math.max(best, d.ready||0);
-      const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); }
-      label=tot?`${n} / ${tot}개 내규${fl?` (받지 못한 파일 ${fl}개)`:''}${d.retrying?` · ${d.retrying}개 다시 받는 중`:''}`:'';
+      const bar=document.getElementById('opBar'); if(bar){ bar.style.width=pct+'%'; bar.parentNode.setAttribute('aria-valuenow',String(pct)); if(tot) bar.parentNode.setAttribute('aria-valuetext',`${d.ready||0} / ${tot}개 받음`); }
+      // 진행 중엔 받은 수만(받지 못한 파일은 끝 화면에서 한 번에) — 숫자가 서로 어긋나 보이지 않게
+      label=tot?`${d.ready||0} / ${tot}개 받음${d.retrying?` · ${d.retrying}개 다시 받는 중`:''}`:'';
+      if(tot && !d.done) for(const q of [75,50,25]) if(pct>=q){ say('p'+q, `${q}퍼센트 받았습니다.`); break; }
+      if(!open() && tot) _orgBgShow(id, d, name);       // 창을 닫았음 — 뒤에서 받는 것을 화면 구석에 보여 준다
       if(tot && !t0){ t0=Date.now()/1000; n0=n; }
       const et=tot?eta(n,tot):'';
       const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1~2분)';
+      _orgEarly(id, d, tot, n);
+      if(d.done && d.ready && !open()){ end=0; _orgMarkDone(id); _pcSave(id, d.ready, name); _orgBgShow(id, d, name); return; }   // 창을 닫고 쓰는 중 — 저절로 새로 고치지 않고 구석에서 알림
       if(d.done && !d.ready){ end=0;
         if(!tot){ fail('이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
         partial(d); const w=document.querySelector('#opErr .op-warn'); if(w) w.textContent=`내규 파일 ${fl}개를 하나도 받지 못했습니다.`; return; }
       if(d.done){ end=0; if(d.ready) _orgMarkDone(id); if(st) st.textContent=`${d.ready}개 내규를 불러왔습니다. 다음에 빨리 열리도록 이 PC에 저장하는 중…`;
         await _pcSave(id, d.ready, name);
         if(fl||tb){ if(st) st.textContent=`${d.ready} / ${tot}개 내규를 불러왔습니다.`; partial(d); if(tb) _orgBigSeen(id); return; }
-        if(st) st.textContent=`${d.ready}개 내규를 모두 불러왔습니다. 화면을 다시 엽니다.`; setTimeout(()=>location.reload(),400); return; }
+        if(review){ partial(d); return; }
+        if(st) st.textContent=`${d.ready}개 내규를 모두 불러왔습니다. 화면을 다시 엽니다.`; say('end',`${d.ready}개 내규를 모두 불러왔습니다.`);
+        if(open()) setTimeout(()=>{ if(open()) location.reload(); else _orgBgShow(id, d, name); },400); else _orgBgShow(id, d, name); return; }
       if(n===last){ if(++still>=6){ fail('ALIO 응답이 늦어 더 진행하지 못했습니다. 받은 내규는 그대로 있으니 잠시 뒤 이어서 받으세요.'); return; } } else { last=n; still=0; }
     }
   } finally { if(gen===_orgGen) _orgPrepping=false; clearInterval(tick); }
+}
+// 먼저 쓰기 — 받은 내규가 생기면 창을 닫고 바로 쓰게 한다. 새로 연 화면이 나머지를 뒤에서 이어 받는다(_orgPrepareQuiet)
+function _orgEarly(id, d, tot, n){
+  const box=document.getElementById('opEarly'); if(!box) return;
+  const left=tot-(d.ready||0);
+  if(!d.ready || d.done || n>=tot){ box.hidden=true; return; }
+  const first=box.hidden;
+  box.hidden=false;
+  box.innerHTML=`<p><b>${d.ready}개</b>는 지금 바로 볼 수 있습니다. 아직 받지 않은 ${left}개는 검색·목록에 나오지 않고, 화면을 쓰는 동안 뒤에서 이어 받아 다 되면 화면 구석에서 알려 드립니다.</p>`+
+    `<button type="button" class="op-go" onclick="_orgUseNow('${argAttr(id)}',${d.ready||0},${tot})">받은 내규로 먼저 쓰기</button>`;
+  if(first){ const nt=document.getElementById('opNote'); if(nt) nt.textContent='이 창을 닫아도 뒤에서 계속 받습니다.';
+    const lv=document.getElementById('opLive'); if(lv) lv.textContent=`${d.ready}개 내규는 지금 바로 볼 수 있습니다. 받은 내규로 먼저 쓰기 버튼이 생겼습니다.`; }
+}
+// 먼저 쓰기: 새로 연 화면이 곧바로 '이어 받는 중'을 띄우고, 첫 응답이 이미 '다 받음'이어도 '새로 보기'를 알리게 기록을 남긴다
+function _orgUseNow(id, ready, total){ try{ sessionStorage.setItem('ng_org_bg', JSON.stringify({id, ready:ready||0, total:total||0, at:Date.now()})); }catch(e){} _orgGen++; location.reload(); }
+function _orgBgRec(id){ try{ const r=JSON.parse(sessionStorage.getItem('ng_org_bg')||'null'); if(r && r.id===id && Date.now()-(r.at||0)<10*60*1000) return r; }catch(e){} return null; }
+function _orgBgClear(){ try{ sessionStorage.removeItem('ng_org_bg'); }catch(e){} }
+// 뒤에서 받는 동안의 진행 표시(화면 구석). 다 받으면 '새로 보기'로 목록·건수를 새로 그린다
+function _orgBgShow(id, d, name){
+  let el=document.getElementById('orgBg');
+  const o=window.__ORG__||{}, nm=name||(o.id===id&&o.name)||'기관';
+  if(!el){   // 뼈대는 한 번만 — 갱신 때 글자·막대만 바꿔 포커스가 튀지 않게
+    el=document.createElement('div'); el.id='orgBg'; el.className='org-bg';
+    el.innerHTML=`<span class="org-bg-t"></span><span class="org-bg-bar" aria-hidden="true"><i></i></span><span class="org-bg-acts"></span>`+
+      `<button type="button" class="org-bg-x" aria-label="진행 표시 닫기(받기는 계속됩니다)">✕</button><span class="sr-only" aria-live="polite"></span>`;
+    el.querySelector('.org-bg-x').addEventListener('click',()=>{ el.hidden=true; el._dismissed=true; });
+    document.body.appendChild(el);
+  }
+  const tot=d.total||0, fl=(d.failed||[]).length, ready=d.ready||0, pct=tot?Math.round(ready/tot*100):0;
+  const t=el.querySelector('.org-bg-t'), bar=el.querySelector('.org-bg-bar'), acts=el.querySelector('.org-bg-acts'), live=el.querySelector('[aria-live]');
+  if(!d.done){
+    if(el._dismissed) return;                       // 닫았으면 다 받을 때까지 다시 띄우지 않는다
+    el.hidden=false; bar.hidden=false; bar.firstChild.style.width=pct+'%';
+    t.textContent=`${nm} 내규 받는 중 · ${ready} / ${tot}`;
+    if(acts.innerHTML) acts.innerHTML='';
+    return;
+  }
+  if(el._done) return; el._done=true; _orgBgClear();
+  el.hidden=false; bar.hidden=true;
+  t.textContent=fl?`${ready}개를 받았고 ${fl}개는 받지 못했습니다`:`${ready}개 내규를 모두 받았습니다`;
+  acts.innerHTML=(fl?`<button type="button" data-a="more">자세히</button>`:'')+`<button type="button" data-a="reload">새로 보기</button>`;
+  acts.onclick=e=>{ const a=e.target.closest('button'); if(!a) return;
+    if(a.dataset.a==='reload') location.reload();
+    else { el.hidden=true; _orgPrepping=false; _orgPrepare(id, nm, false, true); } };
+  live.textContent=t.textContent+'. 새로 보기를 누르면 목록과 건수가 바뀝니다.';
 }
 // 용량이 너무 커서 받지 않은 내규 — 실패가 아니라 알림(ALIO 원문 링크)
 function _orgBigNote(d){ const b=(d&&d.too_big)||[]; if(!b.length) return '';
@@ -8499,7 +8587,7 @@ function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ _orgBigToast(o.id, d); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
+      if(d.done){ if(_orgBgRec(o.id)) _orgBgShow(o.id, d); _orgBigToast(o.id, d); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
       else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창

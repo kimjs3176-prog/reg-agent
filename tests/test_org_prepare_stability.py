@@ -302,3 +302,15 @@ def test_waiting_for_big_file_turn_is_not_counted_as_failure(ng, o, monkeypatch)
     f.plan["2"] = ["ok"] * 100                                      # 차례가 오면 받는다
     st = _until_done(o, ng)
     assert st["done"] and st["complete"] and st["ready"] == 6
+
+
+def test_timeout_failure_records_stage():
+    """시간 안에 못 끝낸 파일은 어느 단계(받기·바꾸기)에서 막혔는지 실패 기록에 남는다."""
+    import naegyu_orgs as o
+    r = {"idx": "7", "mod": "20260101", "title": "위임전결규정"}
+    o._STAGE[("C1", o._key(r))] = {"stage": "본문으로 바꾸는 중", "ext": ".hwp", "size": 3 * 1024 * 1024}
+    try:
+        assert o._stage_note("C1", r) == "본문으로 바꾸는 중 · .hwp · 3.0MB"
+        assert o._stage_note("C2", r) == ""
+    finally:
+        o._STAGE.clear()
