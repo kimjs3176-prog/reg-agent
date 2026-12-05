@@ -40,6 +40,9 @@ INSTRUCTIONS = (
     "- 금액·기한·한도는 반드시 원문(조문·별표)에서 확인한 값만 쓰세요. 원문에 없으면 없다고 말하세요.\n"
     "- 내규는 ALIO 공시본 기준이며 각 결과의 개정 표기(revision)를 함께 알려 주세요. "
     "법령(국가법령)은 이 도구의 범위가 아닙니다.\n"
+    "- 다른 공공기관(알리오 공시 기관) 내규도 찾습니다: 도구의 agency 에 기관명(예: 한국마사회)이나 기관코드를 넣으세요. "
+    "agency 를 비우면 __ORG__ 내규입니다. 기관명이 헷갈리면 find_org 로 먼저 찾으세요. 처음 찾는 기관은 알리오에서 내규를 "
+    "불러오느라 '불러오는 중'이라고 답할 수 있으니, 그때는 같은 도구를 같은 인자로 다시 부르세요.\n"
     "- 규정명은 정확히 적는 것이 가장 좋습니다. 줄인 이름은 한 규정으로 정해질 때만 찾고 결과 첫 줄에 "
     "'※ …(으)로 찾았습니다'로 밝히며, 후보가 여럿이면 후보 이름을 알려 주니 그중 맞는 이름으로 다시 부르세요."
 )
@@ -213,6 +216,25 @@ TOOLS = [
         "annotations": {"title": "원문 가져오기", **_RO},
     },
 ]
+_AGENCY = {"type": "string",
+           "description": "다른 공공기관 내규를 볼 때: 알리오 공시 기관명(예: 한국마사회) 또는 기관코드(예: C0046). "
+                          "비우면 __ORG__ 내규. 이름이 헷갈리면 find_org 로 먼저 찾으세요"}
+for _t in TOOLS:
+    if _t["name"] != "fetch":                         # fetch 는 search 결과 id 에 기관이 들어 있다
+        _t["inputSchema"]["properties"]["agency"] = _AGENCY
+TOOLS.append({
+    "name": "find_org",
+    "title": "기관 찾기(알리오)",
+    "description": "알리오에 내규를 공시한 공공기관을 이름으로 찾아 기관명·기관코드·유형·주무부처를 돌려줍니다. "
+                   "다른 도구의 agency 에 기관명이나 기관코드를 넣으면 그 기관 내규를 찾습니다. "
+                   "처음 찾는 기관은 알리오에서 내규를 불러오느라 '불러오는 중'이라고 답할 수 있으니 그때는 같은 호출을 다시 하세요.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "기관명 또는 그 일부(예: 마사회, 국민건강보험)"}},
+        "required": ["query"],
+    },
+    "annotations": {"title": "기관 찾기(알리오)", **_RO, "openWorldHint": True},
+})
 _TOOL_NAMES = {t["name"] for t in TOOLS}
 
 # 프롬프트 — AI 화면(Claude 의 + 메뉴, VS Code·Claude Code 의 '/' 명령 등)에서 골라 쓰는 질문 틀.
@@ -360,6 +382,8 @@ def register(app, A):
             o = None
         if o and o.get("mode") == "org" and o.get("name"):
             return {"id": o.get("id", ""), "name": o["name"], "short": o.get("short") or o["name"], "brand": "", "other": True}
+        if o and o.get("mode") == "pick":                # 범용 배포 — 기본 기관이 없다(도구마다 agency 로 정한다)
+            return {"id": "", "name": "알리오 공시 공공기관", "short": "공공기관", "brand": "", "other": True}
         b = getattr(A, "ORG", {}) or {}
         return {"id": "", "name": b.get("name", ""), "short": b.get("short", ""), "brand": b.get("brand", ""), "other": False}
 
@@ -855,14 +879,21 @@ def register(app, A):
                          + f"\n   {h['link']}\n   {body}{more}")
         return "\n".join(lines)
 
+    def _id_prefix() -> str:
+        """다른 기관(agency·?org=)의 search 결과 id 앞에 기관코드를 붙인다 — fetch 가 id 만으로 같은 기관을 연다."""
+        import naegyu_orgs
+        oid = naegyu_orgs.selected()
+        return f"{oid}::" if oid and oid != naegyu_orgs.bundled_id() else ""
+
     def t_search(query, **_):
         hits = _search_hits(query, 10)
-        return json.dumps({"results": [{"id": h["id"], "title": f"{h['reg']} {h['label']}", "url": h["link"]}
+        pre = _id_prefix()
+        return json.dumps({"results": [{"id": pre + h["id"], "title": f"{h['reg']} {h['label']}", "url": h["link"]}
                                        for h in hits]}, ensure_ascii=False)
 
     def t_fetch(id, **_):
         rid = str(id or "").strip()
-        reg_name, _, part = rid.partition("#")
+        reg_name, _, part = re.sub(r"^[A-Z]\d{3,6}::", "", rid).partition("#")
         if not reg_name:
             raise ToolError("id 가 비었습니다.")
         if part.startswith("별표"):
@@ -1103,12 +1134,39 @@ def register(app, A):
                 out.append(f"- 유의: {x.get('t')}" + (f" (「{rules}」 {x['ref']})" if x.get("ref") else ""))
         return "\n".join(out)
 
+    def t_find_org(query, **_):
+        import naegyu_orgs
+        q = re.sub(r"\s+", " ", str(query or "")).strip()[:40]
+        if not q:
+            raise ToolError("기관명을 입력하세요(예: 한국마사회).")
+        try:
+            hits = naegyu_orgs.search_orgs(q, 15)
+        except Exception as e:                        # noqa: BLE001 — 알리오 연결 오류
+            raise ToolError(f"알리오 기관 목록을 받지 못했습니다({type(e).__name__}). 잠시 뒤 다시 시도하세요.") from e
+        if not hits:
+            raise ToolError(f"알리오 공시 기관에서 '{_short(q, 40)}'{_josa(q, '을', '를')} 찾지 못했습니다. 이름 일부만 넣어 보세요(예: 마사회).")
+        lines = [f"알리오 공시 기관 {len(hits)}곳 — 다른 도구의 agency 에 기관명이나 기관코드를 넣으세요."]
+        for h in hits:
+            bits = " · ".join(x for x in (h.get("type", ""), h.get("dept", "")) if x)
+            lines.append(f"- {h['name']} (기관코드 {h['id']})" + (f" — {bits}" if bits else ""))
+        return "\n".join(lines)
+
     HANDLERS = {
+        "find_org": t_find_org,
         "search_regulations": t_search_regulations, "get_article": t_get_article, "get_annex": t_get_annex,
         "get_form": t_get_form, "find_forms": t_find_forms,
         "get_regulation_outline": t_outline, "get_regulation": t_get_regulation, "list_regulations": t_list,
         "search": t_search, "fetch": t_fetch, "get_procedure": t_procedure,
     }
+
+    def _agency_note() -> str:
+        """agency 로 다른 기관을 정한 호출이면 결과 첫 줄에 어느 기관 내규인지 밝힌다."""
+        from flask import g
+        if not g.get("_mcp_org_arg"):
+            return ""
+        o = _req_org()
+        oid = g.get("_mcp_org") or ""
+        return f"※ {o['name']}({oid}) 내규입니다." if o.get("name") and oid else ""
 
     # ── JSON-RPC ──────────────────────────────────────────────────────────
     def _err(mid, code, msg):
@@ -1153,7 +1211,9 @@ def register(app, A):
                 return _err(mid, -32602, f"Unknown tool: {name[:80]}")
             tok = _NOTES.set([])
             try:
-                text = HANDLERS[name](**{k: v for k, v in args.items() if isinstance(k, str)})
+                if name != "find_org" and _agency_note():
+                    _note(_agency_note())
+                text = HANDLERS[name](**{k: v for k, v in args.items() if isinstance(k, str) and k != "agency"})
                 notes = _NOTES.get() or []
                 if notes and name not in _JSON_TOOLS:    # '※ …으로 찾았습니다' 같은 알림은 결과 첫 줄에
                     text = "\n".join(notes) + "\n" + text

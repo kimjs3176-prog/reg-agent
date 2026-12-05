@@ -3,16 +3,21 @@
 이 저장소는 원래 에이전트 MCP 서비스였고, 내규똑똑(내규·법령 조회 화면)을 더해 넓힌 서비스가 됐다.
 첫 화면(/)과 내규·법령 조회 API 는 내규똑똑이, 아래 주소는 에이전트가 받는다.
 
-    /mcp, /api/mcp, /api/mcp/doc/…  → 에이전트 MCP(이미 등록한 커넥터 주소 그대로)
+    /mcp, /api/mcp                   → 하나로 합친 MCP: 내규 조회 도구(내규똑똑 naegyu_mcp — 알리오 공시 기관 누구든 agency 로)와
+                                       제·개정·점검 도구(에이전트 mcp_server)를 한 주소에서. /regs/mcp 는 같은 MCP 의 옛 주소(별칭)
+    /api/mcp/doc/…                   → 에이전트 MCP 문서 내려받기 링크
     /.well-known/…                   → 에이전트 MCP 안내(OAuth 메타데이터 등)
     /api/regagent/…                  → 에이전트 API(MCP 문서 내려받기 링크 등 예전 주소)
     /agent/api/…                     → 에이전트 API(내규똑똑 화면의 ‘내규 에이전트’ 탭 — 앞의 /agent 를 떼고 넘긴다)
 
-내규똑똑의 내규 검색 MCP 는 /regs/mcp 에 있다(naegyu_mcp.py).
+두 서비스를 합칠 때 MCP 가 /mcp(에이전트)·/regs/mcp(내규 조회)로 나뉘었던 것을 하나로 묶었다(UnifiedMcp) —
+메시지마다 도구 이름으로 어느 쪽이 답할지 정하고, initialize·tools/list 는 두 쪽 답을 합친다.
 두 앱은 같은 내규 데이터(regulations/·regulations_manifest.json·regulations_vectors.*)와 기관 설정(org_config.json)을 쓴다.
 """
 from __future__ import annotations
 
+import io
+import json
 import re
 import threading
 
@@ -48,6 +53,51 @@ def _json(start_response, status: str, body: str):
     return [data]
 
 
+_MCP_PATHS = re.compile(r"^/(?:api/)?(?:regs/)?mcp/?$")
+# 자기 기관 전용 주소 — /mcp/C0046 은 /mcp?org=C0046 과 같다(agency 를 비우면 그 기관 내규, 제·개정 도구도 그 기관 내규로)
+_MCP_ORG_PATH = re.compile(r"^(/(?:api/)?(?:regs/)?mcp)/([A-Za-z]\d{3,6})/?$")
+_MCP_MAX = 1_000_000
+_REGS_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/templates/list")
+
+
+def _regs_tool_names() -> set:
+    import naegyu_mcp
+    return set(naegyu_mcp._TOOL_NAMES)
+
+
+def _call_wsgi(app, environ, path: str, body: bytes):
+    """같은 요청을 다른 앱·경로로 한 번 더 부른다(본문만 바꿔서) — (상태 번호, 머리글, 본문)."""
+    env = dict(environ)
+    env["PATH_INFO"] = path
+    env["wsgi.input"] = io.BytesIO(body)
+    env["CONTENT_LENGTH"] = str(len(body))
+    env["CONTENT_TYPE"] = "application/json"
+    env["HTTP_ACCEPT"] = "application/json, text/event-stream"
+    st: dict = {}
+
+    def sr(status, headers, exc_info=None):
+        st["status"], st["headers"] = status, list(headers)
+        return lambda _d: None
+    it = app(env, sr)
+    try:
+        data = b"".join(it)
+    finally:
+        if hasattr(it, "close"):
+            it.close()
+    try:
+        code = int(str(st.get("status", "500"))[:3])
+    except ValueError:
+        code = 500
+    return code, st.get("headers", []), data
+
+
+def _jload(data: bytes):
+    try:
+        return json.loads(data.decode("utf-8")) if data else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
 class AgentMount:
     """에이전트 주소만 에이전트 앱으로 보내고 나머지는 내규똑똑 앱이 받는 WSGI 미들웨어."""
 
@@ -55,6 +105,127 @@ class AgentMount:
         self.main = main_wsgi
 
     def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "") or ""
+        m = _MCP_ORG_PATH.match(path)
+        if m:                                            # /mcp/기관코드 → /mcp?org=기관코드(주소의 기관이 앞서게)
+            qs = environ.get("QUERY_STRING") or ""
+            path = m.group(1)
+            environ = dict(environ, PATH_INFO=path, QUERY_STRING=f"org={m.group(2).upper()}" + (f"&{qs}" if qs else ""))
+        if (environ.get("REQUEST_METHOD") or "").upper() == "POST" and _MCP_PATHS.match(path):
+            return self._mcp(environ, start_response)
+        return self._agent(environ, start_response)
+
+    # ── 하나로 합친 MCP ────────────────────────────────────────────────────
+    def _target(self, m, regs: set) -> str:
+        """메시지 하나를 받을 쪽 — 조회 도구(이름이 같은 에이전트 도구 search_regulations·get_regulation·list_regulations·
+        search·fetch 도 내규똑똑 것으로)는 regs, 연결·도구 목록은 둘 다(both), 나머지는 에이전트."""
+        if not isinstance(m, dict):
+            return "agent"
+        method = m.get("method")
+        if method == "tools/call":
+            p = m.get("params") if isinstance(m.get("params"), dict) else {}
+            return "regs" if p.get("name") in regs else "agent"
+        if method in ("initialize", "tools/list"):
+            return "both"
+        return "regs" if method in _REGS_METHODS else "agent"
+
+    def _send(self, environ, which: str, body: bytes):
+        if which == "regs":
+            return _call_wsgi(self.main, environ, "/regs/mcp", body)
+        return _call_wsgi(self._agent, environ, "/mcp", body)
+
+    def _both(self, environ, m):
+        """initialize·tools/list — 두 쪽 답을 합친다(에이전트가 막으면(출처·토큰·호출 상한) 그 답 그대로)."""
+        body = json.dumps(m, ensure_ascii=False).encode("utf-8")
+        ac, ah, ad = self._send(environ, "agent", body)
+        a = _jload(ad)
+        if ac != 200 or not isinstance(a, dict) or "result" not in a:
+            return ac, ah, ad
+        rc, _rh, rd = self._send(environ, "regs", body)
+        r = _jload(rd)
+        if rc != 200 or not isinstance(r, dict) or not isinstance(r.get("result"), dict):
+            return ac, ah, ad
+        ar, rr = a["result"], r["result"]
+        if m.get("method") == "tools/list":
+            mine = rr.get("tools") or []
+            names = {t.get("name") for t in mine}
+            ar = {**ar, "tools": mine + [t for t in ar.get("tools") or [] if t.get("name") not in names]}
+        else:
+            info = rr.get("serverInfo") or {}
+            ar = {**ar,
+                  "capabilities": {**(rr.get("capabilities") or {}), **(ar.get("capabilities") or {})},
+                  "serverInfo": {**(ar.get("serverInfo") or {}),
+                                 # 기관 주소(/mcp/기관코드·?org=)면 그 기관 이름(c0046-regulations), 아니면 reg-agent
+                                 "name": (info.get("name") if "org=" in (environ.get("QUERY_STRING") or "") else "") or "reg-agent",
+                                 "title": f"{info.get('title') or '내규똑똑'} · 규정 제·개정 에이전트"},
+                  "instructions": (f"{rr.get('instructions', '')}\n\n[제·개정·점검 도구]\n{ar.get('instructions', '')}\n"
+                                   "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
+                                   "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰세요.").strip()}
+        return 200, ah, json.dumps({**a, "result": ar}, ensure_ascii=False).encode("utf-8")
+
+    def _mcp(self, environ, start_response):
+        try:
+            n = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            n = 0
+        stream = environ.get("wsgi.input")
+        if n > _MCP_MAX:
+            raw = b"x" * (_MCP_MAX + 1)                  # 읽지 않고 413 으로(아래에서 에이전트가 답한다)
+        elif n > 0:
+            raw = stream.read(n) if stream else b""
+        elif environ.get("wsgi.input_terminated") and stream:
+            raw = stream.read(_MCP_MAX + 1)
+        else:
+            raw = b""
+        body = _jload(raw) if len(raw) <= _MCP_MAX else None
+        msgs = body if isinstance(body, list) else [body]
+        regs = _regs_tool_names()
+        targets = [self._target(m, regs) for m in msgs] if body is not None and msgs else ["agent"]
+        if body is None or (isinstance(body, list) and not body) or set(targets) == {"agent"}:
+            if n > _MCP_MAX:                             # 너무 큰 본문 — 에이전트가 읽지 않고 413 으로 답한다
+                return self._agent(environ, start_response)
+            env = dict(environ, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw))})
+            return self._agent(env, start_response)
+        if set(targets) == {"regs"}:
+            env = dict(environ, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw)), "PATH_INFO": "/regs/mcp"})
+            return self.main(env, start_response)
+        out, cors = [], []
+        for m, t in zip(msgs, targets):
+            if t == "both":
+                code, hdrs, data = self._both(environ, m)
+            else:
+                code, hdrs, data = self._send(environ, t, json.dumps(m, ensure_ascii=False).encode("utf-8"))
+            if not cors:
+                cors = [(k, v) for k, v in hdrs if k.lower().startswith("access-control-") or k.lower() == "vary"]
+            if code not in (200, 202) and not isinstance(body, list):
+                start_response(f"{code} ERROR", [(k, v) for k, v in hdrs if k.lower() != "content-length"]
+                               + [("Content-Length", str(len(data)))])
+                return [data]
+            obj = _jload(data)
+            if isinstance(obj, dict) and "error" in obj and isinstance(m, dict) and "id" in m and obj.get("id") is None:
+                obj["id"] = m["id"]                      # 상태 오류(429 등)는 id 가 비어 온다 — 묶음 안에서 어느 요청인지 알게
+            if obj is not None:
+                out.append(obj)
+        if not out:
+            start_response("202 Accepted", [("Cache-Control", "no-store"), ("Content-Length", "0")] + cors)
+            return [b""]
+        res = out if isinstance(body, list) else out[0]
+        txt = json.dumps(res, ensure_ascii=False)
+        try:
+            txt.encode("utf-8")
+        except UnicodeEncodeError:
+            txt = json.dumps(res)
+        acc = (environ.get("HTTP_ACCEPT") or "")
+        if "text/event-stream" in acc and "application/json" not in acc and "*/*" not in acc:
+            data, ctype = f"event: message\ndata: {txt}\n\n".encode("utf-8"), "text/event-stream"
+        else:
+            data, ctype = txt.encode("utf-8"), "application/json"
+        start_response("200 OK", [("Content-Type", ctype), ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
+                                  ("X-Content-Type-Options", "nosniff")] + cors)
+        return [data]
+
+    # ── 에이전트 주소 ──────────────────────────────────────────────────────
+    def _agent(self, environ, start_response):
         path = environ.get("PATH_INFO", "") or ""
         env = environ
         if path.startswith(PREFIX + "/api/"):
