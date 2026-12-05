@@ -93,3 +93,22 @@ def test_odd_tool_names_do_not_crash(ng):
     for name in (["get_article"], {"a": 1}, None, 3):
         r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": name, "arguments": {}}})
         assert r.status_code == 200 and r.get_json()["error"]["code"] == -32602
+
+
+def test_annex_original_link_points_to_org_copy(ng, fake_alio, monkeypatch):
+    """알리오에서 받은 기관의 별표 '원본' 링크는 그 기관 원문(/org-regs/<기관코드>/…)으로 — 저장소 번들(/regulations/)이 아니다."""
+    item = {"kind": "별표", "no": "1", "ref": "1", "label": "별표 1", "title": "지급표", "basis": "", "revision": "",
+            "deleted": False, "deleted_on": "", "text": "구분 / 금액", "tables": 0, "chars": 7}
+    monkeypatch.setattr(ng, "_att_items", lambda reg, kind: {"1": dict(item)} if kind == "별표" else {})
+    c = ng.app.test_client()
+    d = _call_until_ready(c, "/mcp", "get_annex", {"regulation": "보수규정", "number": "1", "agency": OID})
+    txt = _text(d)
+    assert not d["result"]["isError"] and "원본: " in txt, txt[:300]
+    orig = txt.split("원본: ", 1)[1].split()[0]
+    assert f"/org-regs/{OID}/" in orig and "/regulations/" not in orig
+    # 그 주소는 실제로 열린다
+    from urllib.parse import unquote, urlsplit
+    assert c.get(unquote(urlsplit(orig).path)).status_code == 200
+    # 저장소 내규(기관 없이)는 그대로 /regulations/
+    d = _rpc(c, "/mcp", "tools/call", {"name": "get_annex", "arguments": {"regulation": "보수규정", "number": "1"}})
+    assert "/regulations/" in _text(d).split("원본: ", 1)[1].split()[0]
