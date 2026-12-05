@@ -264,8 +264,13 @@ def t_get_regulation(regulation, articles=None, include_appendix=False, appendic
     return out
 
 
-def t_check_regulation(regulation="", text="", title="", alio_id="", org=None, source_text=""):
+def t_check_regulation(regulation="", text="", title="", alio_id="", org=None, source_text="", agency=""):
     text = text or source_text                          # amend_regulation 과 같은 이름(source_text)으로 줘도 받는다
+    if str(agency or "").strip() and not text and not alio_id:     # 다른 기관(알리오) 규정을 이름으로
+        alio_id, oname, err = _agency_rule(agency, regulation)
+        if err:
+            return err
+        title, org = title or regulation, _with_agency_org(org, oname)
     if alio_id and not text:
         src, err = resolve_source("amend", {"alio_id": alio_id, "title": title, "org": org}, reserve=1)
         if err:
@@ -478,6 +483,53 @@ def _alio_fail_report(out, hits, failed, queried):
         return {"error": f"알리오에서 {queried + skipped}곳 중 {bad + skipped}곳을 조회하지 못했습니다({first}). 잠시 뒤 다시 시도하거나 agencies 로 기관을 좁히세요.",
                 "failed": failed[:10]}
     return out
+
+
+def _agency_org(agency):
+    """agency(기관명·기관코드) → (알리오 기관 {id, name}, None) 또는 (None, {"error": …})."""
+    try:
+        D = _alio_orgs()
+    except _AlioDown as e:
+        return None, {"error": str(e)}
+    ids, note = _alio_scope(D, "peer", [agency])
+    if not ids:
+        return None, {"error": (note or f"알리오에서 ‘{agency}’ 기관을 찾지 못했습니다.") + " find_org 로 정확한 기관명·기관코드를 찾아 다시 주세요."}
+    o = next(o for o in D["orgs"] if o["id"] == ids[0])
+    return {"id": o["id"], "name": o["name"]}, None
+
+
+def _agency_rule(agency, regulation):
+    """agency 와 규정명 → (alio_id, 기관 이름, None) 또는 (None, None, {"error": …}). 규정명이 정확히 맞거나 하나뿐일 때만 고른다."""
+    o, err = _agency_org(agency)
+    if err:
+        return None, None, err
+    name = _alio_base(regulation)
+    if len(re.sub(r"\s+", "", name)) < 2:
+        return None, None, {"error": "regulation 에 고칠 규정명을 주세요(예: 여비규정)."}
+    try:
+        hits, failed, _q = _alio_hits(name[:40], [o["id"]], 12)
+    except _AlioDown as e:
+        return None, None, {"error": str(e)}
+    k = re.sub(r"\s+", "", name)
+    hits = [h for h in hits if not h.get("superseded") and k in re.sub(r"\s+", "", _alio_base(h["title"]))]   # 이름에 그 말이 든 것만
+    exact = [h for h in hits if re.sub(r"\s+", "", _alio_base(h["title"])) == k]
+    pick = exact[:1] or (hits if len(hits) == 1 else [])
+    if pick:
+        return _alio_id(pick[0]), o["name"], None
+    if hits:
+        cand = ", ".join(dict.fromkeys(_alio_base(h["title"]) for h in hits[:8]))
+        return None, None, {"error": f"{o['name']}에서 ‘{regulation}’에 맞는 규정이 여럿입니다: {cand}. 정확한 규정명으로 다시 주세요."}
+    why = f" (알리오 조회 실패: {failed[0].get('error')})" if failed else ""
+    return None, None, {"error": f"{o['name']}의 알리오 공시 규정에서 ‘{regulation}’을(를) 찾지 못했습니다{why}. "
+                                 "list_regulations(agency=…) 로 규정명을 확인하세요."}
+
+
+def _with_agency_org(org, name):
+    """org 에 기관명이 없으면 agency 로 찾은 기관명을 채운다(직위 등 사용자가 준 값은 그대로)."""
+    o = dict(org) if isinstance(org, dict) else {}
+    if not str(o.get("org_name") or "").strip():
+        o["org_name"] = name
+    return o
 
 
 def t_alio_search(keyword, scope="peer", agencies=None, category="", include_old=False, limit=30):
@@ -953,7 +1005,12 @@ def t_run_agent(request, output_dir="", format="hwpx", documents=True):
 
 
 def t_amend_regulation(regulation="", changes=None, appendix_changes=None, addenda="", reason="", effective="", references=None,
-                       source_text="", alio_id="", org=None, output_dir="", format="hwpx", documents=True):
+                       source_text="", alio_id="", org=None, output_dir="", format="hwpx", documents=True, agency=""):
+    if str(agency or "").strip() and not str(source_text or "").strip() and not str(alio_id or "").strip():
+        alio_id, oname, err = _agency_rule(agency, regulation)          # 다른 기관(알리오) 규정을 이름으로 → 그 공시본을 현행으로
+        if err:
+            return err
+        org = _with_agency_org(org, oname)
     base = {"changes": changes, "appendix_changes": appendix_changes, "addenda": addenda, "reason": reason, "effective": effective,
             "references": references, "org": org}
     if str(source_text or "").strip() or str(alio_id or "").strip():      # 범용: 다른 기관 규정(붙여 넣은 원문·알리오 공시본)
@@ -976,7 +1033,13 @@ def t_amend_regulation(regulation="", changes=None, appendix_changes=None, adden
     return _with_docs("amend", inp, output_dir, format, documents)
 
 
-def t_enact_regulation(title, text, purpose="", addenda="", effective="", references=None, org=None, output_dir="", format="hwpx", documents=True):
+def t_enact_regulation(title, text, purpose="", addenda="", effective="", references=None, org=None, output_dir="", format="hwpx", documents=True,
+                       agency=""):
+    if str(agency or "").strip():                       # 다른 기관의 제정안 — 기관명(문서·심의 표기)만 그 기관으로
+        o, err = _agency_org(agency)
+        if err:
+            return err
+        org = _with_agency_org(org, o["name"])
     if not str(text or "").strip():
         return {"error": "text 에 내규안 조문 전체(제1조(목적) …)를 주세요."}
     if len(str(text)) > _CAP["text"]:
@@ -996,6 +1059,8 @@ _ORG = {"org": {"type": "object", "description": "다른 기관 규정을 다룰
                                "head": {"type": "string", "description": "기관장 직위(예: 이사장)"}, "deputy": {"type": "string", "description": "부기관장 직위"},
                                "reg_word": {"type": "string", "description": "규정을 부르는 말(예: 사규, 내규, 자치법규)"},
                                "rules_name": {"type": "string", "description": "규정 관리 규정 이름(예: 사규관리규정)"}}}}
+_AGENCY = {"agency": {"type": "string", "description": "다른 공공기관(알리오 공시 기관)의 규정이면 그 기관명이나 기관코드(예: 한국마사회, C0185). "
+                                                     "주면 regulation(규정명)으로 그 기관의 알리오 공시본을 찾아 현행으로 쓰고 org 기관명도 채운다"}}
 _REFS = {"references": {"type": "array", "description": "참고한 다른 기관 조문(alio_get_regulation 결과에서). 검토 보고서 ‘자료조사 결과’와 심의 사전검토 ‘다른 공공기관 운영 사례’에 들어간다",
                         "items": {"type": "object", "properties": {"agency": {"type": "string", "description": "기관명"}, "regulation": {"type": "string", "description": "규정명"},
                                                                    "article": {"type": "string", "description": "조(예: 제5조)"}, "title": {"type": "string", "description": "조 제목"},
@@ -1013,6 +1078,7 @@ TOOLS = [
      "조문 점검(인용 오류·항 번호·표기), 인용 영향(이 조를 인용하는 다른 조·내규)을 돌려준다. 먼저 get_regulation 으로 현행 조문을 읽고, 바꿀 조의 본문 전체를 적는다. "
      "범용: 이 서버에 등록되지 않은 규정도 된다 — 다른 기관 사규는 source_text(현행 원문)나 alio_id(알리오 공시 규정)와 org(그 기관 이름)를 주면 "
      "그 원문을 현행으로 같은 개정문·대비표·검증·문서를 만든다(이때 다른 규정과의 인용 영향은 같은 규정 안만 본다). "
+     "알리오 공시 기관이면 agency(기관명·기관코드)와 regulation(규정명)만 줘도 그 공시본을 찾아 쓴다. "
      "개정 서류 세트(심의안건서·개정문·신구조문대비표·이유서 등, 기관 서식)는 결과 download 의 한글·Word 링크로 받는다 — ‘개정안 서류 만들어 줘’도 이 도구로.",
      {"type": "object", "properties": {
          "regulation": {"type": "string", "description": "내규명(예: 여비규정). 이 서버에 등록된 내규면 이름만, source_text·alio_id 를 줄 때는 그 규정의 이름"},
@@ -1029,7 +1095,7 @@ TOOLS = [
          "addenda": {"type": "string", "description": "부칙 문장(선택, 비우면 “이 규정은 발령한 날부터 시행한다.”)"},
          "reason": {"type": "string", "description": "개정 이유(선택, 이유서·검토 보고서에 씀)"},
          "effective": {"type": "string", "description": "시행일(선택, 예: 2027. 1. 1.)"},
-         **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["changes"]}),
+         **_AGENCY, **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["changes"]}),
     ("enact_regulation", "제정안 → 점검·사전검토·문서", t_enact_regulation,
      "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등, 기관 서식)를 만들어 결과 download 의 한글·Word 링크로 준다. "
      "다른 기관 조문을 참고했으면 references 로 넘겨 근거로 남긴다. 처음부터 규칙으로 초안을 만들려면 run_agent(“○○ 지침을 새로 만들어줘”)를 쓴다.",
@@ -1039,7 +1105,7 @@ TOOLS = [
          "purpose": {"type": "string", "description": "제정 이유(선택, ~하려는 것임 체)"},
          "addenda": {"type": "string", "description": "부칙(선택, 비우면 시행일 조만)"},
          "effective": {"type": "string", "description": "시행일(선택)"},
-         **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["title", "text"]}),
+         **_AGENCY, **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["title", "text"]}),
     ("search_regulations", "내규 검색", t_search_regulations,
      "낱말로 내규 조문을 찾는다. 낱말이 많이 나온 내규 순으로 조 번호·제목·발췌를 돌려준다.",
      {"type": "object", "properties": {"query": {"type": "string", "description": "찾을 낱말(예: 일비, 연차휴가)"}, "limit": {"type": "integer", "description": "최대 내규 수(기본 10)"}}, "required": ["query"]}),
@@ -1053,11 +1119,12 @@ TOOLS = [
                                        "appendices": {"type": "array", "items": _STR, "description": "본문을 읽을 별표만(예: [\"별표 2\"])"}}, "required": ["regulation"]}),
     ("check_regulation", "조문 점검", t_check_regulation,
      "내규 하나(또는 붙여 넣은 조문 글)의 형식 오류를 점검한다: 없는·삭제된 조문 인용, 항·호 번호, 현행 목록에 없는 내규명, 옛 명칭, 표기. "
-     "범용: 다른 기관 사규는 text(원문)나 alio_id(알리오 공시 규정)와 org 를 주면 이 서버의 등록 내규와 대조하지 않고 그 규정만 점검한다.",
+     "범용: 다른 기관 사규는 text(원문)나 alio_id(알리오 공시 규정)와 org 를 주면 이 서버의 등록 내규와 대조하지 않고 그 규정만 점검한다. "
+     "알리오 공시 기관이면 agency(기관명·기관코드)와 regulation(규정명)만 줘도 된다.",
      {"type": "object", "properties": {"regulation": {"type": "string", "description": "점검할 내규명"}, "text": {"type": "string", "description": "또는 점검할 조문 글(제1조(목적) …)"},
                                        "source_text": {"type": "string", "description": "text 와 같다(amend_regulation 과 같은 이름으로 줄 때)"},
                                        "title": {"type": "string", "description": "text 의 내규명(선택)"},
-                                       "alio_id": {"type": "string", "description": "또는 알리오 공시 규정(alio_search_regulations 결과의 id)"}, **_ORG}}),
+                                       "alio_id": {"type": "string", "description": "또는 알리오 공시 규정(alio_search_regulations 결과의 id)"}, **_AGENCY, **_ORG}}),
     ("health_check", "내규 건강검진", t_health_check, "기관 내규 전체를 진단해 평균 점수·등급 분포·문제가 있는 내규 수와 점수가 낮은 내규(이유 포함)를 돌려준다.",
      {"type": "object", "properties": {"top": {"type": "integer", "description": "점수가 낮은 내규 몇 개를 보일지(기본 10)"}}}),
     ("citation_impact", "인용 영향", t_citation_impact, "어떤 조를 고치거나 지울 때 그 조를 인용하는 같은 내규의 조·다른 내규·별표를 찾는다.",

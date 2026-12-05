@@ -694,9 +694,11 @@ _r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "method": "notifications
 check(_r.status_code == 202 and not _r.data, "알림은 202·본문 없음")
 _tl = _rpc("tools/list")[1]["result"]["tools"]
 _names = {t["name"] for t in _tl}
-check({"search_regulations", "get_article", "get_annex", "get_regulation_outline", "get_regulation", "list_regulations",
-       "search", "fetch"} <= _names and all(t["annotations"]["readOnlyHint"] and t["inputSchema"]["type"] == "object" for t in _tl),
-      "도구 목록 — 모두 읽기 전용")
+check({"search_regulations", "get_article", "get_annex", "get_regulation_outline", "get_regulation", "list_regulations"} <= _names
+      and all(t["inputSchema"]["type"] == "object" for t in _tl)
+      and all(t["annotations"]["readOnlyHint"] for t in _tl if t["name"] in ("search_regulations", "get_article", "get_annex")),
+      "도구 목록 — 조회 도구는 읽기 전용")
+check(not ({"search", "fetch", "run_agent", "advise"} & _names), "내규똑똑에서 뺀 도구(search·fetch·run_agent·advise)는 목록에 없음")
 check("get_procedure" in _names, "도구 목록에 제·개정 절차 안내(get_procedure)")
 def _toolP(name, args):                              # 다른 IP 로(분당 상한 셈이 앞뒤 시험과 섞이지 않게)
     r = c.post("/mcp", data=_json.dumps({"jsonrpc": "2.0", "id": 27, "method": "tools/call", "params": {"name": name, "arguments": args}}),
@@ -730,10 +732,9 @@ check("제12조(용역 심의 제외)" in _tool("get_regulation_outline", {"regu
 _t = _tool("get_regulation", {"regulation": "예산집행심의회 운영규칙", "max_chars": 1000})[1]
 check("offset=1000" in _t and "이어서 읽기" in _t, "전문은 나눠 읽기(next offset)")
 check("계약사무규칙" in _tool("list_regulations", {"keyword": "계약"})[1], "내규 목록(이름 거르기)")
-_sr = _json.loads(_tool("search", {"query": "수의계약 퇴직자 확인"})[1])
-check(_sr["results"] and {"id", "title", "url"} <= set(_sr["results"][0]), "ChatGPT 호환 search(JSON)")
-_fr = _json.loads(_tool("fetch", {"id": "여비규정#별표2"})[1])
-check(_fr["id"] == "여비규정#별표2" and "국내여비지급표" in _fr["text"] and _fr["url"], "ChatGPT 호환 fetch(JSON)")
+_gone = [_rpc("tools/call", {"name": n, "arguments": {"query": "여비", "id": "여비규정", "request": "x", "question": "x"}})[1]
+         for n in ("search", "fetch", "run_agent", "advise")]
+check(all(g["error"]["code"] == -32602 and "뺀 도구" in g["error"]["message"] for g in _gone), "뺀 도구를 부르면 -32602 + 대신 쓸 도구 안내")
 check(_rpc("tools/call", {"name": "delete_everything", "arguments": {}})[1]["error"]["code"] == -32602, "없는 도구 → -32602")
 check(_rpc("foo/bar")[1]["error"]["code"] == -32601, "없는 메서드 → -32601")
 _r = c.post("/mcp", data="{깨진", content_type="application/json")
@@ -826,8 +827,6 @@ check("공무국외출장 관리규칙」 별지" in _tool("find_forms", {"keywo
       and _tool("find_forms", {"keyword": "zzqx없는서식"})[0] is True, "find_forms: 출장 서식 / 없으면 오류")
 _t = _tool("search_regulations", {"query": "육아기 단축근무 신청서 서식", "limit": 5})[1]
 check("별지 제3호 서식 육아기 단축근무 신청서" in _t, "search_regulations 가 별지 서식도 찾음")
-check("계약사무규칙 별지5" in _tool("fetch", {"id": "계약사무규칙#별지5"})[1] or "퇴직자" in _tool("fetch", {"id": "계약사무규칙#별지5"})[1],
-      "fetch: '규정#별지N'")
 check({"get_form", "find_forms"} <= {t["name"] for t in _rpc("tools/list")[1]["result"]["tools"]}, "도구 목록에 get_form·find_forms")
 
 _html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
@@ -1173,9 +1172,6 @@ for _r, _n, _k in (("공무국외출장 관리규칙", "국외출장 심사기�
 check(all(_ok38), f"get_annex: 표 이름·'무번호1'·하나뿐인 별표의 '1'·이름 일부·'〔별표 1〕관련' 모두 열림 {_ok38}")
 _e38, _t38 = _tool38("get_annex", {"regulation": "재무회계규정 시행세칙", "number": "9"})
 check(_e38 is True and '"일상경비의 범위"(번호 없음)' in _t38 and "무번호" not in _t38, "없는 번호 오류도 넣을 수 있는 값(표 이름)을 알려 줌")
-_ids38 = [x["id"] for x in _json.loads(_tool38("search", {"query": "국외출장 전결권자"})[1])["results"]]
-_f38 = _tool38("fetch", {"id": _ids38[0]})
-check(not any("무번호" in x for x in _ids38) and _f38[0] is not True and "전결" in _f38[1], f"search 1위({_ids38[0]})를 fetch 로 열 수 있음")
 check('number="전결사항"' in _tool38("get_annex", {"regulation": "위임전결규칙"})[1], "get_annex 목록: 번호 없는 별표에 넣을 값")
 
 print("39) 휴대폰 화면 — 전문 창 높이·목차 위치·별표 카드 높이·법령 창 연계 바·교차 결과 바로가기(화면 함수: test_autocomplete 10)")
@@ -1565,9 +1561,8 @@ _off43 = int(_m43.group(1)) if _m43 else 0
 _r43 = _tool43("get_regulation", {"regulation": "여비규정", "offset": _off43, "max_chars": 1000})[1]
 check(_off43 > 0 and _re.sub(r"\s+", "", _r43.split("\n\n", 1)[-1])[:2] == "부칙", f"안내한 offset({_off43})이 전문의 부칙 머리")
 _s43 = _tool43("search_regulations", {"query": "여비규정 부칙 제1조"})[1]
-_ids43 = [x["id"] for x in _json.loads(_tool43("search", {"query": "여비규정 부칙 제1조"})[1])["results"]]
-check("제1조(목적)" not in _s43 and "부칙" in _s43.split("\n", 1)[0] and _ids43 == ["여비규정"],
-      "커넥터 search_regulations·search '여비규정 부칙 제1조' → 본칙 제1조가 1위인 일반 검색 대신 부칙 안내")
+check("제1조(목적)" not in _s43 and "부칙" in _s43.split("\n", 1)[0],
+      "커넥터 search_regulations '여비규정 부칙 제1조' → 본칙 제1조가 1위인 일반 검색 대신 부칙 안내")
 check(_tool43("get_article", {"regulation": "여비규정", "article": "제1조"})[1].startswith("「여비규정」 제1조(목적)"), "본칙 '제1조'는 그대로")
 # articles-2: '제9조 <삭제 2023.12.14.>' 꼴도 삭제 안내 — 본문(부칙 앞)의 삭제 표기 조문 줄 전부
 _am43 = {q: (_q43(q).get("article_missing") or {}) for q in ("임원보수규정 제9조", "직원채용지침 제59조")}

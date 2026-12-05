@@ -59,6 +59,10 @@ _MCP_PATHS = re.compile(r"^/(?:api/)?mcp/?$")
 _MCP_ORG_PATH = re.compile(r"^(/(?:api/)?mcp)/([A-Za-z]\d{3,6})/?$")
 _MCP_MAX = 1_000_000
 _REGS_METHODS = ("prompts/list", "prompts/get", "resources/list", "resources/templates/list")
+# 내규똑똑 커넥터(/mcp)에서 뺀 도구 — search·fetch(ChatGPT 커넥터 규격, search_regulations·get_article 과 겹침),
+# run_agent·advise(AI 없이 규칙으로 하는 한 문장 처리·자문 — AI 가 부르는 MCP 에서는 amend_regulation·조회 도구가 맞다).
+# 웹 화면·내 컴퓨터 연결(stdio)의 기능은 그대로 둔다.
+RETIRED_TOOLS = ("search", "fetch", "run_agent", "advise")
 
 
 def _regs_path() -> str:
@@ -137,6 +141,8 @@ class AgentMount:
         if method == "tools/call":
             p = m.get("params") if isinstance(m.get("params"), dict) else {}
             name = p.get("name")
+            if isinstance(name, str) and name in RETIRED_TOOLS:
+                return "retired"
             return "regs" if isinstance(name, str) and name in regs else "agent"   # 이름이 글이 아니면 에이전트가 Invalid params 로
         if method in ("initialize", "tools/list"):
             return "both"
@@ -162,7 +168,8 @@ class AgentMount:
         if m.get("method") == "tools/list":
             mine = rr.get("tools") or []
             names = {t.get("name") for t in mine}
-            ar = {**ar, "tools": mine + [t for t in ar.get("tools") or [] if t.get("name") not in names]}
+            ar = {**ar, "tools": [t for t in mine + [t for t in ar.get("tools") or [] if t.get("name") not in names]
+                                  if t.get("name") not in RETIRED_TOOLS]}
         else:
             info = rr.get("serverInfo") or {}
             org_url = "org=" in (environ.get("QUERY_STRING") or "")
@@ -176,7 +183,7 @@ class AgentMount:
                   "instructions": (f"{rr.get('instructions', '')}\n\n[제·개정·점검 도구]\n{ar.get('instructions', '')}\n"
                                    "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
                                    "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰고, "
-                                   "amend_regulation 에는 alio_search_regulations(agencies=[기관명]) 의 id 를 alio_id 로, org 에 그 기관 이름을 넣으세요. "
+                                   "amend_regulation·check_regulation·enact_regulation 도 agency(기관명·기관코드)를 받습니다 — 다른 기관 규정은 agency 와 regulation(규정명)만 주면 그 기관 알리오 공시본으로 개정·점검합니다. "
                                    "‘개정안 서류(세트) 만들어 줘’는 직접 문서를 쓰지 말고 amend_regulation(제정은 enact_regulation)의 download 링크(한글·Word 문서 세트)를 주세요.").strip()}
         return 200, ah, json.dumps({**a, "result": ar}, ensure_ascii=False).encode("utf-8")
 
@@ -208,6 +215,14 @@ class AgentMount:
             return self.main(env, start_response)
         out, cors = [], []
         for m, t in zip(msgs, targets):
+            if t == "retired":
+                if "id" not in m:                        # 알림이면 답하지 않는다
+                    continue
+                name = m["params"]["name"]
+                out.append({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32602, "message": f"모르는 도구: {name} — 내규똑똑에서 뺀 도구입니다. "
+                            + ("search_regulations·get_article 을 쓰세요." if name in ("search", "fetch") else
+                               "amend_regulation(개정)·search_regulations(조회)를 쓰세요.")}})
+                continue
             if t == "both":
                 code, hdrs, data = self._both(environ, m)
             else:

@@ -26,7 +26,7 @@ def test_one_mcp_has_lookup_and_amend_tools(ng):
     assert "agency" in init["instructions"] and "amend_regulation" in init["instructions"]
     names = [t["name"] for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]]
     assert len(names) == len(set(names))                                   # 같은 이름 도구가 두 번 나오지 않는다
-    assert {"search_regulations", "get_article", "get_annex", "find_org", "run_agent", "amend_regulation",
+    assert {"search_regulations", "get_article", "get_annex", "find_org", "health_check", "amend_regulation",
             "alio_search_regulations"} <= set(names)
     tools = {t["name"]: t for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
     assert "agency" in tools["get_article"]["inputSchema"]["properties"]
@@ -53,13 +53,9 @@ def test_agency_loads_other_org_on_demand(ng, fake_alio):
     txt = _text(d)
     assert not d["result"]["isError"] and txt.startswith(f"※ 시험공단({OID}) 내규입니다.") and "제1조" in txt
     assert f"&org={OID}" in txt                                             # 원문 링크도 그 기관 화면으로
-    # 기관코드로도, 검색 결과 id 로 fetch 해도 같은 기관
-    s = _rpc(c, "/mcp", "tools/call", {"name": "search", "arguments": {"query": "보수규정 제1조", "agency": OID}})
-    import json
-    rid = json.loads(_text(s))["results"][0]["id"]
-    assert rid.startswith(f"{OID}::")
-    f = json.loads(_text(_rpc(c, "/mcp", "tools/call", {"name": "fetch", "arguments": {"id": rid}})))
-    assert "보수규정" in f["title"] and f"org={OID}" in f["url"]
+    # 기관코드로도 같은 기관
+    s = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "보수규정 제1조", "agency": OID}})
+    assert not s["result"]["isError"] and _text(s).startswith(f"※ 시험공단({OID}) 내규입니다.")
 
 
 def test_agency_errors_are_tool_results(ng, fake_alio):
@@ -122,3 +118,21 @@ def test_document_set_request_points_to_amend_download(ng):
     tools = {t["name"]: t for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
     for n in ("amend_regulation", "enact_regulation"):
         assert "download" in tools[n]["description"] and "기관 서식" in tools[n]["description"], n
+
+
+def test_retired_tools_are_gone_from_connector(ng):
+    """search·fetch(ChatGPT 규격)·run_agent·advise 는 내규똑똑 커넥터에서 뺐다 — 목록·안내 화면에 없고, 부르면 -32602 와 대신 쓸 도구."""
+    c = ng.app.test_client()
+    names = {t["name"] for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
+    assert not names & {"search", "fetch", "run_agent", "advise"}
+    assert {"search_regulations", "get_article", "amend_regulation", "check_regulation"} <= names
+    for n, hint in (("search", "search_regulations"), ("fetch", "get_article"), ("run_agent", "amend_regulation"), ("advise", "search_regulations")):
+        e = _rpc(c, "/mcp", "tools/call", {"name": n, "arguments": {}})["error"]
+        assert e["code"] == -32602 and hint in e["message"], n
+    # 묶음 안에서도 그것만 오류, 알림(id 없음)은 답하지 않는다
+    r = c.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "fetch", "arguments": {}}},
+                             {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "search", "arguments": {}}}]).get_json()
+    assert [x["id"] for x in r] == [1, 2] and r[1]["error"]["code"] == -32602
+    html = c.get("/mcp", headers={"Accept": "text/html"}).get_data(as_text=True)
+    assert "<code>run_agent</code>" not in html and "<code>fetch</code>" not in html and "<code>amend_regulation</code>" in html
