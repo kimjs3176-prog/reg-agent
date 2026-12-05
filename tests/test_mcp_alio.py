@@ -134,3 +134,42 @@ def test_run_agent_compare_mode(client, alio_fake, ra, monkeypatch):
     assert c["keyword"] == "여비" and c["found"] and c["found"][0]["agency"] == "인천국제공항공사"
     assert c["opened"] and c["opened"][0]["articles"][0]["article"] == "제2조" and "실비" in c["opened"][0]["articles"][0]["body"]
     assert c["found"][0]["id"].count("|") == 5                                                  # alio_get_regulation 에 그대로 넣을 수 있는 id
+
+
+@needs_engine
+def test_agency_lets_amend_and_check_use_other_agency_by_name(client, alio_fake):
+    """agency(기관명·기관코드) + regulation(규정명)만으로 그 기관 알리오 공시본을 현행으로 개정·점검한다(alio_id 를 따로 찾지 않아도)."""
+    ch = [{"article": "제2조", "body": "① 출장 여비는 실비로 지급한다.\n② 일비는 1일 30,000원으로 한다."}]
+    d = call(client, "amend_regulation", {"regulation": "개인정보보호규정", "agency": "인천국제공항공사", "changes": ch})["structuredContent"]
+    assert not d.get("error"), d
+    blob = json.dumps(d, ensure_ascii=False)
+    assert "“20,000원”을 “30,000원”으로" in d["amendment_text"] and d["verification"]["ok"]   # 현행 = 그 기관 알리오 공시본
+    import io
+    import zipfile
+    f = client.get(d["download"]["hwpx"].split("vercel.app", 1)[1])                       # 기관 서식 문서 세트 — 그 기관 이름으로
+    assert f.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(f.data))
+    assert any("인천국제공항공사" in z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.endswith(".xml"))
+    c = call(client, "check_regulation", {"regulation": "개인정보보호규정", "agency": "C0105"})["structuredContent"]
+    assert "errors" in c and not c.get("error")
+    # 못 찾거나 여럿이면 그대로 알린다(다른 기관 것을 고르지 않는다)
+    r = call(client, "amend_regulation", {"regulation": "없는규정이름", "agency": "인천국제공항공사", "changes": ch})
+    assert r["isError"] and "찾지 못했습니다" in r["content"][0]["text"]
+    r = call(client, "amend_regulation", {"regulation": "관리", "agency": "인천국제공항공사", "changes": ch})
+    assert r["isError"] and "여럿" in r["content"][0]["text"]
+    r = call(client, "amend_regulation", {"regulation": "개인정보보호규정", "agency": "없는기관", "changes": ch})
+    assert r["isError"] and "find_org" in r["content"][0]["text"]
+    # 제정은 기관명만 그 기관으로
+    e = call(client, "enact_regulation", {"title": "업무용 드론 운영지침", "agency": "인천국제공항공사",
+                                          "text": "제1조(목적) 이 지침은 업무용 드론 운영에 필요한 사항을 정함을 목적으로 한다."})["structuredContent"]
+    assert not e.get("error")
+    f = client.get(e["download"]["hwpx"].split("vercel.app", 1)[1])
+    z = zipfile.ZipFile(io.BytesIO(f.data))
+    assert any("인천국제공항공사" in z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.endswith(".xml"))
+
+
+def test_agency_in_engine_tool_schemas(client):
+    r = client.post("/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), headers={**H, **PUB}).get_json()
+    tools = {t["name"]: t for t in r["result"]["tools"]}
+    for n in ("amend_regulation", "check_regulation", "enact_regulation"):
+        assert "agency" in tools[n]["inputSchema"]["properties"], n

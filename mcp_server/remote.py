@@ -307,7 +307,9 @@ def _guide_page():
     _nm = _sys.modules.get("naegyu_mcp")                 # 같은 배포의 내규 조회 도구(합친 MCP) — 따로 띄운 에이전트면 없다
     _all = [t for t in getattr(_nm, "TOOLS", [])] + [t for t in core.tool_list()
                                                      if t["name"] not in {x["name"] for x in getattr(_nm, "TOOLS", [])}]
-    tools = "".join(f"<li><code>{_h(t['name'])}</code> {_h(t['title'])}</li>" for t in _all)
+    _bridge = _sys.modules.get("naegyu_bridge")          # 합친 MCP 에서 뺀 도구(search·fetch·run_agent·advise)는 안내에도 넣지 않는다
+    _gone = set(getattr(_bridge, "RETIRED_TOOLS", ())) if _nm else set()
+    tools = "".join(f"<li><code>{_h(t['name'])}</code> {_h(t['title'])}</li>" for t in _all if t["name"] not in _gone)
     ex = ("<li>한국마사회 여비규정에서 국내 출장 일비·식비 알려 줘.</li>"
           "<li>한국○○공사 여비규정을 알리오에서 찾아 일비를 3만원으로 올리는 개정안 만들어 줘.</li>"
           "<li>(규정 원문을 붙여 넣고) 이 규정 형식 점검해 줘. 우리는 ○○재단이고 기관장은 이사장이야.</li>"

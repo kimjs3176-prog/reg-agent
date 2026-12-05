@@ -72,5 +72,6 @@ def test_mcp_only_amend_pasted_text():
 def test_default_mode_guide_page(client):
     g = client.get("/mcp", headers={"Accept": "text/html"})
     html = g.get_data(as_text=True)
-    assert g.status_code == 200 and "내규똑똑 MCP" in html and "<code>run_agent</code>" in html
+    # 등록 내규가 있는 기본 모드는 범용 도구 밖의 것(health_check 등)도 안내한다(run_agent 는 합친 커넥터에서 뺐다)
+    assert g.status_code == 200 and "내규똑똑 MCP" in html and "<code>health_check</code>" in html
     assert client.get("/api/ping").get_json()["mcp_only"] is False

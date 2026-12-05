@@ -22,12 +22,13 @@ MCP는 이 주소 **하나**다. 내규 조회 도구(내규똑똑)와 제·개�
 | 쓰는 방법 | 주소 | 답하는 기관 |
 |---|---|---|
 | 모든 공공기관 | `/mcp` | 질문에 기관 이름을 말하면 그 기관(도구의 `agency`), 말하지 않으면 기본 기관 |
-| 우리 기관만(세부 주소) | `/mcp/기관코드` (예: `/mcp/C0046`, 같은 것: `/mcp?org=C0046`) | 기관 이름을 말하지 않으면 그 기관. 제·개정 도구(`run_agent`·`health_check` 등)도 그 기관 내규로 |
+| 우리 기관만(세부 주소) | `/mcp/기관코드` (예: `/mcp/C0046`, 같은 것: `/mcp?org=C0046`) | 기관 이름을 말하지 않으면 그 기관. 제·개정 도구(`amend_regulation`·`health_check` 등)도 그 기관 내규로 |
 
 - **기관 정하기:** 조회 도구마다 `agency`(알리오 공시 기관명 또는 기관코드)가 있다. 이름이 여러 기관에 걸리면 후보를 돌려준다. `find_org`로 기관명·기관코드를 찾는다.
 - **처음 찾는 기관:** 그 자리에서 알리오에서 현행 내규를 받아 바꾼다. 한 번에 약 30초(`NAEGYU_MCP_PREPARE_BUDGET`)씩 받고, 덜 됐으면 “⏳ 불러오는 중 — 120/210건 받음, 같은 도구를 같은 인자로 다시 부르세요”라고 도구 결과로 답한다(보통 2~4번). 변환본은 Upstash(KV)에 남아 다른 서버·사용자도 바로 쓴다.
-- **ChatGPT `search`·`fetch`:** 다른 기관 검색 결과의 id 앞에는 기관코드가 붙는다(`C0046::여비규정#제15조`). `fetch`는 그 id만으로 같은 기관을 연다.
-- **같은 이름의 도구:** `search_regulations`·`get_regulation`·`list_regulations`·`search`·`fetch`는 조회 도구(조문·별표 단위, 원문 링크, `agency`)로 답한다.
+- **제·개정도 `agency`로:** `amend_regulation`·`check_regulation`·`enact_regulation`도 `agency`를 받는다. 다른 기관 규정은 `agency`와 `regulation`(규정명)만 주면 그 기관 알리오 공시본을 찾아 현행으로 쓰고 기관명도 채운다(규정명이 여럿에 걸리면 후보를 알린다).
+- **같은 이름의 도구:** `search_regulations`·`get_regulation`·`list_regulations`는 조회 도구(조문·별표 단위, 원문 링크, `agency`)로 답한다.
+- **뺀 도구:** `search`·`fetch`(ChatGPT 심층 리서치 규격)와 `run_agent`·`advise`(AI 없이 규칙으로 하는 한 문장 처리·자문)는 커넥터에서 뺐다. 조회 도구·`amend_regulation`과 겹쳐 AI가 도구를 헷갈리게 했다. 부르면 -32602와 함께 대신 쓸 도구를 알려 준다. 웹 화면의 에이전트·자문과 내 컴퓨터 연결(stdio)은 그대로다.
 
 **claude.ai(Claude 웹·앱)**
 1. 설정 → 커넥터 → 사용자 지정 커넥터 추가
@@ -36,7 +37,7 @@ MCP는 이 주소 **하나**다. 내규 조회 도구(내규똑똑)와 제·개�
 
 **ChatGPT**
 - 설정 → 앱·커넥터 → 고급에서 개발자 모드를 켠다 → 만들기에서 주소를 넣고 인증은 “없음”으로 둔다.
-- 심층 리서치용 규격 도구(`search`·`fetch`)도 있다.
+- 개발자 모드의 일반 대화에서 쓴다. 심층 리서치 규격 도구(`search`·`fetch`)는 뺐다.
 
 **Claude Code**
 ```
@@ -109,9 +110,9 @@ claude mcp add reg-agent -- python /경로/mcp_server/server.py
 
 **그 밖의 MCP 클라이언트:** “표준 입출력(stdio)” 서버로, 명령 `python`, 인자 `mcp_server/server.py`의 전체 경로를 넣는다.
 
-## 3. 도구(24개)
+## 3. 도구(20개)
 
-**내규 조회(12개, 모두 `agency`로 다른 기관 지정 가능)**
+**내규 조회(10개, 모두 `agency`로 다른 기관 지정 가능)**
 
 | 도구 | 하는 일 |
 |---|---|
@@ -121,28 +122,24 @@ claude mcp add reg-agent -- python /경로/mcp_server/server.py
 | `get_regulation_outline` · `get_regulation` · `list_regulations` | 목차, 전문(나눠 읽기), 내규 목록 |
 | `get_procedure` | 내규 제·개정 절차(단계·기간·담당·근거 조문) |
 | `find_org` | 알리오 공시 기관을 이름으로 찾아 기관코드 받기 |
-| `search` · `fetch` | ChatGPT 커넥터·심층 리서치 규격의 검색·원문 가져오기(`여비규정#제15조`, `여비규정#별표 2`) |
 
-**제·개정·점검(12개)**
+**제·개정·점검(10개)**
 
 | 도구 | 하는 일 |
 |---|---|
-| `run_agent` | 한 문장 요청을 내규똑똑 에이전트 화면과 똑같이 끝까지 처리한다. 개정·조 삭제·일괄 정비·제정·자문·상위법 영향, 그리고 “다른 기관은 재택근무를 어떻게 규정했어?”(다른 기관 사례)까지. 단계별 작업 내역과 결론, 개정이면 개정문·신구조문대비표·개정문 검증을 준다 |
-| `amend_regulation` | AI가 고친 조문 전문을 받아 개정문, 신구조문대비표, 개정문 검증, 조문 점검, 심의 사전검토, 인용 영향을 돌려준다. 참고한 다른 기관 조문(`references`)을 근거로 남긴다 |
+| `amend_regulation` | AI가 고친 조문 전문을 받아 개정문, 신구조문대비표, 개정문 검증, 조문 점검, 심의 사전검토, 인용 영향과 개정 서류 세트(심의안건서·개정문·대비표·이유서 등, 한글·Word 링크)를 돌려준다. 참고한 다른 기관 조문(`references`)을 근거로 남긴다. `agency`로 다른 기관 규정 |
 | `enact_regulation` | AI가 쓴 새 내규안을 받아 조문 점검·심의 사전검토와 제정 문서 세트를 만든다. 참고한 다른 기관 조문(`references`)을 근거로 남긴다 |
 | `check_regulation` | 내규 하나나 붙여 넣은 조문의 형식 점검(없는 조문 인용, 항·호 번호, 옛 명칭, 표기) |
 | `health_check` | 기관 내규 전체 건강검진(점수·등급·문제가 많은 내규) |
 | `citation_impact` | 고치거나 지울 조를 인용하는 조·내규·별표 |
 | `upper_law_impact` | 상위법 개정 시 그 법을 인용하는 내규 조문 |
 | `bulk_rename` | 모든 내규의 명칭 일괄 정비안(내규별 개정문, 별표·서식 포함) |
-| `advise` | 내규 질의에 근거 조문 회신 |
 | `alio_search_regulations` | **다른 기관 규정 찾기(알리오)**: 규정명으로 찾는다. 기본은 유관 기관이고, 같은 유형·전체·기관 지정도 된다 |
 | `alio_get_regulation` | **다른 기관 규정 읽기**: 현행본 조문(관련 순 또는 고른 조), 목차, 알리오 원문 링크 |
 | `alio_compare_values` | **다른 기관 수치 비교**: 같은 항목(일비 원·경조휴가 일 등)의 기관별 값·원문 문장, 최솟값·최댓값·중앙값과 우리 값 |
 
 **쓰는 법**
-- **요청을 바로 처리하기:** “여비규정 제15조의 일비를 3만원으로 올려줘”처럼 수치·낱말·조 삭제 요청은 `run_agent` 하나로 끝난다.
-- **AI가 직접 고쳐 쓰기:** 자유로운 문장 수정은 AI가 `get_article`(다른 기관은 `agency`)로 현행 조문을 읽고 고쳐 쓴 뒤 `amend_regulation`에 넣는다. 그러면 개정문과 검증은 규칙 엔진이 맡는다.
+- **AI가 직접 고쳐 쓰기:** 수치 변경·문장 수정 모두 AI가 `get_article`(다른 기관은 `agency`)로 현행 조문을 읽고 고쳐 쓴 뒤 `amend_regulation`에 넣는다. 그러면 개정문과 검증은 규칙 엔진이 맡는다.
 - **검증 결과 알리기:** 개정문 검증(`verification.ok`)이 실패하거나 점검 오류가 나오면 AI가 사용자에게 그대로 알리도록 서버 안내문(instructions)에 적어 두었다.
 
 ## 4. 다른 기관 사례(알리오) 활용
@@ -159,11 +156,9 @@ claude mcp add reg-agent -- python /경로/mcp_server/server.py
 1. `alio_search_regulations`(keyword 드론) → `alio_get_regulation`(id, query 비행 승인)
 2. AI가 여러 기관의 조 구성을 참고해 초안을 쓴다.
 3. `enact_regulation`(title, text, `references`)으로 조문 점검·심의 사전검토·제정 문서 세트를 받는다.
-- AI 없이 규칙만으로 하려면 `run_agent`(“업무용 드론 운영지침을 새로 만들어줘”)를 쓴다. 다른 기관의 같은 종류 규정을 찾아 조 구성을 초안 골격에 쓴다.
 
-**흐름 예시 3 — 사례 조사:** `run_agent`(“다른 기관은 재택근무를 어떻게 규정했어?”)
-- 결과 `compare`에 찾은 규정(`found`)과 열어 본 규정의 관련 조문(`opened`)이 온다.
-- `id`를 `alio_get_regulation`에 넣으면 더 읽는다.
+**흐름 예시 3 — 사례 조사:** “다른 기관은 재택근무를 어떻게 규정했어?”
+- `alio_search_regulations`(keyword 재택근무)로 기관별 규정을 찾고, `alio_get_regulation`(id, query)으로 관련 조문을 읽는다.
 
 **주의**
 - **기관 고르기:** `agencies`의 기관명은 정확히 맞거나, 일부만 적었으면 그 말이 든 기관이 하나뿐일 때만 고른다. 여럿이면(예: “한국전력” → 한국전력공사·한국전력거래소 …) 고르지 않고 후보를 알린다.
@@ -180,19 +175,18 @@ claude mcp add reg-agent -- python /경로/mcp_server/server.py
 
 | 도구 | 범용 입력 | 하는 일 |
 |---|---|---|
-| `amend_regulation` | `source_text`(현행 원문 전체) 또는 `alio_id`(알리오 공시 규정) + `org` + `changes` | 그 원문을 현행으로 개정문·신구조문대비표·개정문 검증·조문 점검·같은 규정 안 인용 영향·문서 세트 |
-| `check_regulation` | `text` 또는 `alio_id` + `org` | 그 규정만 점검(없는 조 인용·항 번호·표기·시행일) |
-| `enact_regulation` | `org` + `title`·`text` | 그 기관 이름으로 제정 점검·문서 세트 |
+| `amend_regulation` | `agency`+`regulation`(알리오 공시 기관·규정명), `source_text`(현행 원문 전체) 또는 `alio_id`(알리오 공시 규정) + `org` + `changes` | 그 원문을 현행으로 개정문·신구조문대비표·개정문 검증·조문 점검·같은 규정 안 인용 영향·문서 세트 |
+| `check_regulation` | `agency`+`regulation`, `text` 또는 `alio_id` + `org` | 그 규정만 점검(없는 조 인용·항 번호·표기·시행일) |
+| `enact_regulation` | `agency` 또는 `org` + `title`·`text` | 그 기관 이름으로 제정 점검·문서 세트 |
 
 - `org`: `{"org_name": "한국○○공단", "head": "이사장", "reg_word": "사규", "rules_name": "사규관리규정"}`. 개정문·대비표·검토 보고서·문서의 기관명·직위에 쓰입니다. `alio_id`면 알리오 기관명을 기본으로 씁니다.
 - `org`나 원문을 주면 그 요청에서만 **이 서버에 등록된 내규와 대조하지 않습니다**. 등록 기관의 구 명칭·심의기준·작성 기준·근거 조항도 쓰지 않습니다. 동시에 들어온 다른 요청에는 번지지 않습니다(요청 머리 `X-RA-Ctx`).
 - **흐름 예시**: “한국○○공단 여비규정 일비를 3만원으로 올리는 개정안 만들어줘”
-  1. `alio_search_regulations`로 그 기관 여비규정을 찾는다.
-  2. `alio_get_regulation`으로 고칠 조를 읽는다.
-  3. AI가 고친 조문 전문을 쓴다.
-  4. `amend_regulation(alio_id=…, changes=[…])`로 개정문·대비표·검증·문서 링크를 받는다.
+  1. `get_article(regulation="여비규정", article=…, agency="한국○○공단")`(또는 `alio_get_regulation`)으로 고칠 조를 읽는다.
+  2. AI가 고친 조문 전문을 쓴다.
+  3. `amend_regulation(regulation="여비규정", agency="한국○○공단", changes=[…])`로 개정문·대비표·검증·문서 링크를 받는다(`alio_id`를 직접 줘도 된다).
 - **알리오에 없는 규정**(지자체 조례 초안, 내부 검토본 등)은 원문을 `source_text`로 줍니다.
-- **아직 등록 내규만 되는 것**: `run_agent`(한 문장 자동 수행), `health_check`, `bulk_rename`, `citation_impact`(다른 규정 사이 영향)는 기관 내규 전체가 필요해 등록 기관에서만 씁니다. 원문으로 받은 규정은 별표·서식 개정을 아직 지원하지 않습니다(조문만).
+- **아직 등록 내규만 되는 것**: `health_check`, `bulk_rename`, `citation_impact`(다른 규정 사이 영향)는 기관 내규 전체가 필요해 등록 기관에서만 씁니다. 원문으로 받은 규정은 별표·서식 개정을 아직 지원하지 않습니다(조문만).
 - **범용 MCP 전용 배포:** 같은 저장소를 `MCP_ONLY=1`로 한 번 더 배포하면 기관 내규 없이 위 범용 도구 6개만 여는 MCP 서버가 됩니다. 기관 MCP와 다른 주소를 쓰고, 주소를 브라우저로 열면 연결 안내가 나옵니다(`docs/운영.md` “범용 MCP 전용 배포”).
 - 내려받기 링크: `alio_id`는 링크에 id만 담아 짧습니다. 긴 `source_text`는 주소 길이 제한으로 링크를 만들지 못할 수 있으니, 내 컴퓨터 연결의 `output_dir`로 파일을 받으세요.
 
