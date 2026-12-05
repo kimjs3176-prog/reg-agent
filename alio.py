@@ -465,10 +465,11 @@ def pdf_reflow(text: str) -> str:
             out.append(ln)
             continue
         prev = out[-1]
-        glue = (re.search(r"(?:제\s*\d+|\d)$", prev) and re.match(r"^(?:조|항|호|목|차|장|절|관|편|\d|[.,)\]」』”’\"'])", ln)) \
-            or re.search(r"[(\[「『“‘]$", prev) or re.match(r"^[)\]」』”’,.]", ln) \
-            or (re.search(r"\d\.$", prev) and re.match(r"^\d", ln)) \
-            or re.search(r"조\($", prev)
+        tail = prev[-40:]       # 끝을 보는 검사는 꼬리만(긴 줄에서 제곱으로 느려지지 않게)
+        glue = (re.search(r"(?:제\s*\d+|\d)$", tail) and re.match(r"^(?:조|항|호|목|차|장|절|관|편|\d|[.,)\]」』”’\"'])", ln)) \
+            or re.search(r"[(\[「『“‘]$", tail) or re.match(r"^[)\]」』”’,.]", ln) \
+            or (re.search(r"\d\.$", tail) and re.match(r"^\d", ln)) \
+            or re.search(r"조\($", tail)
         if glue or prev in ("\"", "'", "“", "‘") or (prev.endswith("\"") and prev.count("\"") % 2 == 1):
             out[-1] = prev + ln
         elif re.fullmatch(r"\d{1,2}\.", prev):                       # 호 번호만 남은 줄(“1.”) → 다음 줄과 한 줄로
@@ -549,14 +550,15 @@ def pdf_join_lines(lines: list) -> list:
         if not appx and _APPX_HEAD.match(ln) and not _APPX_CITE.match(ln) and out:
             appx = True
         prev = out[-1] if out else ""
+        tail = prev[-40:]       # 끝을 보는 검사는 꼬리만 — 이어 붙인 줄이 길어지면(표가 많은 PDF) 줄마다 전체를 훑어 제곱으로 느려졌다
         if (appx or not prev or not ln or len(out) == 1 and prev == title or _UNIT_START.match(ln)
-                or _LINE_END.search(prev) and not re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev)
+                or _LINE_END.search(tail) and not re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev)
                 or re.match(r"^(?:[<＜【〔\[［]?\s*부\s*칙|제\s*\d+\s*[장절관편](?:\s|$))", prev)):
             out.append(ln)
             continue
-        if re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev) or re.search(r"[,，]$", prev) \
-                or re.search(r"(?:개정|신설|삭제)$", prev) and re.match(r"\d", ln) \
-                or re.search(r"[)）」』\]］]$", prev) and not _JOSA_HEAD.match(ln):
+        if re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev) or re.search(r"[,，]$", tail) \
+                or re.search(r"(?:개정|신설|삭제)$", tail) and re.match(r"\d", ln) \
+                or re.search(r"[)）」』\]］]$", tail) and not _JOSA_HEAD.match(ln):
             out[-1] = prev + " " + ln
         else:
             out[-1] = prev + ln
