@@ -175,7 +175,9 @@ class AgentMount:
                                  "title": (info.get("title") if org_url else "") or "내규똑똑"},
                   "instructions": (f"{rr.get('instructions', '')}\n\n[제·개정·점검 도구]\n{ar.get('instructions', '')}\n"
                                    "내규 조회(검색·조문·별표·서식·목록·전문)는 위 조회 도구를 쓰세요. "
-                                   "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰세요.").strip()}
+                                   "다른 기관 내규를 고칠 때는 조회 도구(agency)로 현행 조문을 읽거나 alio_get_regulation 을 쓰고, "
+                                   "amend_regulation 에는 alio_search_regulations(agencies=[기관명]) 의 id 를 alio_id 로, org 에 그 기관 이름을 넣으세요. "
+                                   "‘개정안 서류(세트) 만들어 줘’는 직접 문서를 쓰지 말고 amend_regulation(제정은 enact_regulation)의 download 링크(한글·Word 문서 세트)를 주세요.").strip()}
         return 200, ah, json.dumps({**a, "result": ar}, ensure_ascii=False).encode("utf-8")
 
     def _mcp(self, environ, start_response):

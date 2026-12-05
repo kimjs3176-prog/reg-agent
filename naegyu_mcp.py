@@ -498,7 +498,9 @@ def register(app, A):
                 + f"\n[{_meta_line(reg)}] {_link(q)}\n\n{_strip_head(title, c['text'])}")
 
     def _orig_link(reg: dict) -> str:
-        return f"{_base_url()}/regulations/{quote(reg.get('slug', ''))}/index.html"
+        """원본 원문 페이지 — 저장소 내규는 /regulations/, 알리오에서 받은 기관은 /org-regs/<기관코드>/(A.REG_URL_PREFIX)."""
+        prefix = getattr(A, "REG_URL_PREFIX", "/regulations") or "/regulations"
+        return f"{_base_url()}{prefix}/{quote(reg.get('slug', ''))}/index.html"
 
     def _att(reg: dict) -> dict:
         """별표·별지 목록 — 웹 별표 카드·서식 라이브러리와 같은 것(A._att_items: 원본 HTML, 없으면 본문 평문)."""
