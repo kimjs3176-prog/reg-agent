@@ -8407,7 +8407,7 @@ async function _orgPrepare(id, name, retryFailed){
   if(_orgPrepping) return; _orgPrepping=true;
   const gen=_orgGen;
   const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫지 마세요.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
-    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat" aria-live="polite">목록을 받는 중…(보통 1분 안팎)</div><div class="op-early" id="opEarly" hidden></div><div id="opErr"></div>`);
+    <div class="op-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat" aria-live="polite">목록을 받는 중…(보통 1~2분)</div><div class="op-early" id="opEarly" hidden></div><div id="opErr"></div>`);
   let errs=0, busyN=0, last=-1, still=0, t0=0, n0=0, best=0, retry=!!retryFailed;
   const PER=0.6;                                   // 운영 측정: 내규 1건에 약 0.6초(122건 약 70초)
   const fmtT=sec=>{ sec=Math.max(5,Math.round(sec/5)*5); return sec<60?`${sec}초`:`${Math.floor(sec/60)}분${sec%60?` ${sec%60}초`:''}`; };
@@ -8460,7 +8460,7 @@ async function _orgPrepare(id, name, retryFailed){
       label=tot?`${n} / ${tot}개 내규${fl?` (받지 못한 파일 ${fl}개)`:''}${d.retrying?` · ${d.retrying}개 다시 받는 중`:''}`:'';
       if(tot && !t0){ t0=Date.now()/1000; n0=n; }
       const et=tot?eta(n,tot):'';
-      const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1분 안팎)';
+      const st=document.getElementById('opStat'); if(st) st.textContent=tot?label+(et?' · '+et:''):'목록을 받는 중…(보통 1~2분)';
       _orgEarly(id, d, tot, n);
       if(d.done && !d.ready){ end=0;
         if(!tot){ fail('이 기관은 ALIO 에 공시한 내부규정이 없습니다.'); return; }
