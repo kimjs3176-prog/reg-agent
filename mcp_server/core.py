@@ -1012,7 +1012,8 @@ TOOLS = [
      "고친 조문(전문)을 받아 개정문(“○○ 일부를 다음과 같이 개정한다.”), 신구조문대비표, 개정문 검증(개정문을 현행에 다시 적용해 수정안과 같은지), "
      "조문 점검(인용 오류·항 번호·표기), 인용 영향(이 조를 인용하는 다른 조·내규)을 돌려준다. 먼저 get_regulation 으로 현행 조문을 읽고, 바꿀 조의 본문 전체를 적는다. "
      "범용: 이 서버에 등록되지 않은 규정도 된다 — 다른 기관 사규는 source_text(현행 원문)나 alio_id(알리오 공시 규정)와 org(그 기관 이름)를 주면 "
-     "그 원문을 현행으로 같은 개정문·대비표·검증·문서를 만든다(이때 다른 규정과의 인용 영향은 같은 규정 안만 본다).",
+     "그 원문을 현행으로 같은 개정문·대비표·검증·문서를 만든다(이때 다른 규정과의 인용 영향은 같은 규정 안만 본다). "
+     "개정 서류 세트(심의안건서·개정문·신구조문대비표·이유서 등, 기관 서식)는 결과 download 의 한글·Word 링크로 받는다 — ‘개정안 서류 만들어 줘’도 이 도구로.",
      {"type": "object", "properties": {
          "regulation": {"type": "string", "description": "내규명(예: 여비규정). 이 서버에 등록된 내규면 이름만, source_text·alio_id 를 줄 때는 그 규정의 이름"},
          "source_text": {"type": "string", "description": "범용: 등록되지 않은 규정(다른 기관 사규 등)의 현행 원문 전체(제1조(목적) … 형식). 주면 이 원문을 현행으로 개정한다"},
@@ -1030,7 +1031,7 @@ TOOLS = [
          "effective": {"type": "string", "description": "시행일(선택, 예: 2027. 1. 1.)"},
          **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["changes"]}),
     ("enact_regulation", "제정안 → 점검·사전검토·문서", t_enact_regulation,
-     "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등)를 만든다. "
+     "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등, 기관 서식)를 만들어 결과 download 의 한글·Word 링크로 준다. "
      "다른 기관 조문을 참고했으면 references 로 넘겨 근거로 남긴다. 처음부터 규칙으로 초안을 만들려면 run_agent(“○○ 지침을 새로 만들어줘”)를 쓴다.",
      {"type": "object", "properties": {
          "title": {"type": "string", "description": "만들 내규명(예: 업무용 드론 운영지침)"},
@@ -1180,7 +1181,8 @@ def _instructions():
              "개정문·신구조문대비표·개정문 검증·조문 점검·문서는 서버가 규칙으로 만듭니다. 형식 점검만이면 check_regulation(text 또는 alio_id, org). "
              "새 규정은 enact_regulation(title, text, org). 다른 기관 수치는 alio_compare_values 로 견주고, 참고한 조문은 references 로 넘겨 근거로 남기세요. "
              "금액·기한은 원문에서 확인한 값만 쓰고, 근거는 「규정명」 제N조로 밝히세요. "
-             "검증 결과(verification.ok=false)나 점검 오류가 있으면 사용자에게 그대로 알리세요.")
+             "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation(한 문장 개정이면 run_agent)을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx)·Word(docx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
+         "검증 결과(verification.ok=false)나 점검 오류가 있으면 사용자에게 그대로 알리세요.")
         if _mode() == "http":
             s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx)·Word(docx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요)."
         return s
@@ -1193,6 +1195,7 @@ def _instructions():
          "이 서버에 등록되지 않은 다른 기관 사규도 됩니다: 알리오 공시 규정이면 alio_search_regulations 의 id 를 alio_id 로, 아니면 현행 원문 전체를 source_text 로 "
          "amend_regulation·check_regulation 에 넣고, org 에 그 기관 이름(org_name·head·reg_word 등)을 주세요. 이때는 등록 내규와 대조하지 않습니다. "
          "run_agent·health_check·bulk_rename 은 등록 기관 내규 전체가 필요해 등록 내규에만 씁니다. "
+         "개정안·제정안 ‘서류(문서) 세트’를 만들어 달라는 요청이면 amend_regulation·enact_regulation(한 문장 개정이면 run_agent)을 부르세요. 심의안건서·개정문·신구조문대비표·이유서 등 기관 서식대로 만든 한글(hwpx)·Word(docx) 문서 세트가 결과의 download 링크로 나오니, 같은 문서를 대화창·새 문서·아티팩트로 따로 다시 쓰지 말고 그 링크와 결과 요약(개정문·대비표·검증)을 주세요. "
          "검증 결과(verification.ok=false)나 점검 오류가 있으면 사용자에게 그대로 알리세요.")
     if _mode() == "http":
         s += " 결과에 download 가 있으면 download.markdown 을 그대로 붙여 한글(hwpx)·Word(docx) 내려받기 링크를 이름으로 보여 주세요(링크 주소가 길어 주소를 글로 그대로 쓰지 마세요). 원문 링크(url)도 함께 주세요."

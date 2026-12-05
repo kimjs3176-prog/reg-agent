@@ -112,3 +112,13 @@ def test_annex_original_link_points_to_org_copy(ng, fake_alio, monkeypatch):
     # 저장소 내규(기관 없이)는 그대로 /regulations/
     d = _rpc(c, "/mcp", "tools/call", {"name": "get_annex", "arguments": {"regulation": "보수규정", "number": "1"}})
     assert "/regulations/" in _text(d).split("원본: ", 1)[1].split()[0]
+
+
+def test_document_set_request_points_to_amend_download(ng):
+    """‘개정안 서류 세트 만들어 줘’ — 직접 문서를 쓰지 말고 amend_regulation 의 기관 서식 문서 세트(download)를 쓰라고 안내한다."""
+    c = ng.app.test_client()
+    ins = _rpc(c, "/mcp", "initialize", {"protocolVersion": "2025-06-18"})["result"]["instructions"]
+    assert "서류" in ins and "download" in ins and "alio_id" in ins
+    tools = {t["name"]: t for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
+    for n in ("amend_regulation", "enact_regulation"):
+        assert "download" in tools[n]["description"] and "기관 서식" in tools[n]["description"], n
