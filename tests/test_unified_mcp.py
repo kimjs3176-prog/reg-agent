@@ -1,0 +1,95 @@
+"""하나로 합친 MCP — /mcp 한 주소에 내규 조회 도구(내규똑똑)와 제·개정 도구(에이전트)가 함께 있고,
+조회 도구의 agency(기관명·기관코드)로 알리오 공시 기관 누구든 찾는다. 처음 찾는 기관은 MCP 호출 안에서 알리오에서 불러온다."""
+from test_naegyu_orgs import OID, fake_alio, ng  # noqa: F401  (픽스처)
+
+
+def _rpc(c, url, method, params=None, mid=1):
+    return c.post(url, json={"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}}).get_json()
+
+
+def _text(d):
+    return "".join(x.get("text", "") for x in d["result"]["content"])
+
+
+def _call_until_ready(c, url, name, args, tries=6):
+    for _ in range(tries):
+        d = _rpc(c, url, "tools/call", {"name": name, "arguments": args})
+        if not _text(d).startswith("⏳"):
+            return d
+    return d
+
+
+def test_one_mcp_has_lookup_and_amend_tools(ng):
+    c = ng.app.test_client()
+    init = _rpc(c, "/mcp", "initialize", {"protocolVersion": "2025-06-18"})["result"]
+    assert init["serverInfo"]["name"] == "reg-agent" and "prompts" in init["capabilities"]
+    assert "agency" in init["instructions"] and "amend_regulation" in init["instructions"]
+    names = [t["name"] for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]]
+    assert len(names) == len(set(names))                                   # 같은 이름 도구가 두 번 나오지 않는다
+    assert {"search_regulations", "get_article", "get_annex", "find_org", "run_agent", "amend_regulation",
+            "alio_search_regulations"} <= set(names)
+    tools = {t["name"]: t for t in _rpc(c, "/mcp", "tools/list")["result"]["tools"]}
+    assert "agency" in tools["get_article"]["inputSchema"]["properties"]
+    assert "offset" in tools["get_regulation"]["inputSchema"]["properties"]   # 겹치는 이름은 조회 도구 것
+    # 옛 주소 /regs/mcp 와 내부 경로는 없다(바깥에서 부르면 404)
+    for u in ("/regs/mcp", "/api/regs/mcp", "/regs/mcp/C0046", "/_mcp/regs"):
+        assert c.post(u, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 404, u
+        assert c.get(u).status_code == 404, u
+    # 조회·제·개정 도구 모두 한 주소에서 답한다(묶음도)
+    r = c.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "get_article", "arguments": {"regulation": "보수규정", "article": "1"}}},
+                             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "check_regulation", "arguments": {
+                                 "text": "제1조(목적) 이 규정은 시험에 관한 사항을 정함을 목적으로 한다."}}},
+                             {"jsonrpc": "2.0", "id": 3, "method": "ping"}]).get_json()
+    assert [x["id"] for x in r] == [1, 2, 3] and "제1조" in _text(r[0]) and not r[1]["result"]["isError"]
+
+
+def test_agency_loads_other_org_on_demand(ng, fake_alio):
+    c = ng.app.test_client()
+    d = _rpc(c, "/mcp", "tools/call", {"name": "find_org", "arguments": {"query": "시험"}})
+    assert f"시험공단 (기관코드 {OID})" in _text(d)
+    # 처음 찾는 기관은 그 자리에서 알리오에서 불러온다(덜 됐으면 '다시 부르세요')
+    d = _call_until_ready(c, "/mcp", "get_article", {"regulation": "보수규정", "article": "1", "agency": "시험공단"})
+    txt = _text(d)
+    assert not d["result"]["isError"] and txt.startswith(f"※ 시험공단({OID}) 내규입니다.") and "제1조" in txt
+    assert f"&org={OID}" in txt                                             # 원문 링크도 그 기관 화면으로
+    # 기관코드로도, 검색 결과 id 로 fetch 해도 같은 기관
+    s = _rpc(c, "/mcp", "tools/call", {"name": "search", "arguments": {"query": "보수규정 제1조", "agency": OID}})
+    import json
+    rid = json.loads(_text(s))["results"][0]["id"]
+    assert rid.startswith(f"{OID}::")
+    f = json.loads(_text(_rpc(c, "/mcp", "tools/call", {"name": "fetch", "arguments": {"id": rid}})))
+    assert "보수규정" in f["title"] and f"org={OID}" in f["url"]
+
+
+def test_agency_errors_are_tool_results(ng, fake_alio):
+    c = ng.app.test_client()
+    d = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "일비", "agency": "없는기관"}})
+    assert d["result"]["isError"] and "find_org" in _text(d)
+    d = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "일비", "agency": "공"}})
+    assert d["result"]["isError"] and "여러 곳" in _text(d) and OID in _text(d)
+
+
+def test_org_sub_address(ng, fake_alio):
+    """우리 기관만: /mcp/기관코드 = /mcp?org=기관코드 — agency 없이도 그 기관 내규."""
+    c = ng.app.test_client()
+    d = _call_until_ready(c, f"/mcp/{OID}", "get_article", {"regulation": "보수규정", "article": "1"})
+    assert not d["result"]["isError"] and "제1조" in _text(d)
+    init = _rpc(c, f"/mcp/{OID.lower()}", "initialize", {"protocolVersion": "2025-06-18"})["result"]
+    assert "시험공단" in init["instructions"]
+
+
+def test_generic_deploy_needs_agency_only_for_lookup(ng, monkeypatch):
+    monkeypatch.setenv("NAEGYU_REQUIRE_ORG", "1")
+    c = ng.app.test_client()
+    init = _rpc(c, "/mcp", "initialize", {"protocolVersion": "2025-06-18"})
+    assert "result" in init                                                # 연결은 된다
+    d = _rpc(c, "/mcp", "tools/call", {"name": "search_regulations", "arguments": {"query": "일비"}})
+    assert d["result"]["isError"] and "agency" in _text(d) and "find_org" in _text(d)
+
+
+def test_odd_tool_names_do_not_crash(ng):
+    c = ng.app.test_client()
+    for name in (["get_article"], {"a": 1}, None, 3):
+        r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": name, "arguments": {}}})
+        assert r.status_code == 200 and r.get_json()["error"]["code"] == -32602

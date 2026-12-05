@@ -529,6 +529,12 @@ def parse_text(text: str, clean: bool = True) -> dict:
                 no = ma.group(1) + (("의" + ma.group(2)) if ma.group(2) else "")
                 # 번호가 제1조로 되돌아가거나 '시행일' 조가 나오면 부칙(조 형식)으로 본다
                 ttl = (ma.group(3) or "").strip()
+                if arts and art_key(no) == (1, 0) and ttl and all(not a["title"] for a in arts):
+                    # 앞에 잡힌 조가 모두 제목(괄호) 없는 줄 — 괄호 없이 적은 목차(“제9조 삭제”·“제10조 여비의선지급”)였다.
+                    # 본문 제1조(목적)를 부칙으로 버리지 않고 목차를 앞글로 돌린다(한국마사회 여비규정 PDF)
+                    for a in arts:
+                        pre.extend([f"{art_label(a['no'])} " + " ".join(a["lines"])] if a["lines"] else [art_label(a["no"])])
+                    arts, cur = [], None
                 if arts and (art_key(no) == (1, 0) and art_key(arts[-1]["no"]) >= (2, 0)
                              or ttl in ("시행일", "경과조치", "다른 내규의 개정", "적용례")
                              and (art_key(no) <= art_key(arts[-1]["no"]) or not _later_main_art(split_lines, li, no))):
@@ -5006,6 +5012,7 @@ def ra_alio_rule():
                     "articles": ranked[:lim], "url": alio.BASE + alio.detail_url(rule), "warning": warn,
                     "missing": [n for n in want if n not in {a["no"] for a in ranked}],
                     "excerpt": "" if p["articles"] else r["text"][:3000],
+                    "appendix": (p["appendix"] or "")[:30000] if b.get("appendix") else "",   # 별표·별지(금액표·기준표) 글
                     **({"text": r["text"]} if b.get("full") else {})})
 
 

@@ -152,6 +152,38 @@ def search_orgs(q: str, limit: int = 20) -> list:
     return [{k: o.get(k, "") for k in ("id", "name", "type", "dept")} for o in hit[:limit]]
 
 
+def resolve_org(text: str) -> str:
+    """MCP 도구의 agency 인자(기관명 또는 ALIO 기관코드) → 기관코드. 못 찾거나 후보가 여럿이면 LookupError(이유·후보)."""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()[:60]
+    if not s:
+        raise LookupError("agency 가 비었습니다. 기관명(예: 한국마사회)이나 ALIO 기관코드(예: C0046)를 넣으세요.")
+    oid = valid_id(s)
+    if oid:
+        return oid
+    key = re.sub(r"\s+", "", s)
+    try:
+        orgs = _alio().list_orgs()
+    except Exception as e:                               # noqa: BLE001 — 알리오 연결 오류
+        raise LookupError(f"알리오 기관 목록을 받지 못했습니다({type(e).__name__}). 잠시 뒤 다시 시도하세요.") from e
+    exact = [o for o in orgs if re.sub(r"\s+", "", o["name"]) == key]
+    if len(exact) == 1:
+        return exact[0]["id"]
+    hits = search_orgs(s, 12)
+    if len(hits) == 1:
+        return hits[0]["id"]
+    if not hits:
+        raise LookupError(f"알리오 공시 기관에서 '{s}'{'을' if _jong(s) else '를'} 찾지 못했습니다. "
+                          "find_org 로 정확한 기관명을 확인하세요.")
+    cand = ", ".join(f"{h['name']}({h['id']})" for h in hits[:10])
+    raise LookupError(f"'{s}'{'으로' if _jong(s) else '로'} 찾은 기관이 여러 곳입니다: {cand}. "
+                      "agency 에 정확한 기관명이나 기관코드를 넣어 다시 부르세요.")
+
+
+def _jong(word: str) -> bool:
+    ch = str(word or "").rstrip()[-1:]
+    return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0
+
+
 def _revision(enf: str) -> str:
     d = re.sub(r"\D", "", enf or "")
     return f"{d[:4]}년도 {int(d[4:6])}월 시행" if len(d) >= 6 else "ALIO 공시본"
@@ -892,10 +924,12 @@ def _header_org(h) -> str | None:
 
 
 def selected() -> str:
-    """고른 기관 — 주소(/기관번호), X-Org 머리글(그 화면의 기관), 쿠키(새 창·원문 보기), ?org=(MCP 주소 등)."""
+    """고른 기관 — 주소(/기관번호), MCP agency 인자, X-Org 머리글(그 화면의 기관), 쿠키(새 창·원문 보기), ?org=(MCP 주소 등)."""
     try:
         if g.get("_path_org"):
             return valid_id(g.get("_path_org"))
+        if g.get("_mcp_org") is not None:                # MCP 도구의 agency 인자(기관명·기관코드)
+            return g.get("_mcp_org")
         h = _header_org(request.headers.get("X-Org"))
         if h is not None:
             return h
@@ -1556,40 +1590,150 @@ def agent_call(oid: str, fn):
             _agent_apply(default)
 
 
-_DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|regs/mcp|api/regs/mcp)")
+_DATA_PATHS = re.compile(r"^/(?:api/(?:internal|regs|mcp/info)|api/regs/|_mcp/regs)")
 
 
-def _mcp_error(msg: str):
-    """MCP 주소(/regs/mcp)는 JSON-RPC 오류로 답한다 — 커넥터·클라이언트가 이유를 사람에게 그대로 보여 줄 수 있게."""
-    body = request.get_json(silent=True)
-    rid = body.get("id") if isinstance(body, dict) else None
-    return jsonify({"jsonrpc": "2.0", "id": rid, "error": {"code": -32002, "message": msg}}), 200
+_FETCH_ORG = re.compile(r"^([A-Z]\d{3,6})::")
+_NO_DATA_TOOLS = ("find_org",)                          # 기관 내규 데이터가 필요 없는 도구(알리오 기관 찾기)
+MCP_PREP_BUDGET = float(os.environ.get("NAEGYU_MCP_PREPARE_BUDGET", "30"))   # MCP 한 번에 처음 쓰는 기관을 받는 시간(초)
+
+
+def _mcp_body():
+    """MCP 요청 본문(JSON-RPC 한 건 또는 묶음) — 1MB 넘거나 깨졌으면 None(MCP 주소가 오류로 답한다)."""
+    if (request.content_length or 0) > 1024 * 1024:
+        return None
+    try:
+        return json.loads(request.get_data(cache=True) or b"null")
+    except (ValueError, RecursionError):
+        return None
+
+
+def _mcp_calls(body) -> list:
+    msgs = body if isinstance(body, list) else [body]
+    return [m for m in msgs if isinstance(m, dict) and m.get("method") == "tools/call" and isinstance(m.get("params"), dict)
+            and m["params"].get("name") not in _NO_DATA_TOOLS]
+
+
+def _mcp_agency(calls: list):
+    """이 요청의 기관 — 도구 인자 agency(기관명·기관코드), 또는 fetch id 앞의 기관코드('C0046::여비규정#제5조').
+    없으면 None, 못 찾거나 기관이 둘 이상이면 LookupError."""
+    want = []
+    for m in calls:
+        a = m["params"].get("arguments") if isinstance(m["params"].get("arguments"), dict) else {}
+        v = a.get("agency")
+        if isinstance(v, str) and v.strip():
+            want.append(v.strip())
+        elif m["params"].get("name") == "fetch":
+            mm = _FETCH_ORG.match(str(a.get("id") or ""))
+            if mm:
+                want.append(mm.group(1))
+    if not want:
+        return None
+    ids = {resolve_org(w) for w in dict.fromkeys(want)}
+    if len(ids) > 1:
+        raise LookupError("한 요청에는 기관을 하나만 정할 수 있습니다. 기관마다 따로 부르세요.")
+    return ids.pop()
+
+
+def _mcp_tool_reply(body, text: str):
+    """요청의 도구 호출마다 같은 안내를 도구 결과(isError)로 — AI 가 읽고 사람에게 알리거나 같은 호출을 다시 한다."""
+    msgs = body if isinstance(body, list) else [body]
+    out = []
+    for m in msgs:
+        if not isinstance(m, dict) or "id" not in m or "method" not in m:
+            continue
+        if m.get("method") == "tools/call":
+            out.append({"jsonrpc": "2.0", "id": m["id"],
+                        "result": {"content": [{"type": "text", "text": text}], "isError": True}})
+        else:
+            out.append({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32002, "message": text}})
+    if not out:
+        return Response(status=202)
+    return jsonify(out if isinstance(body, list) else out[0]), 200
+
+
+def _org_name(oid: str) -> str:
+    info = (_read_json(os.path.join(org_dir(oid), "list.json")) or {}).get("org") or find_org(oid) or {}
+    return (info.get("name") or "").strip()
+
+
+def _mcp_prepare(oid: str, t0: float) -> str | None:
+    """MCP 로 부른 기관이 아직 이 서버에 없으면 그 자리에서 알리오에서 받아 바꾼다(한 번에 약 30초 — 함수 제한 60초 안).
+    다 되면 None, 아직이면 '같은 호출을 다시 부르라'는 안내 글. 받다 만 기관은 다음 호출이 이어서 받는다."""
+    if not ready(oid):
+        try:
+            warm(oid, budget=15.0)                       # 다른 서버가 KV 에 남긴 변환본이 있으면 그것으로(1~2초)
+        except Exception:                                # noqa: BLE001
+            pass
+    before = status(oid)
+    if ready(oid) and not (before["total"] and before["pending"]):
+        return None
+    name = _org_name(oid) or oid
+    again = "같은 도구를 같은 인자로 다시 부르세요"
+    N = _mods.get("server")
+    if N is None:
+        return f"{name}({oid}) 내규를 불러올 수 없습니다(서버 준비 전). 잠시 뒤 다시 시도하세요."
+    if N._stats_limited("org-prepare", 30):
+        return f"⏳ 내규를 불러오는 요청이 많습니다. 20초쯤 뒤에 {again}."
+    if not _prep_sem.acquire(timeout=5):
+        return f"⏳ 이 서버가 다른 기관 내규를 불러오는 중입니다. 10초쯤 뒤에 {again}."
+    try:
+        d = prepare(N, oid, budget=max(5.0, min(MCP_PREP_BUDGET, 38.0 - (time.time() - t0))))
+    except ValueError:
+        return f"알리오 공시 기관에서 기관코드 {oid}{'을' if _jong(oid) else '를'} 찾지 못했습니다. find_org 로 기관을 찾아 agency 에 넣으세요."
+    except Exception as e:                               # noqa: BLE001 — ALIO 연결·응답 오류: 받은 것은 남기고 다음 호출이 이어 받는다
+        print(f"[org] MCP 준비 실패({oid}): {type(e).__name__}: {str(e)[:120]}")
+        return f"⏳ 알리오 응답이 늦거나 끊겼습니다. 받은 내규는 그대로 두었으니 10초쯤 뒤에 {again}."
+    finally:
+        _prep_sem.release()
+    if ready(oid) and not d.get("pending"):
+        return None
+    if ready(oid) and not d.get("busy") and d.get("ready", 0) <= before.get("ready", 0):
+        return None                                      # 이번에 더 받은 것이 없다(남은 파일이 계속 늦음) — 받은 것으로 답한다
+    name = ((d.get("org") or {}).get("name") or name)
+    got = f"{d.get('ready', 0)}/{d.get('total', 0)}건 받음" if d.get("total") else "목록 받는 중"
+    return (f"⏳ {name}({oid}) 내규를 알리오에서 처음 불러오는 중입니다 — {got}. {again}"
+            "(한 번에 약 30초씩 이어 받고, 보통 2~4번이면 끝납니다). 한 번 불러온 기관은 다음부터 바로 찾습니다.")
 
 
 def _before():
     p = request.path or ""
     if p.startswith("/api/org/") or p.startswith("/org-regs/") or not (_DATA_PATHS.match(p) or p.startswith("/regulations/")):
         return None
-    if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/(?:api/)?regs/mcp/?$", p):
+    if request.method in ("GET", "HEAD", "OPTIONS") and re.match(r"^/_mcp/regs/?$", p):
         return None                                      # MCP 연결 안내 화면·CORS 확인 — 기관 내규 채우기를 기다리지 않는다
+    t0 = time.time()
+    mcp = bool(re.match(r"^/_mcp/regs/?$", p))           # 합친 MCP(/mcp)가 넘긴 조회 도구 호출
+    body = None
+    if mcp:
+        body = _mcp_body()
+        calls = _mcp_calls(body)
+        try:
+            a = _mcp_agency(calls)
+        except LookupError as e:
+            return _mcp_tool_reply(body, str(e))
+        if a is not None:
+            g._mcp_org = a
+            g._mcp_org_arg = True
+        if not calls:                                    # 연결·도구 목록·기관 찾기 — 기관 내규 데이터가 필요 없다
+            return None
     oid = selected()
     if oid and oid == bundled_id():
         oid = ""                                         # 저장소 내규 그대로(의미 검색 색인까지 있는 판)
     if oid and _mods.get("server") is not None:
         _gc_maybe(_mods["server"])                       # 서버마다 12시간에 한 번 KV 중복 정리(뒤에서)
-    mcp = bool(re.match(r"^/(?:api/)?regs/mcp/?$", p))
     if not oid:
         if require_pick():
             if mcp:
-                return _mcp_error("이 주소는 기관 내규 검색용이라 기관 코드가 필요합니다. 주소 끝에 ?org=기관코드"
-                                  "(예: /regs/mcp?org=C0046)를 붙이세요 — 기관 화면의 'Claude에서 쓰기'에 그 기관 주소가 나옵니다. "
-                                  "기관을 정하지 않고 알리오 공시 규정을 찾고 개정·점검하려면 범용 주소 /mcp 를 쓰세요.")
+                return _mcp_tool_reply(body, "어느 기관 내규를 찾을지 정해야 합니다. 도구의 agency 인자에 기관명(예: 한국마사회)이나 "
+                                             "ALIO 기관코드(예: C0046)를 넣으세요. 기관명이 헷갈리면 find_org 로 먼저 찾으세요.")
             return jsonify({"success": False, "need_org": True, "error": "먼저 기관을 고르세요."}), 409
         return None
-    if not ready(oid) and not warm(oid):
-        if mcp:
-            return _mcp_error(f"{oid} 기관 내규를 아직 준비하지 못했습니다. 이 기관을 처음 쓰면 웹 화면에서 기관을 한 번 골라 "
-                              "내규를 불러온 뒤(1~2분) 다시 시도하세요. 잘못된 기관 코드일 수도 있습니다.")
+    if mcp:
+        msg = _mcp_prepare(oid, t0)
+        if msg:
+            return _mcp_tool_reply(body, msg)
+    elif not ready(oid) and not warm(oid):
         return jsonify({"success": False, "org_not_ready": True, "org": oid,
                         "error": "기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}), 409
     if request.method != "GET" and p.startswith("/api/regs/"):

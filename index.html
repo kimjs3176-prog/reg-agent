@@ -8600,7 +8600,7 @@ function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
 function _mcpNoOrg(){ const o=(window.__ORG__||{}); return !!o.require_pick && !(o.mode==='org'&&o.id); }
 function _mcpUrl(){ const o=(window.__ORG__||{}), base=location.origin.replace(/\/$/,'');
   if(_mcpNoOrg()) return base+'/mcp';
-  return base+'/regs/mcp'+(o.mode==='org'&&o.id?'?org='+encodeURIComponent(o.id):''); }
+  return base+'/mcp'+(o.mode==='org'&&o.id?'/'+encodeURIComponent(o.id):''); }
 // 한 번에 설치 링크 — VS Code(Copilot)·Cursor 는 링크를 누르면 MCP 서버 추가 화면이 열린다
 function _mcpInstallLinks(url){
   const name='{{MCP_NAME}}';
@@ -8616,6 +8616,10 @@ async function openMcpGuide(){
   try{ const r=await fetch('/api/mcp/info'); info=await r.json(); }catch(e){}
   const orgNote = _mcpNoOrg()
     ? `<div class="mcp-warn">아직 기관을 고르지 않아 <b>범용 주소</b>를 보여 줍니다 — 어느 기관이든 알리오 공시 규정을 찾아 개정·점검합니다. 우리 기관 내규를 근거로 답하게 하려면 <button type="button" class="wp-btn sm" onclick="openOrgPicker()">기관 고르기</button> 뒤 다시 열어 그 기관 주소를 쓰세요.</div>` : '';
+  const _o=(window.__ORG__||{});
+  const orgOnly = (!_mcpNoOrg() && _o.mode==='org' && _o.id)
+    ? `<div class="wp-note mcp-small">주소 끝의 <code>/${escHtml(_o.id)}</code>는 <b>우리 기관 세부 주소</b>입니다 — 기관 이름을 말하지 않으면 {{ORG_SHORT}} 내규로 답합니다. 다른 공공기관 내규도 함께 쓰려면 끝의 <code>/${escHtml(_o.id)}</code>를 지운 <code>/mcp</code>를 쓰세요(질문에 기관 이름을 말하면 그 기관 내규를 찾습니다).</div>`
+    : `<div class="wp-note mcp-small">이 주소 하나로 알리오에 공시된 모든 공공기관 내규를 찾습니다 — 질문에 기관 이름(예: 한국마사회)을 말하면 그 기관 내규로 답합니다. 우리 기관만 쓰려면 주소 뒤에 <code>/기관코드</code>를 붙이세요(예: <code>/mcp/C0046</code>).</div>`;
   const tokenNote = info.token_required
     ? `<div class="mcp-warn">이 서버는 접근 토큰이 필요합니다. 관리자에게 받은 토큰을 주소 뒤에 <code>?token=토큰</code>으로 붙여 넣으세요.</div>` : '';
   const L=_mcpInstallLinks(url);
@@ -8636,7 +8640,7 @@ async function openMcpGuide(){
       <b>근거와 함께</b> 답합니다. 내규똑똑에 AI 키를 넣을 필요가 없습니다.</div>
     <div class="mcp-claude">
       <div class="mcp-step"><span class="mcp-n">1</span><div><b>연결 주소 복사</b>
-        <div class="mcp-url"><code id="mcpUrlTxt">${escHtml(url)}</code><button class="wp-btn primary sm" onclick="_mcpCopy('mcpUrlTxt',this)">주소 복사</button></div>${orgNote}${tokenNote}</div></div>
+        <div class="mcp-url"><code id="mcpUrlTxt">${escHtml(url)}</code><button class="wp-btn primary sm" onclick="_mcpCopy('mcpUrlTxt',this)">주소 복사</button></div>${orgNote}${orgOnly}${tokenNote}</div></div>
       <div class="mcp-step"><span class="mcp-n">2</span><div><b>Claude에 커넥터 추가</b>
         <div class="mcp-sd">claude.ai 또는 Claude 데스크톱 앱 → <b>설정</b> → <b>커넥터</b> → <b>사용자 지정 커넥터 추가</b><br>
         이름 <b>내규똑똑</b>, <b>원격 MCP 서버 URL</b>에 복사한 주소를 붙여 넣고 <b>추가</b> (인증 설정은 비워 둡니다)</div>

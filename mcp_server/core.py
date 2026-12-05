@@ -512,7 +512,7 @@ def t_alio_search(keyword, scope="peer", agencies=None, category="", include_old
     return _alio_fail_report(out, hits, failed, queried)
 
 
-def t_alio_get_regulation(id, query="", articles=None, limit=12):
+def t_alio_get_regulation(id, query="", articles=None, limit=12, appendix=False):
     rule = _alio_rule(id)
     if not rule:
         return {"error": "id 는 alio_search_regulations 결과의 id 를 그대로 넣으세요(예: C0105|21892|K1100|COMM_RULE|RULE_NO|…)."}
@@ -525,7 +525,7 @@ def t_alio_get_regulation(id, query="", articles=None, limit=12):
             return {"error": str(e), "url": _alio_url(rule)}
         nos = [_art_no(a) for a in _list(articles) if _art_no(a)]
         d = _post("/api/regagent/alio/rule", {**rule, "q": str(query or "")[:300], "kw": str(query or "")[:40], "nos": nos,
-                                              "limit": max(1, min(int(limit or 12), 80))})
+                                              "limit": max(1, min(int(limit or 12), 80)), "appendix": 1 if appendix else 0})
     if not d.get("success"):
         return {"error": d.get("error") or "알리오 규정을 읽지 못했습니다.", "url": _alio_url(rule)}
     name = (d.get("file") or {}).get("fileName") or ""
@@ -536,11 +536,17 @@ def t_alio_get_regulation(id, query="", articles=None, limit=12):
                         for a in d.get("articles", [])],
            "url": d.get("url") or _alio_url(rule),
            "source": "알리오(공공기관 경영정보 공개시스템) 공시 현행본 — 인용할 때 기관명·규정명·조를 밝히세요."}
-    for k in ("warning", "excerpt"):
+    for k in ("warning", "excerpt", "appendix"):
         if d.get(k):
             out[k] = d[k]
     if d.get("missing"):
         out["missing"] = [_lbl(n) for n in d["missing"]]
+    if not appendix:                                     # 금액·기준이 별표에 있으면 다시 받게 알린다(조문만 보고 ‘금액 모름’으로 끝나지 않게)
+        cited = sorted({re.sub(r"\s+", " ", m) for a in out["articles"]
+                        for m in re.findall(r"별\s*표\s*\d+(?:\s*의\s*\d+)?", a.get("body", ""))})
+        if cited:
+            out["next"] = (f"조문이 {', '.join(cited[:6])}를 가리킵니다. 금액·기준표는 같은 id 에 appendix=true 를 주어 "
+                           "별표 원문을 받아 확인하세요.")
     return out
 
 
@@ -1073,11 +1079,14 @@ TOOLS = [
                                        "limit": {"type": "integer", "description": "최대 결과 수(기본 30)"}}, "required": ["keyword"]}),
     ("alio_get_regulation", "다른 기관 규정 읽기(알리오)", t_alio_get_regulation,
      "alio_search_regulations 결과의 id 로 그 기관 규정의 현행본(가장 최근 공시 파일)을 받아 조문을 준다. query(주제·질문)를 주면 관련 조문이 먼저 오고, articles 로 조를 고르면 그 조의 전문을 준다. "
-     "목차(toc)와 알리오 원문 링크(url)도 준다. 인용할 때는 기관명·규정명·조를 밝힌다.",
+     "목차(toc)와 알리오 원문 링크(url)도 준다. 금액표·기준표(별표)가 필요하면 appendix=true 로 별표·별지 글도 받는다(한/글·PDF 공시본 모두). "
+     "인용할 때는 기관명·규정명·조를 밝힌다.",
      {"type": "object", "properties": {"id": {"type": "string", "description": "alio_search_regulations 결과의 id"},
                                        "query": {"type": "string", "description": "관련 조문을 먼저 볼 주제·질문(예: 비행 승인, 숙박비 상한)"},
                                        "articles": {"type": "array", "items": _STR, "description": "전문을 읽을 조(예: [\"제5조\", \"7\"])"},
-                                       "limit": {"type": "integer", "description": "관련 순으로 보일 조문 수(기본 12, 최대 80)"}}, "required": ["id"]}),
+                                       "limit": {"type": "integer", "description": "관련 순으로 보일 조문 수(기본 12, 최대 80)"},
+                                       "appendix": {"type": "boolean", "description": "별표·별지(금액표·기준표·서식) 글도 받기(기본 false)"}},
+      "required": ["id"]}),
     ("alio_compare_values", "다른 기관 수치 비교(알리오)", t_alio_compare_values,
      "유관 기관 사규에서 같은 항목의 금액·일수 등을 뽑아 우리 기관 값과 견준다(예: 여비 규정의 일비 원, 복무 규정의 경조휴가 일). "
      "기관별 값·원문 문장·조와 최솟값·최댓값·중앙값을 준다. 개정안의 수치를 정할 근거로 쓰되, 원문 문장을 보고 같은 기준인지 확인한다.",

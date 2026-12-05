@@ -6,7 +6,7 @@ claude.ai·ChatGPT 의 커넥터, Claude Code(--transport http), VS Code·Cursor
   - 읽기 전용: 내규 원문은 읽기만 하고 파일을 쓰지 않는다. 문서 세트는 내려받기 링크(/api/mcp/doc/…)로 준다.
   - 환경변수
       MCP_HTTP=off            원격 MCP 를 끈다(기본 켜짐)
-      MCP_TOKEN=…             설정하면 Authorization: Bearer <값> 이 있어야 쓴다(사내 배포용). 내려받기 링크도 이 값으로 서명한다.
+      MCP_TOKEN=…             설정하면 Authorization: Bearer <값>(또는 X-MCP-Token 머리글·주소 뒤 ?token=<값>)이 있어야 쓴다(사내 배포용). 내려받기 링크도 이 값으로 서명한다.
       MCP_ALLOWED_ORIGINS=…   브라우저에서 직접 부를 때 허용할 출처(쉼표 구분). ALLOWED_ORIGINS(화면 CORS)·MCP_PUBLIC_URL 은 늘 허용
       MCP_PUBLIC_URL=…        링크에 쓸 공개 주소(프록시 뒤라 주소가 다르게 보일 때)
       MCP_PER_MIN=120         남용 방지: 같은 접속 주소(IP)에서 1분에 받는 호출 수(MCP 호출·문서 내려받기). 넘으면 429
@@ -83,7 +83,14 @@ def _auth_ok() -> bool:
         return True
     h = request.headers.get("Authorization", "")
     m = re.match(r"(?i)^bearer\s+(.+)$", h.strip())
-    return bool(m) and hmac.compare_digest(m.group(1).strip().encode(), tok.encode())
+    # 머리글을 못 넣는 AI 커넥터(claude.ai·ChatGPT)용: X-MCP-Token 머리글 또는 주소 뒤 ?token=
+    got = (m.group(1).strip() if m else "") or (request.headers.get("X-MCP-Token") or "").strip() \
+        or (request.args.get("token") or "").strip()
+    return bool(got) and hmac.compare_digest(got.encode("utf-8"), tok.encode("utf-8"))
+
+
+def _no_constant(c):
+    raise ValueError(f"JSON 이 아닌 값: {c}")
 
 
 def _cors(resp, origin):
@@ -202,7 +209,7 @@ def mcp_endpoint():
     if len(raw) > MAX_BODY:
         return _rpc_error(413, -32600, "요청이 너무 큽니다(1MB 이하).", origin)
     try:
-        msg = json.loads(raw.decode("utf-8"))
+        msg = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)   # NaN·Infinity 는 JSON 이 아니다
     except Exception:
         return _rpc_error(400, -32700, "Parse error", origin)
     # 판 머리글은 연결(initialize) 뒤의 요청에만 따진다 — 연결할 때는 본문의 protocolVersion 으로 판을 맞춘다.
@@ -293,11 +300,16 @@ def _guide_page():
     from html import escape as _h
     url = (_public_base() or request.host_url.rstrip("/")) + "/mcp"
     only = core.mcp_only()
-    title = "범용 규정 제·개정 에이전트 MCP" if only else "규정 제·개정 에이전트 MCP"
-    lead = ("어느 기관의 사규·내규·자치법규든, 알리오 공시 규정이나 원문만 있으면 개정문·신구조문대비표·개정문 검증·조문 점검·제출 문서를 만듭니다."
-            if only else "이 기관에 등록된 내규로 개정·제정·점검·건강검진을 하고, 다른 기관 사규도 원문·알리오로 다룹니다.")
-    tools = "".join(f"<li><code>{_h(t['name'])}</code> {_h(t['title'])}</li>" for t in core.tool_list())
-    ex = ("<li>한국○○공사 여비규정을 알리오에서 찾아 일비를 3만원으로 올리는 개정안 만들어 줘.</li>"
+    title = "내규똑똑 MCP"
+    lead = ("알리오에 공시된 공공기관 내규를 찾아 근거 조문과 함께 답하고, 개정문·신구조문대비표·개정문 검증·조문 점검·제출 문서를 만듭니다. "
+            "우리 기관만 쓰려면 주소 뒤에 /기관코드 를 붙입니다(예: /mcp/C0046).")
+    import sys as _sys
+    _nm = _sys.modules.get("naegyu_mcp")                 # 같은 배포의 내규 조회 도구(합친 MCP) — 따로 띄운 에이전트면 없다
+    _all = [t for t in getattr(_nm, "TOOLS", [])] + [t for t in core.tool_list()
+                                                     if t["name"] not in {x["name"] for x in getattr(_nm, "TOOLS", [])}]
+    tools = "".join(f"<li><code>{_h(t['name'])}</code> {_h(t['title'])}</li>" for t in _all)
+    ex = ("<li>한국마사회 여비규정에서 국내 출장 일비·식비 알려 줘.</li>"
+          "<li>한국○○공사 여비규정을 알리오에서 찾아 일비를 3만원으로 올리는 개정안 만들어 줘.</li>"
           "<li>(규정 원문을 붙여 넣고) 이 규정 형식 점검해 줘. 우리는 ○○재단이고 기관장은 이사장이야.</li>"
           + ("<li>공공기관들의 경조휴가 일수를 비교해 줘.</li>" if only else "<li>유관 기관들의 경조휴가 일수를 비교해 줘.</li>"))
     html = f"""<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -317,20 +329,20 @@ ol,ul{{margin:0;padding-left:20px}} .chip{{font-size:12px;font-weight:600;color:
 <p class="mu">이 주소는 AI 도우미에 넣는 주소입니다. 브라우저로 여는 화면이 아닙니다.</p></section>
 <section><h2>claude.ai 에 등록 <span class="chip">웹·데스크톱·모바일</span></h2><ol>
 <li><b>설정 → 커넥터</b>에서 <b>사용자 지정 커넥터 추가</b>를 누릅니다.</li>
-<li>이름(예: 규정 제·개정 에이전트)과 위 주소를 넣습니다. 고급 설정(인증)은 비워 둡니다.</li>
+<li>이름 <b>내규똑똑</b>과 위 주소를 넣습니다. 고급 설정(인증)은 비워 둡니다.</li>
 <li><b>추가</b>를 누릅니다.</li>
 <li>새 대화의 입력창 <b>도구 메뉴</b>에서 이 커넥터를 켭니다.</li></ol>
 <p class="mu">팀·기업 요금제에서는 조직 관리자가 먼저 추가해야 구성원이 켤 수 있습니다.</p></section>
 <section><h2>ChatGPT 에 등록</h2><ol>
 <li><b>설정 → 앱·커넥터 → 고급 설정</b>에서 <b>개발자 모드</b>를 켭니다.</li>
 <li>앱·커넥터 화면에서 <b>만들기</b>를 누릅니다.</li>
-<li>이름과 위 주소를 넣고, 인증은 <b>없음</b>으로 둡니다.</li>
+<li>이름 <b>내규똑똑</b>과 위 주소를 넣고, 인증은 <b>없음</b>으로 둡니다.</li>
 <li>새 대화의 <b>＋ 메뉴 → 개발자 모드</b>에서 이 커넥터를 고릅니다.</li></ol></section>
 <section><h2>그 밖의 도우미</h2><ul>
 <li><b>Claude Code</b>: <code>claude mcp add --transport http reg-agent {_h(url)}</code></li>
 <li><b>VS Code · Cursor</b>(<code>.vscode/mcp.json</code>): <code>{{ "servers": {{ "reg-agent": {{ "type": "http", "url": "{_h(url)}" }} }} }}</code></li></ul></section>
 <section><h2>이렇게 물어보세요</h2><ul>{ex}</ul></section>
-<section><h2>도구 {len(core.tool_list())}개</h2><ul>{tools}</ul>
+<section><h2>도구 {len(_all)}개</h2><ul>{tools}</ul>
 <p class="mu">개정문·대비표·검증·점검·문서는 이 서버의 규칙 엔진이 만듭니다. 받은 원문과 결과는 서버에 저장하지 않습니다.</p></section>
 <section><h2>잘 안 될 때</h2><ul>
 <li><b>대화에서 도구를 안 씀</b>: 도구 메뉴(ChatGPT는 개발자 모드)에서 커넥터가 켜져 있는지 보고, 새 대화에서 다시 요청합니다.</li>

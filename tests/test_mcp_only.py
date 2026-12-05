@@ -58,7 +58,7 @@ def test_mcp_only_offers_generic_tools_without_our_org():
     assert "한국농업기술진흥원" not in json.dumps(cfg, ensure_ascii=False)
     assert d["ping"]["mcp_only"] is True and d["upload"] == 404
     code, mime, html = d["guide"]
-    assert code == 200 and mime == "text/html" and "범용 규정 제·개정 에이전트 MCP" in html and "/mcp</code>" in html
+    assert code == 200 and mime == "text/html" and "내규똑똑 MCP" in html and "/mcp</code>" in html
     assert "<code>run_agent</code>" not in html and "<code>amend_regulation</code>" in html
     assert d["get_json"] == 405                                     # MCP 클라이언트의 GET 은 그대로 405
 
@@ -72,5 +72,5 @@ def test_mcp_only_amend_pasted_text():
 def test_default_mode_guide_page(client):
     g = client.get("/mcp", headers={"Accept": "text/html"})
     html = g.get_data(as_text=True)
-    assert g.status_code == 200 and "규정 제·개정 에이전트 MCP" in html and "<code>run_agent</code>" in html
+    assert g.status_code == 200 and "내규똑똑 MCP" in html and "<code>run_agent</code>" in html
     assert client.get("/api/ping").get_json()["mcp_only"] is False

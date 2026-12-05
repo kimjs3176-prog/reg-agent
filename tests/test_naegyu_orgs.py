@@ -155,7 +155,8 @@ def test_agent_uses_selected_org(ng, fake_alio, monkeypatch):
     rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     t0 = {t["name"] for t in ng.app.test_client().post("/mcp", json=rpc).get_json()["result"]["tools"]}
     t1 = {t["name"] for t in ng.app.test_client().post(f"/mcp?org={OID}", json=rpc).get_json()["result"]["tools"]}
-    assert "search_regulations" not in t0 and "search_regulations" in t1     # 기관을 주면 등록 내규 도구까지
+    assert "health_check" not in t0 and "health_check" in t1                  # 기관을 주면 등록 내규 제·개정 도구까지
+    assert {"search_regulations", "find_org"} <= t0                          # 조회 도구는 늘(agency 로 기관을 정한다)
 
     # 준비 안 된 기관이면 화면이 준비를 돌리게 409
     c2 = ng.app.test_client()
@@ -183,7 +184,7 @@ def test_regs_mcp_links_carry_org(ng, fake_alio):
     c = ng.app.test_client()
     c.set_cookie(key="ng_org", value=OID)
     _prep(c)
-    r = ng.app.test_client().post(f"/regs/mcp?org={OID}", data=_j.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    r = ng.app.test_client().post(f"/mcp?org={OID}", data=_j.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                   "params": {"name": "get_article", "arguments": {"regulation": "보수규정", "article": "1"}}}),
                                   content_type="application/json", headers={"Accept": "application/json, text/event-stream"})
     txt = "".join(x.get("text", "") for x in r.get_json()["result"]["content"])
