@@ -5474,32 +5474,77 @@ function _apxIdxToggle(btn){
 // 본문 앞의 제·개정 이력 줄('전부개정 2012. 6. 26. 규정 제350호', '개정 2013. 4. 24. …')을 한 줄 요약 + 연도 띠로 묶고,
 // 누르면 표(구분·일자·번호·비고)로 펼친다 — 15줄 넘는 이력이 첫 화면을 다 차지하지 않게. 3줄 이상 이어질 때만.
 const _REVH_RE=/^\s*[\[<〔【]?\s*((?:\(\s*타\s*\)\s*)?(?:제정|전부\s*개정|일부\s*개정|타\s*(?:법|규정)\s*개정|개정|폐지|신설))\s*[\]>〕】]?\s*[|│]?\s*(\d{4})\s*[.\-]\s*(\d{1,2})\s*[.\-]\s*(\d{1,2})\s*\.?\s*(.*)$/;
+// Mixed date/number runs, including tables containing a single date.
+function _revHistRows(text){
+  const t=String(text||'').replace(/[|│]/g,' ').replace(/\s+/g,' ').trim();
+  const kind=String.raw`(?:전\s*(?:문|부)\s*개\s*정|일\s*부\s*개\s*정|타\s*(?:법|규정)\s*개\s*정|제\s*정|개\s*정|폐\s*지|신\s*설)`;
+  const re=new RegExp('('+kind+')?\\s*(\\d{4})\\s*[.\\-]\\s*(\\d{1,2})\\s*[.\\-]\\s*(\\d{1,2})\\s*\\.?','g');
+  const ms=[...t.matchAll(re)];
+  if(!ms.length || t.slice(0,ms[0].index).trim()) return null;
+  const rows=[];
+  for(let i=0;i<ms.length;i++){
+    const m=ms[i], y=+m[2], mo=+m[3], d=+m[4];
+    const dt=new Date(Date.UTC(y,mo-1,d));
+    if(y<1900 || y>2100 || dt.getUTCFullYear()!==y || dt.getUTCMonth()!==mo-1 || dt.getUTCDate()!==d) return null;
+    const rest=t.slice(m.index+m[0].length, i+1<ms.length?ms[i+1].index:t.length).trim();
+    // Accept only date/number metadata; leave prose, article references and ambiguous notes untouched.
+    const nm=rest.match(/^(?:(?:규정|내규|규칙|세칙|훈령|예규|지침)\s*)?제\s*\d+(?:-\d+)*\s*호$/);
+    if(rest && !nm) return null;
+    rows.push({kind:m[1]?m[1].replace(/\s+/g,''):'미표기',y,date:y+'.'+mo+'.'+d+'.',no:nm?nm[0]:'',note:'',stamp:dt.getTime()});
+  }
+  return rows;
+}
 function _compactRevHist(host){
   const box=host && (host.classList&&host.classList.contains('rulefmt') ? host : host.querySelector('.rulefmt'));
   if(!box || box.querySelector('.rv-hist')) return;
   const line=x=>(x.textContent||'').replace(/\s+/g,' ').trim();
   let run=[], best=null, tbl=null;
+  // Keep the existing strict parser as the first choice for rich notes and tables.
   for(const el of [...box.children]){
-    if(el.classList.contains('rf-art')) break;                    // 첫 조문까지만 본다
-    if(el.classList.contains('rf-tablewrap') && !best && run.length<3){   // '제정 | 2011. 06. 01. | 내규 | 제071호' 표
+    if(el.classList.contains('rf-art')) break;
+    if(el.classList.contains('rf-tablewrap') && !best && run.length<3){
       const trs=[...el.querySelectorAll('tr')].map(tr=>[...tr.children].map(line).join(' | '));
       const ms=trs.map(t=>t.match(_REVH_RE));
-      if(ms.length>=3 && ms.every(Boolean)){ tbl=el; best=ms.map(m=>[null,m]); break; }
+      if(ms.length>=3 && ms.every(Boolean) && ms.every(m=>!/\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}/.test(m[5]))){ tbl=el; best=ms.map(m=>[null,m]); break; }
     }
     const m=el.classList.contains('rf-p') && line(el).match(_REVH_RE);
-    if(m){ run.push([el,m]); continue; }
+    if(m && !/\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}/.test(m[5])){ run.push([el,m]); continue; }
     if(run.length>=3 && !best) best=run;
     run=[];
   }
   if(!best && run.length>=3) best=run;
-  if(!best) return;
-  const rows=best.map(([el,m])=>{
-    const kind=m[1].replace(/\s+/g,''), date=`${m[2]}.${+m[3]}.${+m[4]}.`;
-    let rest=(m[5]||'').replace(/\s*[|│]\s*/g,' ').trim(); const nm=rest.match(/(?:[가-힣]{1,6}\s*)?제\s*\d+(?:-\d+)*\s*호/);
-    const no=nm?nm[0].replace(/\s+(?=제)/,' '):'';
-    const note=(nm?rest.replace(nm[0],''):rest).replace(/^[\s(（]+|[\s)）]+$/g,'').trim();
-    return {kind, y:+m[2], date, no, note};
-  });
+  let rows, mixedNodes=null;
+  if(best){
+    rows=best.map(([el,m])=>{
+      const kind=m[1].replace(/\s+/g,''), date=m[2]+'.'+(+m[3])+'.'+(+m[4])+'.';
+      let rest=(m[5]||'').replace(/\s*[|│]\s*/g,' ').trim(); const nm=rest.match(/(?:[가-힣]{1,6}\s*)?제\s*\d+(?:-\d+)*\s*호/);
+      const no=nm?nm[0].replace(/\s+(?=제)/,' '):'';
+      const note=(nm?rest.replace(nm[0],''):rest).replace(/^[\s(（]+|[\s)）]+$/g,'').trim();
+      return {kind,y:+m[2],date,no,note,stamp:Date.UTC(+m[2],+m[3]-1,+m[4])};
+    });
+  } else {
+    // Join consecutive metadata blocks, never crossing the first article.
+    let nodes=[], texts=[];
+    const flush=()=>{
+      if(!nodes.length) return;
+      const parsed=_revHistRows(texts.join(' '));
+      if(parsed && parsed.length>=3 && parsed.filter(r=>r.no).length>=2 && (!rows || parsed.length>rows.length)){
+        rows=parsed; mixedNodes=nodes.slice();
+      }
+      nodes=[]; texts=[];
+    };
+    for(const el of [...box.children]){
+      if(el.classList.contains('rf-art') || /^(?:제\s*\d+\s*(?:장|절|조)|부\s*칙)(?:\s|$|\()/ .test(line(el))) break;
+      if(!el.classList.contains('rf-p') && !el.classList.contains('rf-tablewrap')){ flush(); continue; }
+      const t=line(el);
+      if(!t || !/^(?:\d{4}\s*[.-]|(?:전\s*(?:문|부)\s*|일\s*부\s*|타\s*(?:법|규정)\s*)?개\s*정|제\s*정|(?:규정|내규|규칙|세칙|훈령|예규|지침)?\s*제\s*\d+\s*호)/.test(t)){ flush(); continue; }
+      if(el.querySelector('a,button,input,img,iframe')){ flush(); continue; }
+      nodes.push(el); texts.push(t);
+    }
+    flush();
+  }
+  if(!rows) return;
+  rows.sort((a,b)=>a.stamp-b.stamp);
   const first=rows[0], last=rows[rows.length-1];
   const cnt={}; rows.forEach(r=>cnt[r.y]=(cnt[r.y]||0)+1);
   const y0=Math.min(...rows.map(r=>r.y)), y1=Math.max(...rows.map(r=>r.y));
@@ -5513,7 +5558,12 @@ function _compactRevHist(host){
     `<table class="rv-tbl" id="${id}" hidden><thead><tr><th>일자</th><th>구분</th><th>번호</th><th>비고</th></tr></thead><tbody>`+
       rows.slice().reverse().map(r=>`<tr><td>${escHtml(r.date)}</td><td>${escHtml(r.kind)}</td><td>${escHtml(r.no)}</td><td>${escHtml(r.note)}</td></tr>`).join('')+
     `</tbody></table>`;
-  if(tbl){ tbl.before(wrap); tbl.remove(); }
+  if(mixedNodes){
+    // Retain original DOM verbatim in a native disclosure, including ambiguous source numbering.
+    const details=document.createElement('details'); const summary=document.createElement('summary');
+    summary.textContent='연혁 원문 보기'; details.append(summary);
+    mixedNodes[0].before(wrap); wrap.append(details); mixedNodes.forEach(el=>details.append(el));
+  } else if(tbl){ tbl.before(wrap); tbl.remove(); }
   else { best[0][0].before(wrap); best.forEach(([el])=>el.remove()); }
 }
 function _wsHideDupTitle(host, name){
