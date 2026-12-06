@@ -59,7 +59,7 @@ def test_gc_drops_item_keys_and_old_pack_parts(kv):
 
 def test_ttls_shorter_and_prev_text_short(kv):
     _, O, _, _ = kv
-    assert O.KV_TTL <= 14 * 86400 and O.PREV_TTL <= 7 * 86400 and O.LIST_KEEP == O.KV_TTL
+    assert O.KV_TTL <= 3 * 86400 and O.PREV_TTL <= 2 * 86400 and O.LIST_KEEP == O.KV_TTL   # KV 는 중계 — 오래 두는 곳은 브라우저
 
 
 def test_drop_items_only_after_pack_meta_written(kv, monkeypatch):
@@ -101,6 +101,23 @@ def test_full_kv_evicts_least_recently_used_orgs(kv, monkeypatch):
     monkeypatch.setitem(O._room_state, "at", 0.0)              # 공간 문제가 아닌 오류로는 남의 데이터를 지우지 않는다
     assert not O._kv_make_room(N, "C0004", RuntimeError("ERR wrong number of arguments"))
     assert "ng:C0002:list" in store
+
+
+def test_kv_keeps_at_most_max_orgs(kv, monkeypatch):
+    """KV 는 중계만 — 기관 수 상한을 넘으면 가득 차기 전에 오래 안 쓴 기관부터 비운다."""
+    N, O, store, ttl = kv
+    base = N._redis
+    monkeypatch.setattr(N, "_redis", lambda cmds: [ttl.get(c[1], -1) if c[0] == "TTL" else base([c])[0] for c in cmds])
+    monkeypatch.setattr(O, "KV_MAX_ORGS", 3)
+    for i, oid in enumerate(("C0001", "C0002", "C0003", "C0004")):
+        for k in ("list", "pack", "pack:aaaaaaaaaaaa:0"):
+            store[f"ng:{oid}:{k}"] = "x"
+        ttl[f"ng:{oid}:list"] = 1000 * (i + 1)               # C0001 이 가장 오래 안 씀
+    store["st:pv:total"] = "5"
+    assert O._kv_cap_orgs(N, "C0005") == 2                   # 4곳 + 새 기관 = 5 → 3곳으로
+    assert not any(k.startswith(("ng:C0001:", "ng:C0002:")) for k in store)
+    assert "ng:C0003:list" in store and "ng:C0004:pack" in store and "st:pv:total" in store
+    assert O._kv_cap_orgs(N, "C0004") == 0                   # 이미 있는 기관은 늘지 않는다
 
 
 def test_org_file_warms_or_says_loading(kv, monkeypatch):

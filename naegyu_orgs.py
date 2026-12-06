@@ -39,8 +39,11 @@ from flask import Response, g, jsonify, request
 ORG_ROOT = os.environ.get("NAEGYU_ORG_DIR") or os.path.join(tempfile.gettempdir(), "naegyu-orgs")
 COOKIE = "ng_org"
 _ID_RE = re.compile(r"^[A-Z]\d{3,6}$")
-KV_TTL = float(os.environ.get("NAEGYU_KV_DAYS", "14")) * 86400   # KV 에 기관 변환본을 두는 기간 — 쓰는 기관은 warm 때마다 늘린다(안 쓰는 기관만 사라짐)
-PREV_TTL = 7 * 86400                    # 이전 판 본문(비교용) — 다시 받을 수 있어 짧게
+# KV 는 '중계'만 — 오래 두는 곳은 사용자 브라우저(IndexedDB, _pcSave)다. 서버끼리 잠깐 나눠 쓰고, 안 쓰면 곧 사라진다.
+# 브라우저에 둔 기관은 서버가 비어 있으면 브라우저가 올려 채운다(/api/org/seed) — ALIO 에서 다시 받지 않는다.
+KV_TTL = float(os.environ.get("NAEGYU_KV_DAYS", "3")) * 86400    # KV 에 기관 변환본을 두는 기간 — 쓰는 기관은 warm 때마다 늘린다(안 쓰는 기관만 사라짐)
+KV_MAX_ORGS = int(os.environ.get("NAEGYU_KV_MAX_ORGS", "12"))     # KV 에 변환본을 두는 기관 수 상한 — 넘으면 오래 안 쓴 기관부터 비운다
+PREV_TTL = 2 * 86400                    # 이전 판 본문(비교용) — 다시 받을 수 있어 짧게
 LIST_KEEP = KV_TTL                      # KV 에 목록을 남겨 두는 기간(변환본과 같게) — 하루 지난 목록으로도 새 서버를 채우고 뒤에서 새로 받는다
 LIST_TTL = 24 * 3600                    # 기관 규정 목록(ALIO)을 다시 받는 주기 — KV 에 두어 서버끼리 같이 쓴다
 MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버에서 동시에 준비하는 기관 수(ALIO·서버 부담)
@@ -380,6 +383,27 @@ _room_lock = threading.Lock()
 _KV_FULL = re.compile(r"(?i)\boom\b|maxmemory|max\s*(?:db|data)?\s*size|data\s*size|capacity|storage|disk|memory")
 
 
+def _kv_orgs_by_use(N, keep: str) -> list:
+    """KV 에 목록이 있는 기관(keep 제외) — 오래 안 쓴 것(목록 키 남은 기간이 짧은 것)부터."""
+    lists = [k for k in _kv_scan(N, "ng:*:list") if k.count(":") == 2]
+    cand = [(k.split(":")[1], k) for k in lists]
+    cand = [(o, k) for o, k in cand if valid_id(o) == o and o != keep]
+    ttls = []
+    for i in range(0, len(cand), 200):
+        ttls += N._redis([["TTL", k] for _, k in cand[i:i + 200]])
+    num = lambda t: int(t) if isinstance(t, int) or str(t).lstrip("-").isdigit() else 0   # noqa: E731
+    return [o for (o, _), _t in sorted(zip(cand, ttls), key=lambda x: num(x[1]))]
+
+
+def _kv_evict(N, victims: list, why: str) -> int:
+    n = 0
+    for o in victims:
+        n += _kv_del(N, _kv_scan(N, f"ng:{o}:*"))
+    if victims:
+        print(f"[org] KV {why} — 오래 안 쓴 기관 {len(victims)}곳 비움({', '.join(victims[:8])}) · 키 {n}개", flush=True)
+    return n
+
+
 def _kv_make_room(N, keep: str, err=None, force: bool = False) -> bool:
     """오래 안 쓴 기관(keep 제외)의 KV 데이터를 지운다 → 지웠으면 True(부른 쪽이 쓰기를 한 번 더 한다).
     저장 공간이 찼다는 오류(OOM·maxmemory·db size 등)일 때만 — 다른 오류로 남의 데이터를 지우지 않는다."""
@@ -390,24 +414,30 @@ def _kv_make_room(N, keep: str, err=None, force: bool = False) -> bool:
             return False
         _room_state["at"] = time.time()
     try:
-        lists = [k for k in _kv_scan(N, "ng:*:list") if k.count(":") == 2]
-        oids = [k.split(":")[1] for k in lists]
-        cand = [(o, k) for o, k in zip(oids, lists) if valid_id(o) == o and o != keep]
-        if not cand:
+        order = _kv_orgs_by_use(N, keep)
+        if not order:
             return False
-        ttls = []
-        for i in range(0, len(cand), 200):
-            ttls += N._redis([["TTL", k] for _, k in cand[i:i + 200]])
-        order = sorted(zip(cand, ttls), key=lambda x: int(x[1] if isinstance(x[1], int) or str(x[1]).lstrip("-").isdigit() else 0))
-        victims = [o for (o, _), _t in order[:max(1, int(len(order) * ROOM_SHARE))]]
-        n = 0
-        for o in victims:
-            n += _kv_del(N, _kv_scan(N, f"ng:{o}:*"))
-        print(f"[org] KV 가득 참({str(err)[:80]}) — 오래 안 쓴 기관 {len(victims)}곳 비움({', '.join(victims[:8])}) · 키 {n}개", flush=True)
-        return n > 0
+        return _kv_evict(N, order[:max(1, int(len(order) * ROOM_SHARE))], f"가득 참({str(err)[:80]})") > 0
     except Exception as e:                               # noqa: BLE001
         print(f"[org] KV 비우기 실패: {type(e).__name__}")
         return False
+
+
+def _kv_cap_orgs(N, keep: str) -> int:
+    """KV 에 둔 기관이 KV_MAX_ORGS 를 넘으면 오래 안 쓴 기관부터 비운다(가득 차기 전에) → 비운 기관 수.
+    비운 기관도 그 기관을 쓰던 브라우저가 묶음을 올려 다시 채우고(/api/org/seed), 없으면 ALIO 에서 받는다."""
+    if KV_MAX_ORGS <= 0:
+        return 0
+    try:
+        order = _kv_orgs_by_use(N, keep)
+        over = len(order) + 1 - KV_MAX_ORGS
+        if over <= 0:
+            return 0
+        _kv_evict(N, order[:over], f"기관 수 상한({KV_MAX_ORGS}곳)")
+        return over
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] KV 기관 수 맞추기 실패: {type(e).__name__}")
+        return 0
 
 
 _STAGE: dict = {}                       # (기관, 규정 키) → 지금 단계 — 시간 안에 못 끝낸 파일이 어디서 막혔는지 실패 기록에 남긴다
@@ -452,6 +482,8 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
              "alio_prev": _prev_list(A, files, pick)}
+    if ext == ".pdf":
+        entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
 
@@ -590,6 +622,18 @@ def compare(N, oid: str, name: str, i) -> tuple:
     return {"success": True, "title": title, "versions": out, "source": "ALIO",
             "old": {"i": i, "revision": out[i]["revision"], "replaced_at": "", "text": old},
             "new": {"revision": m.get("revision", ""), "text": new}}, 200
+
+
+def _stale_pdf(item) -> bool:
+    """띄어쓰기를 되살리기 전에 뽑은 PDF 본문('경주마관계자의준수의무')이면 True — 원본에서 다시 뽑아야 고쳐진다
+    (글만으로는 낱말 사이를 알 수 없다). KV·묶음·브라우저에 둔 것을 쓰지 않고 ALIO 에서 한 번 다시 받는다."""
+    if not isinstance(item, dict):
+        return False
+    e = item.get("entry") or {}
+    if str(e.get("orig_ext") or "").lower() != ".pdf" or e.get("sp"):
+        return False
+    import hwp5
+    return hwp5._space_starved(item.get("text") or "")
 
 
 def _repair(item: dict) -> dict:
@@ -749,7 +793,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
 
         byk = {_key(r): r for r in todo}
         for k, item in _kv_get(N, oid, list(byk)).items():   # 다른 인스턴스가 만든 것
-            if isinstance(item, dict) and item.get("entry"):
+            if isinstance(item, dict) and item.get("entry") and not _stale_pdf(item):
                 keep(byk[k], {**item, "orig": b""}, False)
         got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         rest = [k for k in byk if k not in got]
@@ -757,7 +801,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             # 규정별 키는 묶음(pack)을 둔 뒤 지운다 — 일부만 받아 둔 이 서버는 묶음에서 채워야 ALIO 에서 다시 받지 않는다
             pk = _pack_load(N, oid, _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY))
             for k in rest:
-                if k in pk:
+                if k in pk and not _stale_pdf(pk[k]):
                     keep(byk[k], {**pk[k], "orig": b""}, False)
             got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         tm.mark("kv_items")
@@ -920,7 +964,7 @@ def seed(N, oid: str, items: list) -> dict:
                 rej += 1
                 continue
             k = o.get("key")
-            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have:
+            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have or _stale_pdf(o):
                 skip += 1                                # 예전 형식·다른 기관·개정돼 바뀐 규정·이미 있는 것
                 continue
             title = str((o.get("entry") or {}).get("title") or "")
@@ -1073,6 +1117,8 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
         meta = {**meta, "v": PACK_V, "base": base, "n": n, "at": time.time()}
         if _kv_put(N, oid, PACK_KEY, meta):              # 목차까지 썼을 때만 — 묶음에 다 들었으니 규정별 키는 지운다(두 벌 두지 않게)
             _drop_items(N, oid, meta)
+            if not isinstance(prev, dict) or not prev.get("base"):
+                _kv_cap_orgs(N, oid)                     # 새로 들어온 기관 — 기관 수 상한을 넘으면 오래 안 쓴 기관을 비운다
         if isinstance(prev, dict) and isinstance(prev.get("base"), str) and prev.get("base") != base \
                 and prev["base"].startswith(PACK_KEY + ":"):
             try:                                         # 예전 묶음 조각 — 지금 읽는 중인 서버는 지문이 안 맞아 규정별 키로 넘어간다
@@ -1267,14 +1313,15 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     with cf.ThreadPoolExecutor(max_workers=2) as ex:     # 묶음 조각과 검색 색인 조각을 한꺼번에(왕복 한 번)
         f_pack = ex.submit(_pack_load, N, oid, head.get(PACK_KEY))
         f_der = ex.submit(_kv_get_parts, N, oid, DERIVED_KEY, head.get(DERIVED_KEY), DERIVED_MAX_PARTS)
-        got = {k: v for k, v in f_pack.result().items() if k in cur}
+        got = {k: v for k, v in f_pack.result().items() if k in cur and not _stale_pdf(v)}
         der_raw = f_der.result()
     tm.mark("kv_pack")
     from_pack = set(got)
     miss = [k for k in cur if k not in got and k not in final]
     if miss:                                             # 묶음에 없는 것만 규정별 키에서
         for k, item in _kv_get(N, oid, miss).items():
-            if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title"):
+            if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title") \
+                    and not _stale_pdf(item):
                 got[k] = item
         tm.mark("kv_items")
     done = all(k in got or k in final for k in cur)
