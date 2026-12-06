@@ -695,14 +695,24 @@ def html_drop_toc(html: str) -> str:
     return html[:m.start()] + html[j:]
 
 
+_HEAD_ONLY = re.compile(r"^\s*(?:제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（][^)）\n]{0,60}[)）]|제\s*\d+\s*[장절관편].{0,40}|부\s*칙.{0,20})\s*$")
+
+
+def toc_only(text: str) -> bool:
+    """조 제목('제1조(목적)')만 늘어서고 본문 줄이 거의 없으면 True — 제목 다음 줄에 본문이 오는 형식은 본문이 있다."""
+    lines = [ln for ln in (text or "").split("\n") if ln.strip()]
+    heads = sum(1 for ln in lines if re.match(r"^\s*제\s*\d+\s*조", ln) and _HEAD_ONLY.match(ln))
+    body = sum(1 for ln in lines if not _HEAD_ONLY.match(ln) and len(re.findall(r"[가-힣]", ln)) >= 12)
+    return heads >= 5 and body < heads * 0.3
+
+
 def src_warn(text: str) -> str:
     """원본 파일 자체 문제로 본문이 제대로 안 보일 때 화면에 띄울 알림 → '' 이면 문제 없음.
     (원본 문제는 고치려 들지 않고 알리기만 한다 — 스캔본·조 제목만 있는 파일·깨진 글자)"""
     t = (text or "").strip()
     if not t:
         return "원본 파일에서 본문을 읽지 못했습니다(스캔본 등). 원본 파일로 확인하세요."
-    heads = re.findall(r"(?m)^\s*제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（][^)）\n]{0,60}[)）](.*)$", t)
-    if len(heads) >= 5 and not any(h.strip() for h in heads):
+    if toc_only(t):
         return "원본 파일에 조문 제목만 있어 본문이 보이지 않습니다. 원본 파일로 확인하세요."
     body = re.sub(r"\s+", "", t)
     if len(body) >= 300 and len(re.findall(r"[가-힣]", body)) < len(body) * 0.2:
