@@ -314,3 +314,16 @@ def test_timeout_failure_records_stage():
         assert o._stage_note("C2", r) == ""
     finally:
         o._STAGE.clear()
+
+
+def test_hard_end_caps_whole_prepare(o, ng, monkeypatch):
+    """느린 파일이 있어도 hard_end 안에 돌려주고, 시간이 빠듯하면 색인·묶음 저장은 건너뛴다(Vercel 60초 초과 방지)."""
+    Fake(monkeypatch, o, n=3, plan={"2": [("slow", 30)]})
+    calls = []
+    monkeypatch.setattr(o, "pack_save", lambda *a, **k: calls.append("pack"))
+    t0 = time.time()
+    st = o.prepare(ng, OID, budget=36, hard_end=t0 + 10)
+    took = time.time() - t0
+    assert took < 4.5, took                                    # hard_end-8 에서 기다림을 멈춘다
+    assert st["ready"] == 2 and st["pending"] == 1
+    assert calls == []
