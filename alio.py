@@ -569,17 +569,29 @@ def pdf_join_lines(lines: list, mark: str = "") -> list:
 
 
 _CIRC = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
-_SC_ART = re.compile(r"^제 조(의)? ([^()]+?)\s?(\d+)(?:\s+(\d+))?\s*\(\s*[·ㆍ,]?\s*\)\s*(.*)$")
+_SC_ART = re.compile(r"^제 조(의)? ([^()]+?)\s?(\d+)(?:\s+(\d+))?\s*\(\s*([·ㆍ,]?\s*(?:[·ㆍ][^()]{1,15})?)\s*\)\s*(.*)$")
 _SC_ART2 = re.compile(r"^제 조\s?(\d+)(?:\s*의\s*(\d+))?\s*\(([^()]+)\)\s*(.*)$")          # “제 조4 (인증심사 신청 접수)”
 _SC_ART3 = re.compile(r"^제(\d+)조(?:의(\d+))? ([^()\s]+(?: [^()\s]+)*?)\s*\(\s*([^()]*?)\s*\)\s*(.*)$")  # “제6조 인증( 심사팀 구성)”
 _SC_CH = re.compile(r"^제 장 (.+?)\s*(\d+)$")
 
 
+_SC_MID_ART = re.compile(r"[ \t]*(제 조(?:의)? [^()\n「」｢｣]{1,25}?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*(?:[·ㆍ][^()\n]{1,15})?\s*\))")
+_SC_MID_CH = re.compile(r"(?<=\S)[ \t]*(?=제 장 \S[^\n]{0,30}?\d+(?:\n|제 조))")
+
+
+def _sc_split(text: str) -> str:
+    """줄 가운데 끼인 흐트러진 장·조 머리(“…한다 .②제 장 감사부서3제 조 감사부서 등11 ( ) 관장은”)를 제 줄로 뗀다."""
+    t = _SC_MID_CH.sub("\n", text or "")
+    return _SC_MID_ART.sub(lambda m: "\n" + m.group(1), t)
+
+
 def pdf_scrambled(text: str) -> bool:
-    """한/글에서 인쇄한 PDF 는 번호·괄호 글꼴이 줄 끝으로 밀려 “제 조 목적1 ( )”처럼 뽑힌다(제1조(목적))."""
-    bad = len(re.findall(r"^제 조(?:의)? [^()]+?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*\)", text or "", re.M))
-    good = len(re.findall(r"^제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\(", text or "", re.M))
-    return bad >= 2 and bad > good
+    """한/글에서 인쇄한 PDF 는 번호·괄호 글꼴이 줄 끝으로 밀려 “제 조 목적1 ( )”처럼 뽑힌다(제1조(목적)).
+    일부 조만 흐트러진 글도 있다(국립농업박물관 「감사규정」: 제1조·제4조·제6조… 만 — 제1조가 사라졌다)."""
+    t = _sc_split(text)
+    bad = len(re.findall(r"^제 조(?:의)? [^()]+?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*(?:[·ㆍ][^()]{1,15})?\s*\)", t, re.M))
+    good = len(re.findall(r"^제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\(", t, re.M))
+    return bad >= 3 or (bad >= 2 and bad > good)
 
 
 def pdf_unscramble(text: str) -> str:
@@ -587,7 +599,7 @@ def pdf_unscramble(text: str) -> str:
     if not pdf_scrambled(text):
         return text
     out = []
-    for ln in text.split("\n"):
+    for ln in _sc_split(text).split("\n"):
         lead = ""
         m = re.search(r"\s*([" + _CIRC + r"])$", ln)              # 줄 끝의 항 번호 → 줄 머리
         if m and not ln.lstrip().startswith(m.group(1)):
@@ -595,8 +607,9 @@ def pdf_unscramble(text: str) -> str:
         a = _SC_ART.match(ln)
         if a:
             br = f"의{a.group(4)}" if a.group(1) and a.group(4) else ""
-            rest = a.group(5).strip()
-            ln = f"제{a.group(3)}조{br}({a.group(2).strip()})" + (" " + lead if lead else "") + (" " + rest if rest else "")
+            rest = a.group(6).strip()
+            tail = re.sub(r"\s+", "", a.group(5) or "")      # “통보25 ( ㆍ조치)” → 통보ㆍ조치
+            ln = f"제{a.group(3)}조{br}({a.group(2).strip()}{tail if len(tail) > 1 else ''})" + (" " + lead if lead else "") + (" " + rest if rest else "")
             out.append(ln)
             continue
         a = _SC_ART2.match(ln) or _SC_ART3.match(ln)
