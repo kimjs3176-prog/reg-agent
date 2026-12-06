@@ -874,7 +874,7 @@ console.log("15) 뒤로가기 — 검색마다 주소(?q=)를 남기고, 같은 
     replaceState(st, t, u) { c15.calls.push(["replace", u]); this.state = st; c15.location.search = u.replace(/^[^?]*/, ""); } };
   c15.window = { history: c15.history };
   vm.createContext(c15);
-  vm.runInContext(["_orgStrip", "_locPath", "_histUrl", "_histSame", "_histPush", "_histWsPush", "_histWsClear"].map(extract).join("\n"), c15);
+  vm.runInContext(["_orgStrip", "_locPath", "_histUrl", "_histSame", "_histPush", "_histWsPush", "_histWsClear", "_histDoc"].map(extract).join("\n"), c15);
   const r15 = code => vm.runInContext(code, c15);
   check(r15(`_histUrl("여비규정 제5조","internal")`) === "/?q=" + encodeURIComponent("여비규정 제5조").replace(/%20/g, "+")
     && r15(`_histUrl("근로기준법","law")`).includes("mode=law") && r15(`_histUrl("","internal")`) === "/", "주소: ?q=검색어(내규 모드는 mode 생략, 법령은 mode=law), 검색어 없으면 첫 화면");

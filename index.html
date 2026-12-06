@@ -8,6 +8,8 @@
 /* 맨 앞 기관 번호를 모두 뗀다 — 기관을 바꾸다 번호가 겹친 주소(/C0035/C0075?q=…)도 한 번에 바로잡는다 */
 function _orgStrip(u){ return String(u).replace(/^(?:\/[A-Za-z]\d{3,6})+(?=[\/?#]|$)/,''); }
 function _locPath(){ return _orgStrip(location.pathname)||'/'; }
+/* 새로고침 전에 보던 규정 창(?doc=) — 화면 초기화가 주소를 고치기 전에 잡아 둔다 */
+try{ (function(){ var p=new URLSearchParams(location.search); if(p.get('doc')) window.__DOC_BOOT__={name:p.get('doc'), dt:p.get('dt')||''}; })(); }catch(e){}
 /* ?org=기관코드(MCP 결과 링크) — 다른 스크립트가 기관 없이 묻기(409 '먼저 기관을 고르세요') 전에 기관 주소(/기관코드/…)로 바로 옮긴다 */
 (function(){ try{ var u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();
   if(!/^[A-Z]\d{3,6}$/.test(q)) return;
@@ -10559,7 +10561,7 @@ async function wsOpen(name, docType, url, org, type, q){
   const pane={id,name,docType,url:url||'',org:org||'',type:type||'',loading:true,minimized:false,flex:1,
               error:'',arts:null,text:null,structured:null,abbrevMap:{},
               filter:(docType==='internal'&&q)?String(q).trim():''};   // 내규: 검색어를 필터에 넣어 자동 하이라이트
-  _wsPanes.push(pane);
+  _wsPanes.push(pane); _histDoc(pane);
   _wsEnterId=id;               // 오른쪽에서 미끄러져 들어오는 진입 애니메이션
   wsRenderShell();
   // 새 창이 첫 화면 밖(휴대폰은 검색창·랭킹 아래)이나 상단바 밑에 생기면 창 머리가 보이게 굴린다
@@ -11108,6 +11110,7 @@ function wsClose(id){
     const dk=document.getElementById('wsDock'); if(dk){ dk.innerHTML=''; dk.hidden=true; }
     wsBackToList({restore:true}); return;
   }
+  _histDoc(_wsPanes[_wsPanes.length-1]);
   wsRenderShell();
 }
 function wsCloseAll(){
@@ -12659,6 +12662,16 @@ function _histWsPush(){
 function _histWsClear(){
   if(_histRestoring) return;
   try{ const st=history.state; if(st && st.ws) history.replaceState({...st, ws:0}, '', location.pathname+location.search); }catch(e){}
+  _histDoc(null);
+}
+// 열린 규정 창을 주소(?doc=규정명[&dt=law])에 남긴다 — 새로고침해도 보던 규정이 다시 열리게
+function _histDoc(p){
+  if(_histRestoring || !window.history || !history.replaceState) return;
+  try{ const u=new URLSearchParams(location.search);
+    if(p && p.name){ u.set('doc', p.name); if(p.docType && p.docType!=='internal') u.set('dt', p.docType); else u.delete('dt'); }
+    else{ u.delete('doc'); u.delete('dt'); }
+    const qs=u.toString(), url=_locPath()+(qs?'?'+qs:'');
+    if(url!==_locPath()+location.search) history.replaceState(history.state, '', url); }catch(e){}
 }
 // 로고: 어디에 있든 첫 화면(내규 조회, 검색어·결과·열린 규정 창 없음)으로
 function goHomeMain(){
@@ -12695,6 +12708,11 @@ window.addEventListener('popstate', ev=>{
   }finally{ setTimeout(()=>{ _histRestoring=false; }, 0); }
 });
 
+// ?doc=규정명[&dt=law] — 새로고침 전에 열어 보던 규정 창을 다시 연다(기관 주소 /기관코드/… 는 그대로)
+try{ const _b=window.__DOC_BOOT__||{}, _d=String(_b.name||'').trim();
+  if(_d && !window.__ORG_REDIRECT__){ const _t=_b.dt==='law'?'law':'internal';
+    const _go=()=>{ const o=window.__ORG__||{}; if(o.require_pick && o.mode!=='org') return; wsOpen(_d, _t); };
+    if(document.readyState==='complete') setTimeout(_go,300); else window.addEventListener('load',()=>setTimeout(_go,300),{once:true}); } }catch(e){}
 // URL 쿼리로 진입한 검색 (?q=규정명&mode=internal|law) — 업로드 페이지·AI(MCP) 결과 링크에서 바로 열기
 // ?guide=mcp — 연결 주소(/mcp)를 브라우저로 열면 'AI에서 쓰기' 안내를 바로 연다
 try{ if(new URLSearchParams(location.search).get('guide')==='mcp') setTimeout(()=>openMcpGuide(),200); }catch(e){}
