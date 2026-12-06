@@ -317,7 +317,15 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
     if len(parts) > max_parts:
         return None
     t = str(int(ttl))
-    _pool_map(lambda iv: N._redis([["SET", f"ng:{oid}:{base}:{iv[0]}", iv[1], "EX", t]]), list(enumerate(parts)))
+
+    def put():
+        _pool_map(lambda iv: N._redis([["SET", f"ng:{oid}:{base}:{iv[0]}", iv[1], "EX", t]]), list(enumerate(parts)))
+    try:
+        put()
+    except RuntimeError as e:                            # KV 가 쓰기를 거절(가득 참 등) — 오래 안 쓴 기관을 비우고 한 번 더
+        if not _kv_make_room(N, oid, e):
+            raise
+        put()
     return {"parts": len(parts), "sha": hashlib.sha256(raw).hexdigest()}
 
 
@@ -347,11 +355,59 @@ def _kv_put(N, oid: str, k: str, item: dict, ttl: float = KV_TTL) -> bool:
     try:
         v = base64.b64encode(zlib.compress(json.dumps(item, ensure_ascii=False).encode("utf-8"), 6)).decode()
         if len(v) <= KV_MAX:
-            N._redis([["SET", f"ng:{oid}:{k}", v, "EX", str(int(ttl))]])
+            cmd = [["SET", f"ng:{oid}:{k}", v, "EX", str(int(ttl))]]
+            try:
+                N._redis(cmd)
+            except RuntimeError as e:                    # KV 가 쓰기를 거절(가득 참 등) — 오래 안 쓴 기관을 비우고 한 번 더
+                if not _kv_make_room(N, oid, e):
+                    raise
+                N._redis(cmd)
             return True
     except Exception as e:
-        print(f"[org] KV 쓰기 실패: {type(e).__name__}")
+        print(f"[org] KV 쓰기 실패: {type(e).__name__}: {str(e)[:120]}")
     return False
+
+
+# ── KV 가 가득 차 쓰기를 거절할 때 — 가장 오래 안 쓴 기관 데이터를 지운다(LRU) ──────────────────────────
+#  쓰는 기관은 불러올 때마다 보관 기간(EXPIRE)을 KV_TTL 로 늘리므로(_kv_touch), 목록 키(ng:<기관>:list)의
+#  남은 기간이 짧을수록 오래 안 쓴 기관이다. 가득 차면 쓰기(SET)는 막혀도 지우기(DEL)는 된다.
+#  운영(2026-12-05~): Upstash 가 가득 차 모든 쓰기가 실패 — 서버마다 기관 내규를 ALIO 에서 다시 받고,
+#  다른 서버에 불러 둔 별지·원문은 '없는 파일입니다'가 되었다.
+ROOM_EVERY = 300                         # 한 서버에서 비우기는 이 간격(초)에 한 번까지
+ROOM_SHARE = 0.25                        # 한 번에 비우는 기관 비율(오래 안 쓴 것부터)
+_room_state = {"at": 0.0}
+_room_lock = threading.Lock()
+_KV_FULL = re.compile(r"(?i)\boom\b|maxmemory|max\s*(?:db|data)?\s*size|data\s*size|capacity|storage|disk|memory")
+
+
+def _kv_make_room(N, keep: str, err=None, force: bool = False) -> bool:
+    """오래 안 쓴 기관(keep 제외)의 KV 데이터를 지운다 → 지웠으면 True(부른 쪽이 쓰기를 한 번 더 한다).
+    저장 공간이 찼다는 오류(OOM·maxmemory·db size 등)일 때만 — 다른 오류로 남의 데이터를 지우지 않는다."""
+    if err is not None and not _KV_FULL.search(str(err)):
+        return False
+    with _room_lock:
+        if not force and time.time() - _room_state["at"] < ROOM_EVERY:
+            return False
+        _room_state["at"] = time.time()
+    try:
+        lists = [k for k in _kv_scan(N, "ng:*:list") if k.count(":") == 2]
+        oids = [k.split(":")[1] for k in lists]
+        cand = [(o, k) for o, k in zip(oids, lists) if valid_id(o) == o and o != keep]
+        if not cand:
+            return False
+        ttls = []
+        for i in range(0, len(cand), 200):
+            ttls += N._redis([["TTL", k] for _, k in cand[i:i + 200]])
+        order = sorted(zip(cand, ttls), key=lambda x: int(x[1] if isinstance(x[1], int) or str(x[1]).lstrip("-").isdigit() else 0))
+        victims = [o for (o, _), _t in order[:max(1, int(len(order) * ROOM_SHARE))]]
+        n = 0
+        for o in victims:
+            n += _kv_del(N, _kv_scan(N, f"ng:{o}:*"))
+        print(f"[org] KV 가득 참({str(err)[:80]}) — 오래 안 쓴 기관 {len(victims)}곳 비움({', '.join(victims[:8])}) · 키 {n}개", flush=True)
+        return n > 0
+    except Exception as e:                               # noqa: BLE001
+        print(f"[org] KV 비우기 실패: {type(e).__name__}")
+        return False
 
 
 _STAGE: dict = {}                       # (기관, 규정 키) → 지금 단계 — 시간 안에 못 끝낸 파일이 어디서 막혔는지 실패 기록에 남긴다
@@ -1798,14 +1854,18 @@ def register(app, N) -> None:
 
     @app.route("/api/org/kv-gc", methods=["POST"])
     def org_kv_gc():
-        """관리자: KV 중복(묶음이 있는 기관의 규정별 키·예전 묶음 조각)을 바로 지우고 사용량을 본다(X-Upload-Token)."""
+        """관리자: KV 중복(묶음이 있는 기관의 규정별 키·예전 묶음 조각)을 바로 지우고 사용량을 본다(X-Upload-Token).
+        ?room=1 이면 오래 안 쓴 기관 데이터(¼)도 지운다 — KV 가 가득 차 쓰기가 막혔을 때."""
         ok, msg = N._upload_authorized()
         if not ok:
             return jsonify({"success": False, "error": msg}), 403
         if not _kv_on(N):
             return jsonify({"success": False, "error": "KV(Upstash)가 연결돼 있지 않습니다."}), 400
         try:
+            freed = _kv_make_room(N, "", force=True) if request.args.get("room") == "1" else None   # 오래 안 쓴 기관 ¼ 비우기
             r = kv_gc(N, usage=request.args.get("usage") == "1")
+            if freed is not None:
+                r["room_freed"] = freed
         except Exception as e:                           # noqa: BLE001
             return jsonify({"success": False, "error": f"KV 정리 실패: {type(e).__name__}"}), 502
         _gc_state["at"] = time.time()
@@ -1974,7 +2034,23 @@ def register(app, N) -> None:
         oid = valid_id(oid)
         root = os.path.realpath(os.path.join(org_dir(oid), "regulations")) if oid else ""
         p = os.path.realpath(os.path.join(root, subpath)) if root else ""
-        if not root or not p.startswith(root + os.sep) or not os.path.isfile(p):
+        if not root or not p.startswith(root + os.sep):
+            return Response("없는 파일입니다.", status=404, mimetype="text/plain; charset=utf-8")
+        if not os.path.isfile(p) and not ready(oid):
+            # 이 서버(인스턴스)에 아직 그 기관 내규가 없다 — 다른 서버가 KV 에 둔 것으로 채워 본다.
+            # (화면의 별지·원문 링크가 그 기관을 불러 둔 적 없는 새 서버로 가면 '없는 파일입니다'가 떴다)
+            try:
+                warm(oid)
+            except Exception:                            # noqa: BLE001
+                pass
+            if not ready(oid):
+                return Response(
+                    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                    "<meta http-equiv=refresh content=6><title>불러오는 중</title>"
+                    "<p style='font:15px/1.7 system-ui,sans-serif;padding:20px'>이 기관 내규를 서버에 불러오는 중입니다. "
+                    "잠시 뒤 저절로 다시 엽니다.</p>", status=503, mimetype="text/html",
+                    headers={"Retry-After": "6", "Cache-Control": "no-store"})
+        if not os.path.isfile(p):
             return Response("없는 파일입니다.", status=404, mimetype="text/plain; charset=utf-8")
         from flask import send_file
         r = send_file(p)
