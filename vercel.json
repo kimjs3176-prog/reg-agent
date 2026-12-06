@@ -20,6 +20,13 @@
       "dest": "/api/index.py"
     },
     {
+      "src": "/assets/(.*)",
+      "dest": "/assets/$1?static=1",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      }
+    },
+    {
       "src": "/regulations/(.*)",
       "dest": "/regulations/$1",
       "headers": {

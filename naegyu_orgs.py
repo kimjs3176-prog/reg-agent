@@ -60,8 +60,8 @@ FAIL_V = 3                              # 변환기를 고치면 올린다 — �
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
 _SERVER_KEYS = ("REG_DIR", "REG_MANIFEST_PATH", "REG_URL_PREFIX", "_REG_MANIFEST", "_REG_FORMS_CACHE", "_REG_BODY_CACHE",
-                "_VEC_CACHE", "_VEC_BIN", "_VEC_META", "_INT_COMPACT_CNT", "_INTERNAL_LIST_CACHE", "_HIER_CACHE",
-                "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS")
+                "_REG_BODY_SIG", "_VEC_CACHE", "_VEC_BIN", "_VEC_META", "_INT_COMPACT_CNT", "_INTERNAL_LIST_CACHE",
+                "_HIER_CACHE", "_ASK_CHUNKS", "_ASK_DF", "_ANNEX_CACHE", "_QUERY_CORPUS")
 _CHUNK_KEYS = ("REG_DIR", "MANIFEST")
 _ATTACH_KEYS = ("REG_DIR", "_CACHE")
 

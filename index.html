@@ -8897,9 +8897,9 @@ function _statsStart(){
     if(d&&d.enabled===false){ _stEnabled=false; return; }
     _stEnabled=true; _stFootRefresh();
   });
-  // 접속 유지 신호(현재 접속자) — 화면을 보고 있을 때만 2분마다
+  // 접속 유지 신호(현재 접속자) — 화면을 보고 있을 때만 4분마다('현재 접속'은 5분 창이라 4분이면 충분)
   setInterval(()=>{ if(_stEnabled===false || document.visibilityState!=='visible') return;
-    _stPost('/api/stats/visit',{vid:_stVid()}); }, 120000);
+    _stPost('/api/stats/visit',{vid:_stVid()}); }, 240000);
 }
 const _stNum=n=>(Number(n)||0).toLocaleString('ko-KR');
 async function _stFootRefresh(){

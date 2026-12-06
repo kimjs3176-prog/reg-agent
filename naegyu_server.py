@@ -9,12 +9,18 @@ import concurrent.futures as _cf
 from collections import OrderedDict
 import xml.etree.ElementTree as ET
 # 신뢰할 수 없는 XML(업로드 파일·외부 법령 XML)의 엔티티 폭탄(billion laughs) 방어.
-# defusedxml 이 있으면 그 파서를 쓰고, 없으면 표준 파서로 폴백한다.
-try:
-    import defusedxml.ElementTree as _DET
-    def _xml_fromstring(s): return _DET.fromstring(s)
-except Exception:
-    def _xml_fromstring(s): return ET.fromstring(s)
+# defusedxml 이 있으면 그 파서를 쓴다 — 모듈 첫 로드(냉시 시작)에서 70ms 를 차지해 첫 사용 때 불러온다.
+_DEFUSED = {"fromstring": None}
+
+
+def _xml_fromstring(s):
+    if _DEFUSED["fromstring"] is None:
+        try:
+            import defusedxml.ElementTree as _DET
+            _DEFUSED["fromstring"] = _DET.fromstring
+        except Exception:
+            _DEFUSED["fromstring"] = ET.fromstring
+    return _DEFUSED["fromstring"](s)
 import urllib3
 from urllib.parse import quote
 from flask import Flask, request, jsonify, Response
@@ -917,30 +923,56 @@ def _page_org() -> dict:
     return {**ORG, "id": bid, "mode": "bundled"}
 
 
+# 화면 틀 파일(0.9MB)은 프로세스에 한 번만 읽고, 기관 설정이 같은 렌더 결과는 기억한다 —
+# 첫 화면 요청마다 파일 읽기·14군데 치환·sha256 을 다시 하던 것(약 17ms).
+_ORG_PAGE_FILE: dict = {}                                   # fname -> 파일 그대로(배포본, 실행 중 안 바뀜)
+_ORG_PAGE_RENDER: "OrderedDict[str, tuple]" = OrderedDict()  # 렌더 키 -> (본문, ETag)
+_ORG_PAGE_RENDER_MAX = 4                                    # 기관을 여러 개 오가도 5MB 안쪽(본문 1MB * 4)
+
+
 def _org_page(fname: str):
-    """index.html·upload.html 의 {{ORG_…}} 자리에 기관 설정을 넣어 준다(같은 틀로 어느 기관이든)."""
-    try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), fname), encoding="utf-8") as f:
-            html = f.read()
-    except FileNotFoundError:
-        return Response(f"<h1>{fname} not found</h1>", status=404)
+    """index.html·upload.html 의 {{ORG_…}} 자리에 기관 설정을 넣어 준다(같은 틀로 어느 기관이든).
+
+    화면 틀이 약 0.9MB 라, 요청마다 파일을 읽고 14군데를 치환하고 ETag 를 해시하면 CPU 를
+    17ms 넘게 쓴다(첫 화면 요청 한 번의 대부분). 배포본 파일은 실행 중 바뀌지 않으므로
+    파일 내용은 한 번만 읽고, 기관 설정이 같은 요청은 만들어 둔 본문과 ETag 를 그대로 쓴다.
+    """
+    html0 = _ORG_PAGE_FILE.get(fname)
+    if html0 is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), fname), encoding="utf-8") as f:
+                html0 = f.read()
+        except FileNotFoundError:
+            return Response(f"<h1>{fname} not found</h1>", status=404)
+        _ORG_PAGE_FILE[fname] = html0
     base = (os.environ.get("PUBLIC_BASE_URL") or request.host_url or "").rstrip("/")
     org = _page_org()
-    slug = re.sub(r"[^a-z0-9]+", "-", org["brand"].lower()).strip("-") or "org"
-    vals = {"ORG_NAME": org["name"], "ORG_SHORT": org["short"], "ORG_BRAND": org["brand"],
-            "ORG_HOME": org["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
-            "SECRETARY_URL": org["secretary_url"] or "#"}
-    for k, v in vals.items():
-        html = html.replace("{{" + k + "}}", _org_val(v))
     pub = {k: org[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
     pub = {k: ([_org_val(x) for x in v] if isinstance(v, list) else _org_val(v)) for k, v in pub.items()}
     pub.update({"id": _org_val(org.get("id", "")), "mode": org.get("mode", "bundled"),
                 "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key())})
-    boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
-    html = html.replace("</head>", boot + "\n</head>", 1)
-    # 화면 틀(약 0.9MB)은 기관이 같으면 매번 같다 — ETag 로 다시 받지 않게(바뀌면 새로 받는다)
-    import hashlib as _hl
-    etag = '"' + _hl.sha256(html.encode("utf-8")).hexdigest()[:20] + '"'
+    # 화면 본문은 (틀, 주소, 기관 설정)이 같으면 같다 — 그 키로 기억한다(기관 수만큼만, LRU)
+    key = (fname, base, json.dumps(pub, ensure_ascii=False, sort_keys=True))
+    hit = _ORG_PAGE_RENDER.get(key)
+    if hit is None:
+        html = html0
+        slug = re.sub(r"[^a-z0-9]+", "-", pub["brand"].lower()).strip("-") or "org"
+        vals = {"ORG_NAME": pub["name"], "ORG_SHORT": pub["short"], "ORG_BRAND": pub["brand"],
+                "ORG_HOME": pub["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
+                "SECRETARY_URL": pub["secretary_url"] or "#"}
+        for k, v in vals.items():
+            html = html.replace("{{" + k + "}}", _org_val(v))
+        boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
+        html = html.replace("</head>", boot + "\n</head>", 1)
+        # 화면 틀(약 0.9MB)은 기관이 같으면 매번 같다 — ETag 로 다시 받지 않게(바뀌면 새로 받는다)
+        import hashlib as _hl
+        etag = '"' + _hl.sha256(html.encode("utf-8")).hexdigest()[:20] + '"'
+        hit = (html, etag)
+        _ORG_PAGE_RENDER[key] = hit
+        _ORG_PAGE_RENDER.move_to_end(key)
+        while len(_ORG_PAGE_RENDER) > _ORG_PAGE_RENDER_MAX:
+            _ORG_PAGE_RENDER.popitem(last=False)
+    html, etag = hit
     if etag in (request.headers.get("If-None-Match") or ""):
         r = Response(status=304)
     else:
@@ -2746,6 +2778,7 @@ def _save_reg_manifest(man: list) -> None:
         json.dump(man, f, ensure_ascii=False, indent=1)
         f.write("\n")
     os.replace(tmp, REG_MANIFEST_PATH)
+    _REG_BODY_CACHE.clear()              # 규정 파일이 바뀌었을 수 있다 — 본문 캐시(검색 발췌)를 비운다
 
 
 _REG_QUOTE_RE = re.compile(r"[「」『』《》〈〉\"'“”‘’`]")
@@ -3506,33 +3539,58 @@ def _local_reg_search(query: str, limit: int = 20) -> list:
 # regulations/<slug>/index.html 은 123건 전체가 있으나(의미검색 인덱스의 원천),
 # 키워드 검색·전문 열람은 그동안 text.txt(업로드분)나 외부 MCP 에만 의존했다.
 # 아래 헬퍼로 번들 HTML 본문을 검색·열람에 활용해 MCP 하드의존을 없앤다.
-_REG_BODY_CACHE: dict = {}   # slug -> (mtime, 평문)
+#  slug -> (평문, 평문 소문자)
+#  검색 한 번(_catalog_reg_hits)이 규정 123건의 본문을 모두 훑는다 — 본문 읽기와 함께 소문자본을
+#  기억해 두지 않으면 요청마다 getmtime 246번과 123건 lower() 를 다시 했다(검색 1회 CPU 의 3/4).
+#  본문은 프로세스에 한 번만 읽으면 되고(냉시 시작 첫 검색 0.8초), 규정이 바뀌는 것은
+#  업로드·복원 뿐이다 — 그때 manifest(개정 표기·올린 시각)가 바뀌거나 _save_reg_manifest 가 비운다.
+_REG_BODY_CACHE: dict = {}
+_REG_BODY_SIG: dict = {"key": None}          # 본문을 읽었을 때의 manifest 지문
+
+
+def _reg_body_sync() -> None:
+    """manifest(규정 목록·개정 표기)가 바뀌었으면 본문 캐시를 비운다 — 요청마다 파일을 stat 하지 않는다."""
+    key = tuple((m.get("slug", ""), m.get("revision", ""), m.get("uploaded_at", ""))
+                for m in _load_reg_manifest())
+    if _REG_BODY_SIG.get("key") != key:
+        _REG_BODY_CACHE.clear()
+        _REG_BODY_SIG["key"] = key
+
+
+def _reg_body(slug: str) -> tuple:
+    """(규정 본문 평문, 그 소문자본). 업로드분 text.txt 우선, 없으면 번들 index.html 에서 추출."""
+    if not slug:
+        return "", ""
+    c = _REG_BODY_CACHE.get(slug)
+    if c is not None:
+        return c[0], c[1]
+    body = ""
+    try:
+        tp = os.path.join(REG_DIR, slug, "text.txt")                 # 업로드분(text.txt)
+        if os.path.exists(tp):
+            with open(tp, encoding="utf-8") as f:
+                body = f.read()
+    except Exception as e:
+        print(f"[reg-upload] 로컬 본문 읽기 실패({slug}): {e}")
+    if not body:
+        path = os.path.join(REG_DIR, slug, "index.html")
+        try:
+            import naegyu_chunks as reg_chunks                            # stdlib 만 사용(지연 임포트)
+            with open(path, encoding="utf-8", errors="replace") as f:
+                body = reg_chunks.html_to_text(f.read())
+        except FileNotFoundError:
+            body = ""
+        except Exception as e:
+            print(f"[reg] 본문 추출 실패({slug}): {e}")
+            body = ""
+    low = body.lower()
+    _REG_BODY_CACHE[slug] = (body, low)
+    return body, low
 
 
 def _reg_body_text(slug: str) -> str:
     """규정 본문 평문. 업로드분 text.txt 우선, 없으면 번들 index.html 에서 추출."""
-    if not slug:
-        return ""
-    t = _local_reg_text(slug)                       # 업로드분(text.txt)
-    if t:
-        return t
-    path = os.path.join(REG_DIR, slug, "index.html")
-    try:
-        mtime = os.path.getmtime(path)
-    except OSError:
-        return ""
-    cached = _REG_BODY_CACHE.get(slug)
-    if cached and cached[0] == mtime:
-        return cached[1]
-    try:
-        import naegyu_chunks as reg_chunks                            # stdlib 만 사용(지연 임포트)
-        with open(path, encoding="utf-8", errors="replace") as f:
-            body = reg_chunks.html_to_text(f.read())
-    except Exception as e:
-        print(f"[reg] 본문 추출 실패({slug}): {e}")
-        return ""
-    _REG_BODY_CACHE[slug] = (mtime, body)
-    return body
+    return _reg_body(slug)[0]
 
 
 # 조문 머리 '제72조(징계의 종류)' — 위치와 제목(괄호 안)
@@ -3597,6 +3655,7 @@ def _catalog_reg_hits(query: str, exclude_titles=None, limit: int = 12) -> list:
     qL = q.lower()
     exclude = exclude_titles or set()
     title_hits, body_hits = [], []
+    _reg_body_sync()
     for m in _load_reg_manifest():
         slug, title = m.get("slug", ""), m.get("title", "")
         if not slug or _norm_key(title) in exclude:
@@ -3604,10 +3663,10 @@ def _catalog_reg_hits(query: str, exclude_titles=None, limit: int = 12) -> list:
         name_match = qL in _norm_key(title) or qL in title.lower()
         if not name_match and len(body_hits) >= limit:
             continue                                # 본문 일치는 이미 충분 — 이름 일치만 더 찾는다
-        body = _reg_body_text(slug)
+        body, body_low = _reg_body(slug)            # 소문자본까지 함께 캐시(요청마다 123건 lower() 하지 않게)
         if not body:
             continue
-        if not name_match and qL not in body.lower():
+        if not name_match and qL not in body_low:
             continue
         # F07: 본문 매칭이면 검색어가 든 곳을 발췌해 검색어가 반드시 포함되게 한다.
         # (기존 body[:20000]은 매칭이 20,000자 밖일 때 검색어가 빠진 앞부분만 반환)
