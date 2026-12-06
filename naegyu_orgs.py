@@ -382,6 +382,8 @@ def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
     if not isinstance(meta, dict) or not 0 < n <= max_parts or not meta.get("sha"):
         return None
     stored_base = meta.get("base", base)
+    if not isinstance(meta.get("sha"), str) or not isinstance(stored_base, str):
+        return None
     if stored_base != base and not (base == DERIVED_KEY and stored_base == f"{base}:{meta['sha'][:24]}"):
         return None
     base = stored_base
@@ -1725,7 +1727,8 @@ def derived_precompute(oid: str) -> bool:
         if not meta:                                     # 너무 큰 기관은 KV 에 두지 않는다(파일만)
             return True
         meta["at"] = time.time()
-        _kv_put(N, oid, DERIVED_KEY, meta)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
+        # A fallback pointer must not outlive its short-lived parts.
+        _kv_put(N, oid, DERIVED_KEY, meta, ttl=900 if _r2() is not None and not meta.get("r2") else KV_TTL)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
         return True
     except Exception as e:                               # noqa: BLE001 — 못 해도 검색은 첫 요청 때 만든다
         print(f"[org] 검색 색인 미리 만들기 실패({oid}): {type(e).__name__}")
