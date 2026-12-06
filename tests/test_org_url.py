@@ -75,3 +75,11 @@ def test_picker_has_share_link_copy():
     assert "const link=(o.mode==='org'&&o.id)?location.origin+'/'+o.id:'';" in html
     assert 'onclick="_orgCopyLink(this)"' in html and "function _orgCopyLink(btn)" in html
     assert "_copyText(location.origin+'/'+o.id," in html
+
+
+def test_switching_org_keeps_one_prefix():
+    """A 기관을 쓰다 B 기관으로 바꾸면 주소가 /C0035/C0075?q=… 로 겹쳤다 — 기관 번호는 늘 하나."""
+    out = json.loads(_run_js("/C0035", "window.__ORG_PREFIX__='/C0075'; history.replaceState(null,'','/C0075?q=x'); "
+                                       "history.replaceState(null,'','/C0035/C0075/agent'); calls.push(_orgStrip('/C0035/C0075/law?q=1')); "
+                                       "window.__ORG_PREFIX__=''; history.replaceState(null,'','/C0035/C0075?q=x'); history.replaceState(null,'','/C0075');"))
+    assert out == ["/C0075?q=x", "/C0075/agent", "/law?q=1", "/?q=x", "/"]

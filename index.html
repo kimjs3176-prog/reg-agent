@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <script>/* 기관 주소: /C0046/… 처럼 맨 앞에 기관 번호가 붙으면 그 기관 화면 — 화면 안의 길(/agent·/law·/policy·?tool=)은 번호를 뗀 _locPath() 로 본다 */
 (function(){ var m=location.pathname.match(/^\/([A-Za-z]\d{3,6})(?=\/|$)/); window.__ORG_PREFIX__=m?'/'+m[1].toUpperCase():''; })();
-function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; return b && p.toUpperCase().indexOf(b)===0 ? (p.slice(b.length)||'/') : p; }
+/* 맨 앞 기관 번호를 모두 뗀다 — 기관을 바꾸다 번호가 겹친 주소(/C0035/C0075?q=…)도 한 번에 바로잡는다 */
+var _ORG_SEGS=/^(?:\/[A-Za-z]\d{3,6})+(?=[\/?#]|$)/;
+function _orgStrip(u){ return String(u).replace(_ORG_SEGS,''); }
+function _locPath(){ return _orgStrip(location.pathname)||'/'; }
 /* ?org=기관코드(MCP 결과 링크) — 다른 스크립트가 기관 없이 묻기(409 '먼저 기관을 고르세요') 전에 기관 주소(/기관코드/…)로 바로 옮긴다 */
 (function(){ try{ var u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();
   if(!/^[A-Z]\d{3,6}$/.test(q)) return;
@@ -15,7 +18,8 @@ function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; retur
 /* 화면이 주소를 바꿀 때(/agent·/?tool= 등)도 기관 번호를 앞에 붙인다 */
 (function(){ ['pushState','replaceState'].forEach(function(k){ var f=history[k]; if(!f) return;
   history[k]=function(st, t, url){ var b=window.__ORG_PREFIX__||'';
-    if(b && typeof url==='string' && url.charAt(0)==='/' && url.toUpperCase().indexOf(b+'/')!==0 && url.toUpperCase()!==b) url=b+(url==='/'?'':url);
+    if(typeof url==='string' && url.charAt(0)==='/' && url.charAt(1)!=='/'){ var r=_orgStrip(url);   // 붙어 있던 기관 번호(예전 기관 포함)를 떼고 지금 기관 하나만
+      url=b ? b+(r==='/'?'':r) : (r.charAt(0)==='/'?r:'/'+r); }
     return f.call(history, st, t, url); }; }); })();
 /* 같은 사이트 요청에 이 화면의 기관(X-Org)을 붙인다 — 기관 쿠키는 탭끼리 함께 쓰므로, 다른 탭에서 기관을 바꿔도
    이 화면은 자기 기관 내규로 묻는다('-' = 기관 없이 저장소 내규, 아직 고르지 않은 화면은 붙이지 않음) */
