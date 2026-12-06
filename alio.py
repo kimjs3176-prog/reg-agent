@@ -640,6 +640,61 @@ def pdf_drop_toc(text: str) -> str:
     return "\n".join(keep + [head[-1]]) + text[m.start():]
 
 
+_TOC_MARK = re.compile(r"^\s*목\s*차\s*$")
+_TOC_LINE = re.compile(r"^\s*(?:$|제\s*\d+\s*[장절관편](?:\s*의\s*\d+)?(?:\s+\S[^\n]{0,40})?\s*$"
+                       r"|제\s*\d+\s*조?(?:\s*의\s*\d+|\d+)?\s*(?:[(（][^)）\n]{0,60}[)）]|삭\s*제\s*(?:[(（<〈][^\n]{0,30})?)\s*$|부\s*칙\s*$|주무\s*부서\s*[:：].*$|☞.*$)")
+_TOC_ART_ONLY = re.compile(r"^\s*제\s*\d+\s*조")
+
+
+def drop_toc_block(text: str) -> str:
+    """맨 앞 '목 차' 아래 조 머리만 늘어선 목차('제1조(목적)', '제1장 총칙', '부칙', '주무부서 : …', '☞목록으로')를 뗀다.
+    한/글 공시본(운영: 우체국시설관리단 「여비지급 세칙」)은 목차 조 머리를 조문으로 잡아 화면이 목차만 보인다.
+    조 머리가 셋 이상 이어질 때만 목차로 본다."""
+    lines = (text or "").split("\n")
+    for i, ln in enumerate(lines[:60]):
+        if _TOC_MARK.match(ln):
+            break
+    else:
+        return text
+    j, arts = i + 1, 0
+    while j < len(lines) and _TOC_LINE.match(lines[j]):
+        arts += bool(_TOC_ART_ONLY.match(lines[j]))
+        j += 1
+    while j > i + 1 and re.match(r"^\s*(?:$|제\s*\d+\s*[장절관편])", lines[j - 1]):   # 본문 첫 장 머리는 남긴다
+        j -= 1
+    if arts < 3:
+        return text
+    return "\n".join(lines[:i] + lines[j:])
+
+
+def html_drop_toc(html: str) -> str:
+    """drop_toc_block 의 화면(html) 판 — '<p>목 차</p>' 뒤 조 머리만 있는 제목 줄들을 뗀다."""
+    m = re.search(r"<p>\s*목\s*차\s*</p>\s*", html or "")
+    if not m:
+        return html
+    blk = re.compile(r"(?:<p class=\"blank\"></p>|<h[234][^>]*>([^<]*)</h[234]>|<p>([^<]*)</p>)\s*")
+    j, arts, last_chap = m.end(), 0, None
+    while True:
+        b = blk.match(html, j)
+        if not b:
+            break
+        inner = b.group(1) if b.group(1) is not None else (b.group(2) or "")
+        inner = re.sub(r"&[a-z]+;|&#\d+;", " ", inner)
+        if not _TOC_LINE.match(inner):
+            break
+        arts += bool(_TOC_ART_ONLY.match(inner))
+        if re.match(r"^\s*제\s*\d+\s*[장절관편]", inner):
+            last_chap = last_chap if last_chap is not None else j
+        else:
+            last_chap = None
+        j = b.end()
+    if last_chap is not None:                            # 본문 첫 장 머리는 남긴다
+        j = last_chap
+    if arts < 3:
+        return html
+    return html[:m.start()] + html[j:]
+
+
 def pdf_drop_running_heads(text: str, title: str) -> str:
     """'611. 여비규정' 같은 번호 붙은 규정의 PDF 쪽머리·쪽번호('여비규정611-4', '611-7')를 지운다.
     쪽머리가 문장 한가운데 끼어 '지여비규정611-7급한다'처럼 본문을 끊는다."""

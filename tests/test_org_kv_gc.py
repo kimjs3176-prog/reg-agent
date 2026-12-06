@@ -129,3 +129,15 @@ def test_org_file_warms_or_says_loading(kv, monkeypatch):
     r = N.app.test_client().get("/org-regs/C0028/기금운용본부_운영규정/form_1.html")
     assert calls == ["C0028"] and r.status_code == 503 and "불러오는 중" in r.get_data(as_text=True)
     assert N.app.test_client().get("/org-regs/C0028/../../etc/passwd").status_code == 404
+
+
+def test_org_file_fills_partial_instance(kv, monkeypatch):
+    """일부만 받아 둔 서버(ready 이지만 덜 끝남)에 그 규정 파일이 없으면 저장소에 있는 것으로 채워 본다
+    (운영: 우체국시설관리단 「여비지급 세칙」 원문이 '없는 파일입니다')."""
+    N, O, _, _ = kv
+    calls = []
+    monkeypatch.setattr(O, "ready", lambda oid: True)
+    monkeypatch.setattr(O, "status", lambda oid: {"done": False})
+    monkeypatch.setattr(O, "prepare", lambda N_, oid, budget=0, lock_wait=0: calls.append((oid, budget)))
+    r = N.app.test_client().get("/org-regs/C0368/여비지급_세칙/index.html")
+    assert calls == [("C0368", 1.0)] and r.status_code == 503

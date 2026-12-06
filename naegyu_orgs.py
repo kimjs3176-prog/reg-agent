@@ -678,9 +678,12 @@ def _repair(item: dict) -> dict:
     fixed = A.pdf_unscramble(t) if A.pdf_scrambled(t) else t
     if str(e.get("orig_ext") or "").lower() == ".pdf":   # PDF 공시본 — 맨 앞 목차·쪽머리('여비규정611-4')를 뗀다
         fixed = A.pdf_drop_running_heads(A.pdf_drop_toc(fixed), str(e.get("title") or ""))
+    fixed = A.drop_toc_block(fixed)                      # '목 차' 아래 조 머리만 늘어선 목차(한/글 공시본도)
     if fixed == t:
         return item
     html = item.get("html") or ""
+    if str(e.get("orig_ext") or "").lower() in (".hwpx", ".docx") and "<p>목" in html:
+        return {**item, "text": _nosur(fixed), "html": _nosur(A.html_drop_toc(html))}   # 표·서식이 있는 화면은 다시 만들지 않고 목차만 뗀다
     N = _mods.get("server")
     if N is not None:
         try:
@@ -2145,14 +2148,18 @@ def register(app, N) -> None:
         p = os.path.realpath(os.path.join(root, subpath)) if root else ""
         if not root or not p.startswith(root + os.sep):
             return Response("없는 파일입니다.", status=404, mimetype="text/plain; charset=utf-8")
-        if not os.path.isfile(p) and not ready(oid):
-            # 이 서버(인스턴스)에 아직 그 기관 내규가 없다 — 다른 서버가 KV 에 둔 것으로 채워 본다.
-            # (화면의 별지·원문 링크가 그 기관을 불러 둔 적 없는 새 서버로 가면 '없는 파일입니다'가 떴다)
+        if not os.path.isfile(p) and (not ready(oid) or not status(oid)["done"]):
+            # 이 서버(인스턴스)에 그 기관 내규가 없거나 일부만 있다 — 다른 서버가 KV·R2 에 둔 것으로 채워 본다.
+            # (화면의 별지·원문 링크가 그 기관을 불러 둔 적 없는 서버나, 일부만 받아 둔 서버로 가면 '없는 파일입니다'가 떴다 —
+            #  운영: 우체국시설관리단 「여비지급 세칙」 원문)
             try:
-                warm(oid)
+                if not ready(oid):
+                    warm(oid)
+                if ready(oid) and not os.path.isfile(p):
+                    prepare(N, oid, budget=1.0, lock_wait=5.0)   # 저장소에 있는 것만 채운다(ALIO 에서 새로 받지 않을 만큼 짧게)
             except Exception:                            # noqa: BLE001
                 pass
-            if not ready(oid):
+            if not os.path.isfile(p) and (not ready(oid) or not status(oid)["done"]):
                 return Response(
                     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
                     "<meta http-equiv=refresh content=6><title>불러오는 중</title>"
