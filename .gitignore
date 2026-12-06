@@ -21,3 +21,6 @@ po/
 lg/
 regulations.backup-*/
 regulations_manifest.json.backup-*
+
+# Vercel build output: explicitly staged public assets
+/vercel-public/
