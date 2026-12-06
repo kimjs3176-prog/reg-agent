@@ -1191,7 +1191,6 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
             prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
         moving = _r2() is not None and isinstance(prev, dict) and not prev.get("r2")   # KV 조각 → R2 로 옮긴다
         if not force and not moving and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
-            _drop_items(N, oid, prev)
             return True
         base = f"{PACK_KEY}:{sha[:12]}"
         meta = _kv_put_parts(N, oid, base, raw, PACK_MAX_PARTS)
@@ -1201,7 +1200,6 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
         if not _kv_put(N, oid, PACK_KEY, meta):
             return False
         # Old generations may still be read by another instance. Retain them.
-        _drop_items(N, oid, meta)
         return True
     except Exception as e:                               # noqa: BLE001
         print(f"[org] KV 묶음 저장 실패({oid}): {type(e).__name__}")
@@ -1263,7 +1261,10 @@ def _kv_touch(N, oid: str, head: dict) -> None:
     if isinstance(pk, dict) and isinstance(pk.get("base"), str):
         keys += [f"{pk['base']}:{i}" for i in range(min(int(pk.get("parts") or 0), PACK_MAX_PARTS))]
     if isinstance(dk, dict):
-        keys += [f"{dk.get('base', DERIVED_KEY)}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
+        if dk.get("fallback"):
+            keys.remove(DERIVED_KEY)  # Never extend an outage fallback.
+        else:
+            keys += [f"{dk.get('base', DERIVED_KEY)}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
     try:
         N._redis([["EXPIRE", f"ng:{oid}:{k}", t] for k in keys])
     except Exception as e:                               # noqa: BLE001
@@ -1330,7 +1331,13 @@ def kv_gc(N, usage: bool = False) -> dict:
             a[1] += int(n or 0)
         out["usage"] = {c: {"keys": a[0], "mb": round(a[1] / 1e6, 2)} for c, a in sorted(cat.items(), key=lambda x: -x[1][1])}
         out["mb"] = round(sum(a[1] for a in cat.values()) / 1e6, 2)
-    # Report only; verified duplicates are shortened on successful publication.
+    # Reclaim only verified duplicates, outside the request restoration path.
+    for oid in by:
+        if not any(_ITEM_SUFFIX.fullmatch(k) for k in by[oid]):
+            continue
+        meta = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
+        if isinstance(meta, dict):
+            _drop_items(N, oid, meta)
     R2 = _r2()
     if R2 is not None:
         try:
@@ -1727,8 +1734,9 @@ def derived_precompute(oid: str) -> bool:
         if not meta:                                     # 너무 큰 기관은 KV 에 두지 않는다(파일만)
             return True
         meta["at"] = time.time()
+        meta["fallback"] = _r2() is not None and not meta.get("r2")
         # A fallback pointer must not outlive its short-lived parts.
-        _kv_put(N, oid, DERIVED_KEY, meta, ttl=900 if _r2() is not None and not meta.get("r2") else KV_TTL)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
+        _kv_put(N, oid, DERIVED_KEY, meta, ttl=900 if meta["fallback"] else KV_TTL)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
         return True
     except Exception as e:                               # noqa: BLE001 — 못 해도 검색은 첫 요청 때 만든다
         print(f"[org] 검색 색인 미리 만들기 실패({oid}): {type(e).__name__}")
