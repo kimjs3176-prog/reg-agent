@@ -50,6 +50,8 @@ MAX_PREP_ORGS = int(os.environ.get("NAEGYU_MAX_PREP_ORGS", "2"))   # 한 서버�
 MAX_ORGS = int(os.environ.get("NAEGYU_MAX_ORGS", "8"))             # 한 서버 임시 저장소에 두는 기관 수
 ORG_IDLE = float(os.environ.get("NAEGYU_ORG_IDLE_H", "6")) * 3600  # 이 시간 동안 안 쓴 기관은 임시 저장소에서 지운다
 PREPARE_BUDGET = float(os.environ.get("NAEGYU_PREPARE_BUDGET", "36"))   # 준비 한 번에 새 파일을 시작하는 시간(초) — +GRACE·저장까지 Vercel 60초 안
+CONVERT_SLOTS = int(os.environ.get("NAEGYU_CONVERT_SLOTS", "2"))   # 동시에 '본문으로 바꾸는' 파일 수 — 변환은 CPU 일이라(파이썬 GIL)
+                                        # 8개를 함께 돌리면 모두 느려져 마감을 넘기고 버려진다. 받기(네트워크)는 그대로 8개
 CONCURRENCY = int(os.environ.get("NAEGYU_ORG_CONCURRENCY", "8"))   # 동시에 받는 파일 수 — 파일 하나는 거의 ALIO 응답 기다림(약 2초)이라 4→8로 약 2배 빠름
 MAX_ORIG = 8 * 1024 * 1024              # 원본 파일은 이 크기까지만 보관(내려받기용)
 KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청 1MB)
@@ -472,6 +474,12 @@ def _kv_cap_orgs(N, keep: str) -> int:
         return 0
 
 
+_conv_sem = threading.BoundedSemaphore(max(1, CONVERT_SLOTS))
+_late_lock = threading.RLock()            # 이미 끝난 Future 에 콜백을 달면 그 자리에서 불린다(같은 스레드가 다시 잡음)
+_INFLIGHT: dict = {}                    # (기관, 규정 키) → 아직 도는 변환(Future) — 마감에 잘린 준비가 남긴 것도 끝까지 돈다
+_LATE: dict = {}                        # (기관, 규정 키) → (끝난 시각, 결과) — 마감 뒤에 끝난 변환을 버리지 않고 다음 준비가 쓴다
+LATE_TTL = 600.0
+
 _STAGE: dict = {}                       # (기관, 규정 키) → 지금 단계 — 시간 안에 못 끝낸 파일이 어디서 막혔는지 실패 기록에 남긴다
 
 
@@ -505,8 +513,11 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
     _STAGE[sk] = {"stage": "파일 받는 중", "ext": ext}
     with A.big_scope():                                  # 큰 파일은 받고 읽는 동안 이 서버에서 하나만(메모리)
         _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
-        _STAGE[sk] = {"stage": "본문으로 바꾸는 중", "ext": ext, "size": len(raw)}
-        conv = _file_conv(N, title, fname, raw, meta)
+        _STAGE[sk] = {"stage": "변환 차례 기다리는 중", "ext": ext, "size": len(raw)}
+        # 받은 파일은 마감이 지나도 끝까지 바꾼다(결과는 _LATE 에 남아 다음 준비가 쓴다 — 받은 것을 버리고 다시 받지 않게)
+        with _conv_sem:
+            _STAGE[sk] = {"stage": "본문으로 바꾸는 중", "ext": ext, "size": len(raw)}
+            conv = _file_conv(N, title, fname, raw, meta)
         if len(raw) > MAX_ORIG:
             raw = b""
     _STAGE.pop(sk, None)
@@ -518,6 +529,39 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
         entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
+
+
+def _submit(ex, N, oid: str, r: dict, deadline: float):
+    """변환을 맡기고, 끝나면(마감 뒤라도) 결과를 _LATE 에 남긴다. 같은 파일이 이미 돌고 있으면 그것을 돌려준다."""
+    sk = (oid, _key(r))
+    with _late_lock:
+        f = _INFLIGHT.get(sk)
+        if f is not None and not f.done():
+            return f
+        f = ex.submit(_convert, N, oid, r, deadline)
+        _INFLIGHT[sk] = f
+        return _watch(f, sk)
+
+
+def _watch(f, sk):
+    def _done(fut, sk=sk):
+        with _late_lock:
+            if _INFLIGHT.get(sk) is fut:
+                _INFLIGHT.pop(sk, None)
+            if not fut.cancelled() and fut.exception() is None:
+                _LATE[sk] = (time.time(), fut.result())
+    f.add_done_callback(_done)
+    return f
+
+
+def _late_take(oid: str, k: str):
+    """마감 뒤에 끝난 변환 결과 하나를 꺼낸다(없으면 None). 오래된 것은 버린다."""
+    now = time.time()
+    with _late_lock:
+        for sk in [x for x, (t, _) in _LATE.items() if now - t > LATE_TTL]:
+            _LATE.pop(sk, None)
+        got = _LATE.pop((oid, k), None)
+    return got[1] if got else None
 
 
 def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
@@ -846,6 +890,11 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                 if k in pk and not _stale_pdf(pk[k]):
                     keep(byk[k], {**pk[k], "orig": b""}, False)
             got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
+        for k in [k for k in byk if k not in got]:        # 지난 준비의 마감 뒤에 끝난 변환 — 다시 받지 않고 쓴다
+            item = _late_take(oid, k)
+            if item:
+                keep(byk[k], item, True)
+        got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         tm.mark("kv_items")
         queue = [r for r in todo if _key(r) not in got]
         requeued: set = set()
@@ -870,7 +919,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             while queue or futs:
                 while queue and len(futs) < CONCURRENCY and deadline - time.time() > START_MIN:   # 시간이 넉넉할 때만 새 파일
                     r = queue.pop(0)
-                    futs[ex.submit(_convert, N, oid, r, deadline)] = r
+                    futs[_submit(ex, N, oid, r, deadline)] = r
                     started[_key(r)] = deadline - time.time()
                 hard = min(deadline + GRACE, hard_end - 8)   # 이미 받는 중인 파일은 마감 뒤 조금 더(저장할 시간은 남긴다)
                 if not futs or time.time() >= hard:
@@ -894,12 +943,13 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                             failed[k] = {"title": r["title"], "error": str(e)[:120] or type(e).__name__, "v": FAIL_V,
                                          "kind": "perm", "tries": 1, "at": time.time()}
                         continue
+                    _late_take(oid, _key(r))             # 제때 끝났으니 남긴 결과는 지운다
                     keep(r, item, True)
             for r in futs.values():                      # 마감까지 못 끝낸 파일 — 결과를 버리고 다음 준비 때 처음부터
                 note = _stage_note(oid, r)
                 temp_fail(r, "시간 안에 받거나 바꾸지 못했습니다." + (f"({note})" if note else ""))
         finally:
-            ex.shutdown(wait=False, cancel_futures=True)
+            ex.shutdown(wait=False, cancel_futures=True)   # 시작 안 한 것만 취소 — 도는 변환은 끝까지(_LATE)
         tm.mark("convert")
         if added:
             cur_keys = {f"{x['idx']}:{x.get('mod', '')}" for x in lst["regs"]}

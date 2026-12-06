@@ -54,7 +54,9 @@ class Fake:
             k = self.calls[r["idx"]] = self.calls.get(r["idx"], 0) + 1
         steps = self.plan.get(r["idx"], ["ok"])
         act = steps[min(k, len(steps)) - 1]
-        if isinstance(act, tuple):                              # ("slow", 초) — 마감을 넘기면 ALIO 처럼 시간 초과
+        if isinstance(act, tuple) and act[0] == "cpu":          # ("cpu", 초) — 받은 뒤 변환이 오래 걸림(마감과 상관없이 끝까지)
+            time.sleep(act[1])
+        elif isinstance(act, tuple):                            # ("slow", 초) — 마감을 넘기면 ALIO 처럼 시간 초과
             end = time.time() + act[1]
             while time.time() < end:
                 if time.time() > deadline:
@@ -327,3 +329,23 @@ def test_hard_end_caps_whole_prepare(o, ng, monkeypatch):
     assert took < 4.5, took                                    # hard_end-8 에서 기다림을 멈춘다
     assert st["ready"] == 2 and st["pending"] == 1
     assert calls == []
+
+
+def test_late_conversion_is_reused_not_redone(o, ng, monkeypatch):
+    """마감에 잘린 변환도 끝까지 돌고, 다음 준비는 그 결과를 쓴다 — 같은 파일을 다시 받거나 다시 바꾸지 않는다."""
+    o._LATE.clear(); o._INFLIGHT.clear()
+    f = Fake(monkeypatch, o, n=2, plan={"2": [("cpu", 4.0)]})
+    st = o.prepare(ng, OID, budget=9.0, hard_end=time.time() + 10)     # 2초에 끊김 — 2번은 아직 바꾸는 중
+    assert st["ready"] == 1
+    st = o.prepare(ng, OID, budget=9.0, hard_end=time.time() + 10)     # 아직 도는 변환은 새로 맡기지 않는다
+    deadline = time.time() + 6
+    while time.time() < deadline and not st.get("done"):
+        time.sleep(0.5)
+        st = o.prepare(ng, OID, budget=9.0, hard_end=time.time() + 10)
+    assert st["done"] and st["ready"] == 2
+    assert f.calls["2"] == 1                                          # 변환은 한 번만
+
+
+def test_convert_slots_limit_cpu_work():
+    import naegyu_orgs as o
+    assert o.CONVERT_SLOTS >= 1 and o.CONVERT_SLOTS < o.CONCURRENCY
