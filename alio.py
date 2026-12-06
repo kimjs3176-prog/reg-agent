@@ -449,7 +449,10 @@ def _kind(name: str, raw: bytes) -> str:
 _PAGE_NO = re.compile(r"^[-–—]?\s*\d{1,4}\s*[-–—]?$")
 
 
-def pdf_reflow(text: str) -> str:
+JOIN_MARK = "\u2063"      # 줄을 이어 붙인 자리 표시(보이지 않는 구분자) — 띄어쓰기 기준이 있으면 낱말 사이인지 보고 지운다
+
+
+def pdf_reflow(text: str, mark: str = "") -> str:
     """PDF 에서 뽑은 글은 낱말 중간에서 줄이 끊긴다(“제1↵조(↵목적)”, “2017.↵7.↵1.”). 토막 난 번호·괄호·따옴표만 다시 잇고,
     쪽 번호 줄(“- 1 -”)은 뺀다. 다른 줄바꿈은 그대로 둔다 — 조문 머리(제N조(…))를 다시 찾을 수 있게."""
     lines = [ln.strip() for ln in (text or "").split("\n")]
@@ -488,7 +491,7 @@ def pdf_reflow(text: str) -> str:
                 ln = ln + (" " if ln.endswith(",") else "") + out[i]
         merged.append(ln)
         i += 1
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(pdf_join_lines(merged))).strip()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(pdf_join_lines(merged, mark))).strip()
 
 
 # 줄 머리에 오면 새 구조 단위(조·항·호·목·부칙·별표·장절)다 — 이런 줄은 앞 줄에 잇지 않는다
@@ -505,7 +508,7 @@ _APPX_HEAD = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지]")
 _APPX_CITE = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지][^\]］〕】>＞\n]{0,30}[\]］〕】>＞]\s*(?:을|를|에서|에|과|와|의|은|는|이|가|및|으로|로)(?![가-힣])")
 
 
-def pdf_join_lines(lines: list) -> list:
+def pdf_join_lines(lines: list, mark: str = "") -> list:
     """PDF 줄 폭에서 끊긴 글을 잇는다(pdf_reflow 의 마지막 단계, 다시 돌려도 그대로).
     앞 줄이 문장·개정 표기로 끝나지 않았고 다음 줄이 새 구조 단위(조·항·호·목·부칙·별표·장절)로 시작하지 않으면 잇는다.
     쉼표나 닫는 괄호 뒤에서 끊겼으면 한 칸 띄우고, 그 밖에는 낱말 중간에서 끊긴 것으로 보고 붙인다
@@ -561,7 +564,7 @@ def pdf_join_lines(lines: list) -> list:
                 or re.search(r"[)）」』\]］]$", tail) and not _JOSA_HEAD.match(ln):
             out[-1] = prev + " " + ln
         else:
-            out[-1] = prev + ln
+            out[-1] = prev + mark + ln       # mark: 낱말 사이였는지 나중에 본다(hwp5.pdf_resolve_joins)
     return out
 
 
@@ -680,11 +683,14 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
         if k == "hwp":
             return hwp5.hwp_text(raw)
         if k == "pdf":
-            t = hwp5.pdf_text(raw)
+            t, keys = hwp5.pdf_text_ref(raw)
             if not t or (len(re.findall(r"[가-힣]", t)) < 150 and not re.search(r"제\s*\d+\s*조", t)):
                 # 글자가 거의 없고 조문 머리도 없으면 그림·윤곽선 글꼴 PDF — 빈 규정으로 올리지 않는다
                 raise AlioError("PARSE", "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).")
-            return pdf_drop_toc(pdf_unscramble(pdf_reflow(t)))
+            if not keys:
+                return pdf_drop_toc(pdf_unscramble(pdf_reflow(t)))
+            t = pdf_drop_toc(pdf_unscramble(pdf_reflow(t, JOIN_MARK)))
+            return hwp5.pdf_resolve_joins(t, keys, JOIN_MARK).replace(JOIN_MARK, "")
     except AlioError:
         raise
     except (ValueError, zipfile.BadZipFile) as e:

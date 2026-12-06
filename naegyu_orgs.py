@@ -482,6 +482,8 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
              "alio_prev": _prev_list(A, files, pick)}
+    if ext == ".pdf":
+        entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
 
@@ -620,6 +622,18 @@ def compare(N, oid: str, name: str, i) -> tuple:
     return {"success": True, "title": title, "versions": out, "source": "ALIO",
             "old": {"i": i, "revision": out[i]["revision"], "replaced_at": "", "text": old},
             "new": {"revision": m.get("revision", ""), "text": new}}, 200
+
+
+def _stale_pdf(item) -> bool:
+    """띄어쓰기를 되살리기 전에 뽑은 PDF 본문('경주마관계자의준수의무')이면 True — 원본에서 다시 뽑아야 고쳐진다
+    (글만으로는 낱말 사이를 알 수 없다). KV·묶음·브라우저에 둔 것을 쓰지 않고 ALIO 에서 한 번 다시 받는다."""
+    if not isinstance(item, dict):
+        return False
+    e = item.get("entry") or {}
+    if str(e.get("orig_ext") or "").lower() != ".pdf" or e.get("sp"):
+        return False
+    import hwp5
+    return hwp5._space_starved(item.get("text") or "")
 
 
 def _repair(item: dict) -> dict:
@@ -779,7 +793,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
 
         byk = {_key(r): r for r in todo}
         for k, item in _kv_get(N, oid, list(byk)).items():   # 다른 인스턴스가 만든 것
-            if isinstance(item, dict) and item.get("entry"):
+            if isinstance(item, dict) and item.get("entry") and not _stale_pdf(item):
                 keep(byk[k], {**item, "orig": b""}, False)
         got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         rest = [k for k in byk if k not in got]
@@ -787,7 +801,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             # 규정별 키는 묶음(pack)을 둔 뒤 지운다 — 일부만 받아 둔 이 서버는 묶음에서 채워야 ALIO 에서 다시 받지 않는다
             pk = _pack_load(N, oid, _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY))
             for k in rest:
-                if k in pk:
+                if k in pk and not _stale_pdf(pk[k]):
                     keep(byk[k], {**pk[k], "orig": b""}, False)
             got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         tm.mark("kv_items")
@@ -950,7 +964,7 @@ def seed(N, oid: str, items: list) -> dict:
                 rej += 1
                 continue
             k = o.get("key")
-            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have:
+            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have or _stale_pdf(o):
                 skip += 1                                # 예전 형식·다른 기관·개정돼 바뀐 규정·이미 있는 것
                 continue
             title = str((o.get("entry") or {}).get("title") or "")
@@ -1299,14 +1313,15 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     with cf.ThreadPoolExecutor(max_workers=2) as ex:     # 묶음 조각과 검색 색인 조각을 한꺼번에(왕복 한 번)
         f_pack = ex.submit(_pack_load, N, oid, head.get(PACK_KEY))
         f_der = ex.submit(_kv_get_parts, N, oid, DERIVED_KEY, head.get(DERIVED_KEY), DERIVED_MAX_PARTS)
-        got = {k: v for k, v in f_pack.result().items() if k in cur}
+        got = {k: v for k, v in f_pack.result().items() if k in cur and not _stale_pdf(v)}
         der_raw = f_der.result()
     tm.mark("kv_pack")
     from_pack = set(got)
     miss = [k for k in cur if k not in got and k not in final]
     if miss:                                             # 묶음에 없는 것만 규정별 키에서
         for k, item in _kv_get(N, oid, miss).items():
-            if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title"):
+            if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title") \
+                    and not _stale_pdf(item):
                 got[k] = item
         tm.mark("kv_items")
     done = all(k in got or k in final for k in cur)
