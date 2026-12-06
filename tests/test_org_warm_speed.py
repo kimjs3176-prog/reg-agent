@@ -112,12 +112,12 @@ def test_pack_round_trip_and_fast_warm(kv, monkeypatch):
     t = time.time()
     assert O.warm(OID)
     took = time.time() - t
-    n_cmds = len([1 for op, _ in log if op != "EXPIRE"])    # 보관 기간 늘리기(EXPIRE)는 따로 센다
-    assert any(op == "EXPIRE" and k == f"ng:{OID}:{O.PACK_KEY}" for op, k in log)   # 쓰는 기관은 보관 기간을 늘린다
+    n_cmds = len([1 for op, _ in log if op == "GET"])    # 보관 기간 늘리기(EXPIRE)는 따로 센다
+    assert any(op == "EVAL" and "ARGV[2]" in k for op, k in log)   # 쓰는 기관은 보관 기간을 늘린다
     assert _tree(O) == first                                 # 묶음으로 채운 것이 규정별로 채운 것과 같다
     item_keys = {f"ng:{OID}:{O._key(r)}" for r in kv["regs"]}
     assert not any(k in item_keys for _, k in log)           # 규정별 키는 읽지 않는다
-    assert not any(k in item_keys for k in store)            # 묶음을 둔 뒤 규정별 키는 지웠다(같은 내용 두 벌 X)
+    assert item_keys <= set(store)                          # 손상 복구용 규정별 키는 기존 TTL까지 유지한다
     assert not any(op == "SET" for op, _ in log)             # 다시 쓰지도 않는다
     # 왕복: 머리(목록·목차) 1번 + 조각들(동시에) — 차례로 부르면 조각 수만큼 걸린다
     parts = meta["parts"] + O._kv_get(N, OID, [O.DERIVED_KEY])[O.DERIVED_KEY]["parts"]
@@ -145,7 +145,8 @@ def test_corrupt_pack_falls_back_to_items(kv):
     finally:
         naegyu_orgs.prepare = orig
     assert any(k == f"ng:{OID}:{O._key(kv['regs'][0])}" for _, k in kv["log"])   # 규정별 키를 찾아봤고
-    assert called == [OID]                                   # (묶음을 둘 때 지웠으므로) 준비가 ALIO 에서 다시 받는다
+    assert called == []                                      # 남은 규정별 키로 복구하고 ALIO 재변환은 없다
+    assert _tree(O) == first
 
 
 def test_pack_missing_item_is_filled_from_item_keys(kv):
@@ -220,9 +221,10 @@ def test_prepare_on_partial_instance_fills_from_pack(kv, monkeypatch):
     prepare 가 ALIO 에서 다시 받지 않고 묶음에서 채운다(운영: 한국마사회 38개를 하루 두 번 다시 받음)."""
     N, O = kv["N"], kv["O"]
     kv["fresh"]()
-    assert O.warm(OID)                                       # 묶음을 두고 규정별 키를 지운다
+    assert O.warm(OID)                                       # 묶음을 독립적으로 복원할 수 있게 저장
     first = _tree(O)
-    assert not any(f"ng:{OID}:{O._key(r)}" in kv["store"] for r in kv["regs"])
+    for r in kv["regs"]:
+        kv["store"].pop(f"ng:{OID}:{O._key(r)}", None)         # TTL 만료를 재현
     d = O.org_dir(OID)                                       # 이 서버는 앞의 넷만 가진 채로 남았다
     man = O._read_json(os.path.join(d, "manifest.json"))
     keep = {O._key(r) for r in kv["regs"][:4]}

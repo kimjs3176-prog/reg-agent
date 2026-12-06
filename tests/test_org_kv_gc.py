@@ -1,5 +1,6 @@
 """Upstash 용량 — 기관 변환본을 두 벌(규정별 키 + 묶음) 두지 않고, 예전에 남은 중복은 정리한다."""
 import fnmatch
+import hashlib
 
 import pytest
 
@@ -20,6 +21,8 @@ def kv(tmp_path, monkeypatch):
                     out.append(None)
                     continue
                 store[c[1]] = c[2]
+                if "EX" in c:
+                    ttl[c[1]] = int(c[c.index("EX") + 1])
                 out.append("OK")
             elif op == "GET":
                 out.append(store.get(c[1]))
@@ -30,6 +33,23 @@ def kv(tmp_path, monkeypatch):
             elif op == "EXPIRE":
                 ttl[c[1]] = int(c[2])
                 out.append(1 if c[1] in store else 0)
+            elif op == "EVAL":
+                _, script, n, *tail = c
+                keys, args = tail[:int(n)], tail[int(n):]
+                if "sha1hex" in script:
+                    current = store.get(keys[1])
+                    ok = (store.get(keys[0]) == args[0] and ttl.get(keys[0], -1) > 900 and current
+                          and hashlib.sha1(current.encode()).hexdigest() == args[1] and ttl.get(keys[1], -1) > 900)
+                    if ok:
+                        ttl[keys[1]] = 900
+                    out.append(int(bool(ok)))
+                else:
+                    ok = store.get(keys[0]) == args[0]
+                    if ok:
+                        for k in keys:
+                            if k in store:
+                                ttl[k] = int(args[1])
+                    out.append(int(ok))
             elif op == "SCAN":
                 out.append(["0", [k for k in store if fnmatch.fnmatch(k, c[3])]])
             else:
@@ -40,21 +60,26 @@ def kv(tmp_path, monkeypatch):
     return N, O, store, ttl
 
 
-def test_gc_drops_item_keys_and_old_pack_parts(kv):
-    N, O, store, _ = kv
-    for k in ("1:20260101", "2:20260101", "list", "pack:aaaaaaaaaaaa:0", "pack:aaaaaaaaaaaa:1", "pack:bbbbbbbbbbbb:0",
-              "derived", "derived:0", "ra_health", "prev:123"):
-        store[f"ng:C0001:{k}"] = "x" * 10
-    O._kv_put(N, "C0001", O.PACK_KEY, {"v": O.PACK_V, "base": "pack:bbbbbbbbbbbb", "parts": 1, "sha": "b" * 64})
-    store["ng:C0002:1:20260101"] = "y"                       # 묶음이 아직 없는 기관(준비 중) — 건드리지 않는다
-    store["st:pv:total"] = "5"                               # 이용 통계는 대상 아님
+def test_gc_shortens_only_verified_duplicate_and_does_not_delete(kv, monkeypatch):
+    N, O, store, ttl = kv
+    oid = "C0001"
+    item = {"entry": {"title": "규정"}, "html": "current", "text": "keep"}
+    O._kv_put(N, oid, "1:20260101", item)
+    O._kv_put(N, oid, "2:20260101", {**item, "html": "changed"})
+    O._kv_put(N, "C0002", "1:20260101", item)
+    pointer = {"v": O.PACK_V, "base": "pack:bbbbbbbbbbbb", "parts": 1, "sha": "b" * 64}
+    O._kv_put(N, oid, O.PACK_KEY, pointer)
+    store["ng:C0001:pack:aaaaaaaaaaaa:0"] = "old generation"
+    store["st:pv:total"] = "5"
+    monkeypatch.setattr(O, "_pack_load", lambda *args: {"1:20260101": item, "2:20260101": item})
+    before = dict(store)
     r = O.kv_gc(N, usage=True)
-    assert r["deleted"] == 4 and r["orgs"] == 2
-    left = {k for k in store if k.startswith("ng:C0001:")}
-    assert left == {f"ng:C0001:{k}" for k in ("list", "pack", "pack:bbbbbbbbbbbb:0", "derived", "derived:0", "ra_health", "prev:123")}
-    assert "ng:C0002:1:20260101" in store and "st:pv:total" in store
-    assert r["usage"]["item"]["keys"] == 3 and "pack" in r["usage"]
-    assert O._kv_get(N, "C0001", [O.PACK_KEY])[O.PACK_KEY]["dropped"]
+    assert r["shortened"] == 1 and r["deleted"] == 0 and r["orgs"] == 2
+    assert store == before
+    assert ttl["ng:C0001:1:20260101"] == 900
+    assert ttl["ng:C0001:2:20260101"] == O.KV_TTL
+    assert ttl["ng:C0002:1:20260101"] == O.KV_TTL
+    assert r["usage"]["item"]["keys"] == 3
 
 
 def test_ttls_shorter_and_prev_text_short(kv):
@@ -62,62 +87,57 @@ def test_ttls_shorter_and_prev_text_short(kv):
     assert O.KV_TTL <= 3 * 86400 and O.PREV_TTL <= 2 * 86400 and O.LIST_KEEP == O.KV_TTL   # KV 는 중계 — 오래 두는 곳은 브라우저
 
 
-def test_drop_items_only_after_pack_meta_written(kv, monkeypatch):
-    N, O, store, _ = kv
-    import json
-    import os
-    d = O.org_dir("C0003")
-    os.makedirs(d, exist_ok=True)
-    json.dump([{"title": "가", "alio_idx": "7", "alio_mod": "20260101", "slug": "가"}], open(os.path.join(d, "manifest.json"), "w"))
-    store["ng:C0003:7:20260101"] = "item"
-    O._drop_items(N, "C0003", {"v": O.PACK_V, "base": "pack:cccccccccccc", "parts": 1})
-    assert "ng:C0003:7:20260101" not in store and O._kv_get(N, "C0003", [O.PACK_KEY])[O.PACK_KEY]["dropped"]
-
-
-def test_full_kv_evicts_least_recently_used_orgs(kv, monkeypatch):
-    """운영(2026-12-05~): KV 가 가득 차 모든 쓰기가 막혔다 — 오래 안 쓴 기관부터 지우고 쓰기를 다시 한다."""
+@pytest.mark.parametrize("changed", ["pointer", "item"])
+def test_duplicate_compare_skips_concurrent_writes(kv, monkeypatch, changed):
     N, O, store, ttl = kv
+    oid, suffix = "C0003", "7:20260101"
+    item = {"entry": {"title": "규정"}, "html": "old", "text": "old"}
+    pointer = {"v": O.PACK_V, "base": "pack:bbbbbbbbbbbb", "parts": 1, "sha": "b" * 64}
+    O._kv_put(N, oid, suffix, item)
+    assert not O._drop_items(N, oid, pointer, [suffix])  # 아직 게시되지 않은 묶음
+    O._kv_put(N, oid, O.PACK_KEY, pointer)
+    monkeypatch.setattr(O, "_pack_load", lambda *args: {suffix: item})
     base = N._redis
-    full = {"on": True}
+
+    def race(cmds):
+        if cmds[0][0] == "EVAL":
+            if changed == "item":
+                store[f"ng:{oid}:{suffix}"] = O._kv_value({**item, "html": "new"})
+            else:
+                store[f"ng:{oid}:pack"] = O._kv_value({**pointer, "base": "pack:cccccccccccc"})
+        return base(cmds)
+
+    monkeypatch.setattr(N, "_redis", race)
+    assert O._drop_items(N, oid, pointer, [suffix]) == 0
+    assert ttl[f"ng:{oid}:{suffix}"] == O.KV_TTL
+
+
+def test_full_kv_never_evicts_another_org(kv, monkeypatch):
+    N, O, store, _ = kv
+    store.update({"ng:C0001:list": "old", "ng:C0004:pack": "current", "st:pv:total": "5"})
+    before = dict(store)
+    calls = []
 
     def redis(cmds):
-        if full["on"] and any(c[0] == "SET" for c in cmds):
-            if len([k for k in store if k.startswith("ng:")]) > 9:
-                raise RuntimeError("OOM command not allowed when used memory > 'maxmemory'.")
-        out = []
-        for c in cmds:
-            out.append(ttl.get(c[1], -1) if c[0] == "TTL" else base([c])[0])
-        return out
+        calls.extend(cmds)
+        raise RuntimeError("OOM command not allowed when used memory > maxmemory")
+
     monkeypatch.setattr(N, "_redis", redis)
-    monkeypatch.setitem(O._room_state, "at", 0.0)
-    for i, oid in enumerate(("C0001", "C0002", "C0003", "C0004")):
-        for k in ("list", "pack", "pack:aaaaaaaaaaaa:0"):
-            store[f"ng:{oid}:{k}"] = "x"
-        ttl[f"ng:{oid}:list"] = 1000 * (i + 1)               # C0001 이 가장 오래 안 씀
-    store["st:pv:total"] = "5"
-    assert O._kv_put(N, "C0004", "x", {"a": 1})               # 가득 참 → C0001 을 비우고 다시 써서 성공
-    assert not any(k.startswith("ng:C0001:") for k in store)
-    assert "ng:C0002:list" in store and "ng:C0004:x" in store and "st:pv:total" in store
-    monkeypatch.setitem(O._room_state, "at", 0.0)              # 공간 문제가 아닌 오류로는 남의 데이터를 지우지 않는다
-    assert not O._kv_make_room(N, "C0004", RuntimeError("ERR wrong number of arguments"))
-    assert "ng:C0002:list" in store
+    assert not O._kv_put(N, "C0004", "x", {"a": 1})
+    assert len(calls) == 1 and calls[0][0] == "SET"
+    assert store == before
 
 
-def test_kv_keeps_at_most_max_orgs(kv, monkeypatch):
-    """KV 는 중계만 — 기관 수 상한을 넘으면 가득 차기 전에 오래 안 쓴 기관부터 비운다."""
+def test_stale_touch_does_not_renew_new_derived_fallback(kv):
     N, O, store, ttl = kv
-    base = N._redis
-    monkeypatch.setattr(N, "_redis", lambda cmds: [ttl.get(c[1], -1) if c[0] == "TTL" else base([c])[0] for c in cmds])
-    monkeypatch.setattr(O, "KV_MAX_ORGS", 3)
-    for i, oid in enumerate(("C0001", "C0002", "C0003", "C0004")):
-        for k in ("list", "pack", "pack:aaaaaaaaaaaa:0"):
-            store[f"ng:{oid}:{k}"] = "x"
-        ttl[f"ng:{oid}:list"] = 1000 * (i + 1)               # C0001 이 가장 오래 안 씀
-    store["st:pv:total"] = "5"
-    assert O._kv_cap_orgs(N, "C0005") == 2                   # 4곳 + 새 기관 = 5 → 3곳으로
-    assert not any(k.startswith(("ng:C0001:", "ng:C0002:")) for k in store)
-    assert "ng:C0003:list" in store and "ng:C0004:pack" in store and "st:pv:total" in store
-    assert O._kv_cap_orgs(N, "C0004") == 0                   # 이미 있는 기관은 늘지 않는다
+    oid = "C0003"
+    pointer = {"base": "derived:old", "parts": 1}
+    fallback = {"base": "derived:new", "parts": 1, "fallback": True}
+    O._kv_put(N, oid, O.DERIVED_KEY, fallback, ttl=870)
+    O._kv_touch(N, oid, {O.DERIVED_KEY: pointer})
+    assert ttl[f"ng:{oid}:derived"] == 870
+    O._kv_touch(N, oid, {O.DERIVED_KEY: fallback})
+    assert ttl[f"ng:{oid}:derived"] == 870
 
 
 def test_org_file_warms_or_says_loading(kv, monkeypatch):
