@@ -8384,11 +8384,14 @@ async function _orgPick(id, name){
   await _orgPrepare(id, name);
 }
 let _orgPrepping=false, _orgGen=0;   // _orgGen: 기관을 새로 고를 때마다 올림 — 이전 기관 준비 작업이 스스로 멈추게
-const _PC_NOTE='불러온 내규는 다음에 빨리 열리도록 <b>이 브라우저에도 저장</b>됩니다(기관 3곳까지). 공개된 내규 본문만 저장하고 개인정보는 저장하지 않으며, 브라우저의 사이트 데이터를 지우면 함께 지워집니다.';
+const _PC_NOTE='불러온 내규는 다음에 빨리 열리도록 <b>이 브라우저에도 저장</b>됩니다(기관 5곳까지). 서버는 잠깐만 보관하고, 다시 열 때 이 브라우저에 둔 내규로 채웁니다. 공개된 내규 본문만 저장하고 개인정보는 저장하지 않으며, 브라우저의 사이트 데이터를 지우면 함께 지워집니다.';
 const _pcOn=()=>!!(window.__ORG__||{}).pc_store;
 // ── 사용자 PC 보관 — 불러온 기관 내규(서버가 서명한 묶음)를 이 브라우저(IndexedDB)에 두었다가, 서버가 비어 있으면 올려서 채운다 ──
-// ALIO 에서 다시 받고 바꾸는 서버 일을 줄인다. 위조한 묶음은 서버가 서명으로 걸러 낸다. 브라우저에는 기관 3곳까지 둔다.
-const _PC_DB='naegyu-pc', _PC_KEEP=3;
+// ALIO 에서 다시 받고 바꾸는 서버 일을 줄인다. 위조한 묶음은 서버가 서명으로 걸러 낸다. 브라우저에는 기관 5곳까지 둔다.
+// 오래 두는 곳은 이 브라우저다 — 서버 KV 는 며칠만 두는 중계(naegyu_orgs.KV_TTL)라, 브라우저가 지우지 않게 영구 보관을 청한다.
+const _PC_DB='naegyu-pc', _PC_KEEP=5;
+let _pcPersistAsked=false;
+function _pcPersist(){ if(_pcPersistAsked) return; _pcPersistAsked=true; try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){} }
 function _pcDb(){ return new Promise((ok,no)=>{ try{ const r=indexedDB.open(_PC_DB,1);
   r.onupgradeneeded=()=>{ r.result.createObjectStore('orgs'); }; r.onsuccess=()=>ok(r.result); r.onerror=()=>no(r.error); }catch(e){ no(e); } }); }
 async function _pcTx(mode, fn){ const db=await _pcDb(); return new Promise((ok,no)=>{ const t=db.transaction('orgs',mode), st=t.objectStore('orgs'); let out;
@@ -8402,6 +8405,7 @@ async function _pcPut(id, val){
     const olds=[]; for(const k of keys||[]){ if(k===id) continue; const v=await _pcGet(k); olds.push([k,(v&&v.at)||0]); }
     olds.sort((a,b)=>a[1]-b[1]);
     await _pcTx('readwrite', st=>{ olds.slice(0, Math.max(0, olds.length-(_PC_KEEP-1))).forEach(([k])=>st.delete(k)); st.put(val,id); });
+    _pcPersist();
     return true;
   }catch(e){ return false; }
 }

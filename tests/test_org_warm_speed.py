@@ -197,7 +197,7 @@ def test_stale_list_with_missing_items_is_not_marked_ready(kv):
 
 
 def test_list_kept_in_kv_longer_than_refresh_period(monkeypatch, tmp_path):
-    # 목록을 하루(LIST_TTL)만 KV 에 두면 하루 뒤 새 서버가 채울 목록이 없어 409 — 30일 두고 새것인지는 저장 시각으로 본다
+    # 목록을 하루(LIST_TTL)만 KV 에 두면 하루 뒤 새 서버가 채울 목록이 없어 409 — 변환본만큼 두고 새것인지는 저장 시각으로 본다
     import alio
     import naegyu_orgs as O
     import naegyu_server as N
@@ -212,7 +212,7 @@ def test_list_kept_in_kv_longer_than_refresh_period(monkeypatch, tmp_path):
     monkeypatch.setitem(O._mods, "server", N)
     O.reg_list("C9995", force=True)
     ex = [int(c[c.index("EX") + 1]) for c in sets if c[0] == "SET" and c[1] == "ng:C9995:list"]
-    assert ex and ex[0] >= 7 * 86400 and O.LIST_KEEP > O.LIST_TTL
+    assert ex and ex[0] >= 2 * 86400 and O.LIST_KEEP > O.LIST_TTL   # KV 는 중계(며칠) — 그래도 목록 갱신 주기(하루)보다는 길게
 
 
 def test_prepare_on_partial_instance_fills_from_pack(kv, monkeypatch):
