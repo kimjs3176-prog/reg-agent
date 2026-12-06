@@ -2101,8 +2101,13 @@ def register(app, N) -> None:
         oid = valid_id(request.args.get("org")) or selected()
         if not seal_key():
             return jsonify({"success": False, "disabled": True, "error": "브라우저 보관을 쓰지 않는 서버입니다."}), 404
+        if oid and not ready(oid):                        # 다른 서버 인스턴스가 준비한 기관 — KV 에 남긴 변환본으로 채운다(1~2초)
+            try:
+                warm(oid, budget=15.0)
+            except Exception:                            # noqa: BLE001
+                pass
         if not oid or not ready(oid):
-            return jsonify({"success": False, "error": "준비된 기관이 아닙니다."}), 404
+            return jsonify({"success": False, "transient": True, "retry_after": 3, "error": "준비된 기관이 아닙니다."}), 404
         try:
             part = max(0, int(request.args.get("part", "0")))
         except ValueError:

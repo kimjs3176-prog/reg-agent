@@ -8465,11 +8465,14 @@ async function _pcPut(id, val){
 // 서버에서 서명한 묶음을 받아 이 PC 에 둔다(이미 같은 건수가 있으면 넘어감)
 async function _pcSave(id, count, name){
   const cur=await _pcGet(id); if(cur && cur.items && cur.items.length===count){ cur.at=Date.now(); _pcPut(id,cur); return true; }
-  const items=[];
+  const items=[], seen=new Set();
+  const get=async part=>{ for(let t=0;t<3;t++){   // 요청이 데이터 없는 서버로 가면 잠시 뒤 다시(그 서버가 KV 에서 채운다)
+    if(t) await new Promise(r=>setTimeout(r, 2000*t));
+    let d; try{ d=await (await fetch(`/api/org/bundle?org=${encodeURIComponent(id)}&part=${part}`)).json(); }catch(e){ continue; }
+    if(d && d.success) return d; if(d && d.disabled) return null; } return null; };
   for(let part=0, parts=1; part<parts && part<60; part++){
-    let d; try{ d=await (await fetch(`/api/org/bundle?org=${encodeURIComponent(id)}&part=${part}`)).json(); }catch(e){ return false; }
-    if(!d || !d.success) return false;
-    parts=d.parts||0; (d.items||[]).forEach(x=>items.push({k:x.k,d:x.d,s:x.s}));
+    const d=await get(part); if(!d) return false;
+    parts=d.parts||0; (d.items||[]).forEach(x=>{ if(seen.has(x.k)) return; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); });   // 서버마다 조각 나눔이 달라도 겹치지 않게
   }
   const o=window.__ORG__||{};
   return items.length ? _pcPut(id,{v:1, at:Date.now(), name:name||(o.id===id?o.name:'')||(cur&&cur.name)||id, items}) : false;
