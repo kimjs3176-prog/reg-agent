@@ -154,3 +154,16 @@ def test_forget_org_clears_kv_only_with_token(kv, monkeypatch):
     assert r["kv_keys"] == 2 and "ng:C0001:list" in store
     r = c.post("/api/org/forget?org=C0001", headers={"X-Test-Token": "t0k"}).get_json()
     assert r["deleted"] and not any(k.startswith("ng:C0001:") for k in store) and "ng:C0002:list" in store
+
+
+def test_org_file_percent_encoded_path(kv, monkeypatch, tmp_path):
+    """Vercel 이 한글 경로를 퍼센트 인코딩한 채 넘겨도 원문 파일을 찾는다."""
+    N, O, _, _ = kv
+    monkeypatch.setattr(O, "ORG_ROOT", str(tmp_path))
+    d = tmp_path / "C0368" / "regulations" / "여비지급_세칙"
+    d.mkdir(parents=True)
+    (d / "index.html").write_text("<p>ok", encoding="utf-8")
+    monkeypatch.setattr(O, "ready", lambda oid: True)
+    monkeypatch.setattr(O, "status", lambda oid: {"done": True})
+    r = N.app.test_client().get("/org-regs/C0368/%25EC%2597%25AC%25EB%25B9%2584%25EC%25A7%2580%25EA%25B8%2589_%25EC%2584%25B8%25EC%25B9%2599/index.html")
+    assert r.status_code == 200 and b"ok" in r.get_data()

@@ -2178,6 +2178,8 @@ def register(app, N) -> None:
     @app.route("/org-regs/<oid>/<path:subpath>")
     def org_reg_file(oid, subpath):
         oid = valid_id(oid)
+        if "%" in subpath:                               # Vercel 은 한글 경로를 %EC%97… 그대로 넘긴다(운영: 원문 링크가 모두 '없는 파일입니다')
+            subpath = urllib.parse.unquote(subpath)
         root = os.path.realpath(os.path.join(org_dir(oid), "regulations")) if oid else ""
         p = os.path.realpath(os.path.join(root, subpath)) if root else ""
         if not root or not p.startswith(root + os.sep):
