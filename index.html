@@ -8471,7 +8471,7 @@ async function _pcPut(id, val){
 }
 // 서버에서 서명한 묶음을 받아 이 PC 에 둔다(이미 같은 건수가 있으면 넘어감)
 async function _pcSave(id, count, name){
-  const cur=await _pcGet(id); if(cur && cur.items && cur.items.length===count){ cur.at=Date.now(); _pcPut(id,cur); return true; }
+  const cur=await _pcGet(id); let version=null, expectedParts=null;
   const items=[], seen=new Set();
   const get=async part=>{ for(let t=0;t<3;t++){   // 요청이 데이터 없는 서버로 가면 잠시 뒤 다시(그 서버가 KV 에서 채운다)
     if(t) await new Promise(r=>setTimeout(r, 2000*t));
@@ -8479,10 +8479,13 @@ async function _pcSave(id, count, name){
     if(d && d.success) return d; if(d && d.disabled) return null; } return null; };
   for(let part=0, parts=1; part<parts && part<60; part++){
     const d=await get(part); if(!d) return false;
-    parts=d.parts||0; (d.items||[]).forEach(x=>{ if(seen.has(x.k)) return; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); });   // 서버마다 조각 나눔이 달라도 겹치지 않게
+    if(!/^[a-f0-9]{64}$/.test(d.bundle_sha||'') || d.org!==id || d.part!==part || !Number.isInteger(d.parts) || d.parts<1 || d.parts>60) return false;
+    if(version===null){ version=d.bundle_sha; expectedParts=d.parts; } else if(version!==d.bundle_sha || expectedParts!==d.parts) return false;
+    if(part===0 && cur && cur.bundle_sha===version && cur.items && cur.items.length===count) return true;
+    parts=d.parts; for(const x of (d.items||[])){ if(!x.k || !x.d || !x.s || seen.has(x.k)) return false; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); }   // 서버마다 조각 나눔이 달라도 겹치지 않게
   }
   const o=window.__ORG__||{};
-  return items.length ? _pcPut(id,{v:1, at:Date.now(), name:name||(o.id===id?o.name:'')||(cur&&cur.name)||id, items}) : false;
+  return items.length && items.length===count ? _pcPut(id,{v:1, bundle_sha:version, at:Date.now(), name:name||(o.id===id?o.name:'')||(cur&&cur.name)||id, items}) : false;
 }
 // 이 PC 에 저장된 기관 — 기관 고르기 창에 보여 주고 지울 수 있게
 async function _pcListView(){
@@ -8509,7 +8512,8 @@ async function _pcSeed(id, onStat){
     if(onStat) onStat(sent, cur.items.length); return true; };
   for(const it of cur.items){ batch.push({d:it.d,s:it.s}); size+=it.d.length; if(size>2500000 && !(await send())) break; }
   await send();
-  if(rej && !acc) _pcDel(id);                     // 서버 비밀값이 바뀌었거나 예전 형식 — 버리고 다시 받는다
+  // Preserve signed local data on ambiguous rejection.
+  if(rej && !acc) return 0;                     // 서버 비밀값이 바뀌었거나 예전 형식 — 버리고 다시 받는다
   return acc;
 }
 // 준비 요청 한 번 — 서버는 한 번에 약 45초까지 받으니 75초가 지나도 답이 없으면 끊고 다시(연결 끊김과 같게 다룬다)
