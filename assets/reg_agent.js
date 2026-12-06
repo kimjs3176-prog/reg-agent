@@ -105,9 +105,9 @@ const RA_PAGE={
 // 기관 프로필(org_config.json) — 기관명·기관장·내규관리 규칙·절차·심의기준. 서버 /api/regagent/config
 let RA_ORG=null;
 async function raLoadOrg(){
-  try{ const d=await raGet('/api/regagent/config'); if(d&&d.org){ RA_ORG=d.org; RA_ORG._count=d.reg_count; RA_ORG._ledger=!!d.ledger; RA_ORG._law=d.law!==false; RA_ORG._compat=!!(d.compat&&d.compat.ready); RA_ORG._ex=Array.isArray(d.examples)?d.examples.filter(x=>Array.isArray(x)&&x.length===2):[]; } }catch(e){}
+  try{ const d=await raGet('/api/regagent/config'); if(d&&d.org){ RA_ORG=d.org; RA_ORG._count=d.reg_count; RA_ORG._ledger=!!d.ledger; RA_ORG._law=d.law!==false; RA_ORG._compat=!!(d.compat&&d.compat.ready); RA_ORG._generic=!!d.mcp_only&&!d.reg_count; RA_ORG._ex=Array.isArray(d.examples)?d.examples.filter(x=>Array.isArray(x)&&x.length===2):[]; } }catch(e){}
   if(!RA_ORG) RA_ORG={org_name:'○○기관',org_short:'기관',head:'기관장',deputy:'부기관장',reg_word:'내규',rules_name:'내규관리규칙',email_domain:'example.or.kr',notice_days:20,staff_days:7,rules_summary:[],review_criteria:[],procedure:{questions:[],steps:[]}};
-  const sub=document.getElementById('orgSub'); if(sub){ sub.textContent=RA_ORG.org_name; sub.title=`${RA_ORG.org_name} ${RA_ORG.reg_word} 제정·개정 실무 지원`; }
+  const sub=document.getElementById('orgSub'); if(sub){ sub.textContent=RA_ORG._generic?'기관 지정 없음':RA_ORG.org_name; sub.title=`${RA_ORG.org_name} ${RA_ORG.reg_word} 제정·개정 실무 지원`; }
   document.title=`규정 제·개정 에이전트 · ${RA_ORG.org_short}`;
 }
 // Gemini API 키 발급 페이지(Google AI Studio) — 키가 없을 때 화면 곳곳에서 바로 연다
@@ -484,7 +484,9 @@ function raTab(k){ if(k==='check'){ RA.health=RA.health||{}; RA.health.v=RA.chec
 function raOrgCard(){
   const c=document.getElementById('orgCard'); if(!c||!RA_ORG) return;
   const srv=(typeof _srvOk==='undefined'||_srvOk===null)?'<span class="badge">서버 확인 중</span>':_srvOk?'<span class="badge ok">서버 연결됨</span>':'<span class="badge no">서버 연결 실패</span>';
-  c.innerHTML=`<div class="oc-n">${_e(RA_ORG.org_name)}</div><div class="oc-m">등록 ${_e(RA_ORG.reg_word)} ${RA_ORG._count!=null?RA_ORG._count+'건':'—'}${raRules()?`<br>근거 「${_e(raRules())}」`:''}</div>`+
+  c.innerHTML=(RA_ORG._generic   // 등록 내규 없는 범용 배포 — 자리표시 이름('○○기관')·'등록 0건'을 보이지 않는다
+      ?`<div class="oc-n">기관 지정 없음</div><div class="oc-m">어느 기관이든 알리오 공시 규정이나 붙여 넣은 원문으로 개정·점검합니다</div>`
+      :`<div class="oc-n">${_e(RA_ORG.org_name)}</div><div class="oc-m">등록 ${_e(RA_ORG.reg_word)} ${RA_ORG._count!=null?RA_ORG._count+'건':'—'}${raRules()?`<br>근거 「${_e(raRules())}」`:''}</div>`)+
     (_srvOk===false||typeof _srvOk==='undefined'||_srvOk===null?`<div class="oc-row">${srv}</div>`:'');   // 정상일 때는 상태를 보이지 않는다(문제가 있을 때만)
 }
 // 작업 내용은 이 브라우저(localStorage)에만 있으므로 파일로 백업·복원할 수 있게 한다

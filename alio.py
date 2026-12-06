@@ -619,6 +619,35 @@ def pdf_unscramble(text: str) -> str:
     return "\n".join(out)
 
 
+_TOC_ART = re.compile(r"^\s*(?:[^\n제]{0,60}?\d{2,5}-\d{1,3}\s*)?제\s*\d+\s*조(?:\s*의\s*\d+)?(?!\s*[(（])\s*\S")   # 괄호 없는 조 머리(목차 줄 — 앞에 쪽머리 '인사고충처리규정618-1'·'618-4'가 붙기도)
+_TOC_HEAD = re.compile(r"^\s*(?:제\s*\d+\s*[장절관편](?:\s*의\s*\d+)?|부\s*칙\s*$)")
+
+
+def pdf_drop_toc(text: str) -> str:
+    """PDF 공시본 맨 앞의 목차를 뗀다 — '제1조 목적제2조 여비의종류 …', '제9조 삭제', '제2장 국내여비', '부칙'.
+    본문 첫 조문(줄 머리 '제1조(')보다 앞에 괄호 없는 조 머리 줄이 둘 이상일 때만 목차로 본다.
+    목차를 남기면 변환기가 목차 줄을 조문으로, 목차 끝의 '부칙'을 부칙 머리로 잡아 본문 전체가 부칙이 된다."""
+    m = re.search(r"(?m)^[ \t]*제\s*1\s*조\s*[(（]", text or "")
+    if not m:
+        return text
+    head = text[:m.start()].split("\n")
+    if sum(len(re.findall(r"제\s*\d+\s*조", ln)) for ln in head if _TOC_ART.match(ln)) < 2:   # 목차 조 머리가 둘 이상(한 줄에 몰려 있어도)
+        return text
+    keep = [ln for ln in head[:-1] if not (_TOC_ART.match(ln) or _TOC_HEAD.match(ln))]
+    return "\n".join(keep + [head[-1]]) + text[m.start():]
+
+
+def pdf_drop_running_heads(text: str, title: str) -> str:
+    """'611. 여비규정' 같은 번호 붙은 규정의 PDF 쪽머리·쪽번호('여비규정611-4', '611-7')를 지운다.
+    쪽머리가 문장 한가운데 끼어 '지여비규정611-7급한다'처럼 본문을 끊는다."""
+    m = re.match(r"^\s*(\d{2,5})\s*\.\s*(\S.*)$", title or "")
+    if not m or not text:
+        return text
+    num, name = m.group(1), re.sub(r"\s+", "", m.group(2))
+    t = re.sub(r"[ \t]*".join(map(re.escape, name)) + r"[ \t]*" + num + r"[ \t]*-[ \t]*\d{1,3}(?!\d)", "", text)
+    return re.sub(r"(?<![\d\-.])" + num + r"-\d{1,3}(?![\d\-])", "", t)
+
+
 def _zip_name(i) -> str:
     """zip 안 파일 이름 — 한국어 이름은 흔히 CP949 로 적혀 있어 UTF-8 표시가 없으면 다시 읽는다."""
     n = i.filename
@@ -652,9 +681,10 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
             return hwp5.hwp_text(raw)
         if k == "pdf":
             t = hwp5.pdf_text(raw)
-            if not t:
+            if not t or (len(re.findall(r"[가-힣]", t)) < 150 and not re.search(r"제\s*\d+\s*조", t)):
+                # 글자가 거의 없고 조문 머리도 없으면 그림·윤곽선 글꼴 PDF — 빈 규정으로 올리지 않는다
                 raise AlioError("PARSE", "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).")
-            return pdf_unscramble(pdf_reflow(t))
+            return pdf_drop_toc(pdf_unscramble(pdf_reflow(t)))
     except AlioError:
         raise
     except (ValueError, zipfile.BadZipFile) as e:
@@ -686,4 +716,6 @@ def rule_text(rule: dict, budget: float | None = None) -> dict:
             _cache["text"][pick["fileNo"]] = t
             while len(_cache["text"]) > 200 or (len(_cache["text"]) > 1 and sum(map(len, _cache["text"].values())) > TEXT_CACHE_CHARS):
                 _cache["text"].pop(next(iter(_cache["text"])))
+    if _kind(pick.get("fileName") or "", b"") == "pdf" or (pick.get("fileName") or "").lower().endswith(".pdf"):
+        t = pdf_drop_running_heads(t, rule.get("title", ""))
     return {"text": t, "file": pick, "files": files}

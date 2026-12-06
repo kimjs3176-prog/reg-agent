@@ -119,3 +119,18 @@ def test_tool_schemas_advertise_generic_inputs(core):
     assert {"source_text", "alio_id", "org"} <= set(p["properties"]) and p["required"] == ["changes"]
     assert {"alio_id", "org"} <= set(tools["check_regulation"]["inputSchema"]["properties"])
     assert "org" in tools["enact_regulation"]["inputSchema"]["properties"]
+
+
+@needs_engine
+def test_amend_body_with_same_article_head_not_doubled(core):
+    """AI 가 고친 조문에 조 머리('제1조(목적)')까지 붙여 보내도 개정문에 머리가 두 번 찍히지 않는다(운영 점검)."""
+    body = "이 규정은 한국가상공단 임직원의 국내·국외 출장에 관한 사항을 정함을 목적으로 한다."
+    a = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, documents=False,
+                                changes=[{"article": "제1조", "body": "제1조(목적) " + body}])
+    b = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, documents=False,
+                                changes=[{"article": "제1조", "body": body}])
+    assert "제1조(목적) 제1조" not in a["amendment_text"]
+    assert a["amendment_text"] == b["amendment_text"] and a["verification"]["ok"]
+    c = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, documents=False,
+                                changes=[{"article": "제3조", "body": "제3조(출장 대상자) 출장자는 이사장이 명한 임직원으로 한다. 다만, 파견자를 포함한다."}])
+    assert "출장 대상자" in c["amendment_text"] and "제3조(출장 대상자) 제3조" not in c["amendment_text"]

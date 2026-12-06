@@ -608,6 +608,13 @@ function parseFilename(fname){
 
 /* ── status loading ── */
 async function loadStatus(recheck){
+  var _o=window.__ORG__||{};
+  if(_o.require_pick && _o.mode!=='org'){         /* 기관을 골라 알리오 공시 내규를 보는 배포 — 등록 내규가 없어 업로드를 쓰지 않는다 */
+    $('statusBanner').innerHTML='<div class="banner warn"><div>'
+      +'<b>이 서버는 기관을 골라 알리오 공시 내규를 보는 배포</b>라 내규 업로드를 쓰지 않습니다. '
+      +'<a href="/">첫 화면</a>에서 기관을 고르세요.</div></div>';
+    return;
+  }
   try{
     // 토큰을 넣었으면 함께 보낸다 — 서버는 토큰이 맞는 요청에만 올린 사람 이름을 보여 준다(그 밖에는 '관리자')
     var tk=(($('bToken')||{}).value||'').trim();

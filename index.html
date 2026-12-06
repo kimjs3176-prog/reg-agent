@@ -6,6 +6,12 @@
 <script>/* 기관 주소: /C0046/… 처럼 맨 앞에 기관 번호가 붙으면 그 기관 화면 — 화면 안의 길(/agent·/law·/policy·?tool=)은 번호를 뗀 _locPath() 로 본다 */
 (function(){ var m=location.pathname.match(/^\/([A-Za-z]\d{3,6})(?=\/|$)/); window.__ORG_PREFIX__=m?'/'+m[1].toUpperCase():''; })();
 function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; return b && p.toUpperCase().indexOf(b)===0 ? (p.slice(b.length)||'/') : p; }
+/* ?org=기관코드(MCP 결과 링크) — 다른 스크립트가 기관 없이 묻기(409 '먼저 기관을 고르세요') 전에 기관 주소(/기관코드/…)로 바로 옮긴다 */
+(function(){ try{ var u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();
+  if(!/^[A-Z]\d{3,6}$/.test(q)) return;
+  document.cookie='ng_org='+encodeURIComponent(q)+'; path=/; max-age=31536000; samesite=lax';
+  u.searchParams.delete('org'); window.__ORG_REDIRECT__=true;
+  location.replace('/'+q+(_locPath()==='/'?'':_locPath())+u.search+u.hash); }catch(e){} })();
 /* 화면이 주소를 바꿀 때(/agent·/?tool= 등)도 기관 번호를 앞에 붙인다 */
 (function(){ ['pushState','replaceState'].forEach(function(k){ var f=history[k]; if(!f) return;
   history[k]=function(st, t, url){ var b=window.__ORG_PREFIX__||'';
@@ -13,8 +19,13 @@ function _locPath(){ var p=location.pathname, b=window.__ORG_PREFIX__||''; retur
     return f.call(history, st, t, url); }; }); })();
 /* 같은 사이트 요청에 이 화면의 기관(X-Org)을 붙인다 — 기관 쿠키는 탭끼리 함께 쓰므로, 다른 탭에서 기관을 바꿔도
    이 화면은 자기 기관 내규로 묻는다('-' = 기관 없이 저장소 내규, 아직 고르지 않은 화면은 붙이지 않음) */
+/* 기관을 반드시 고르는 배포에서 아직 고르지 않은 화면 — 기관 내규 API 는 서버가 409(need_org)로만 답하므로 묻지 않고 그 답을 만든다 */
+function _noOrgYet(u){ var o=window.__ORG__||{}; return !!(o.require_pick && o.mode!=='org' && typeof u==='string' && /^\/api\/(internal|regs)\//.test(u)); }
+function _needOrgResp(){ return new Response(JSON.stringify({success:false, need_org:true, error:'먼저 기관을 고르세요.'}), {status:409, headers:{'Content-Type':'application/json'}}); }
 (function(){ var f=window.fetch; if(!f) return;
-  window.fetch=function(u, opt){ try{ var o=window.__ORG__||{}, v=o.id||(o.mode==='bundled'?'-':'');
+  window.fetch=function(u, opt){ if(window.__ORG_REDIRECT__) return new Promise(function(){});   // 기관 주소로 옮기는 중 — 기관 없이 묻지 않는다
+    if(_noOrgYet(u)) return Promise.resolve(_needOrgResp());   // 기관을 고르기 전 — 서버에 묻지 않는다(409 콘솔 오류 없이 같은 답)
+    try{ var o=window.__ORG__||{}, v=o.id||(o.mode==='bundled'?'-':'');
     if(v && typeof u==='string' && u.charAt(0)==='/' && u.charAt(1)!=='/'){
       opt=Object.assign({}, opt||{}); var h=new Headers(opt.headers||{}); if(!h.has('X-Org')) h.set('X-Org', v); opt.headers=h; } }catch(e){}
     return f.call(window, u, opt); }; })();
@@ -6647,6 +6658,7 @@ async function doSearchInternal(q, _mySeq){
     const r=await _sfetch(_isUrl, _isOpt);
     const d=await r.json();
     if(_mySeq !== _searchSeq) return;   // 더 새로운 검색이 시작됐으면 무시
+    if(d.need_org){ setStatus('기관을 고르면 그 기관 내규에서 찾습니다'); renderNeedOrg(); _intClearRelLaw(); return; }   // 고장이 아니다 — 고르기 안내
     if(d.error){ setStatus(`오류: ${escHtml(d.error)}`); renderInternalError(d.error);
       _intClearRelLaw(); return; }
     if(d.success && !d.article_missing) _cacheSet(`internal:${q}`, d);   // '조문 없음·삭제·부칙' 안내는 캐시 경로가 그리지 않으므로 담지 않는다
@@ -6773,6 +6785,14 @@ function _askHtml(d){
     (d.caution?`<div class="ask-caution">${escHtml(d.caution)}</div>`:'')+
     `<div class="ask-sec">근거 조문</div><div class="ask-cites">${cites}</div>`+
     `<div class="ask-foot">AI가 만든 답입니다. 최종 판단은 조문 원문과 담당 부서 확인을 거쳐 주세요.</div>`;
+}
+function renderNeedOrg(){
+  document.getElementById('results').innerHTML=`
+    <div class="empty" style="padding:36px 20px;">
+      <div class="empty-icon">${_icon('search')}</div>
+      <p style="margin-bottom:10px;">어느 기관 내규에서 찾을지 먼저 고르세요.</p>
+      <button type="button" class="wp-btn" onclick="openOrgPicker()">기관 고르기</button>
+    </div>`;
 }
 function renderInternalError(msg){
   document.getElementById('results').innerHTML=`
@@ -8579,6 +8599,7 @@ function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
     }
     return r;
   };
+  if(window.__ORG_REDIRECT__) return;                 // 맨 앞(머리) 스크립트가 이미 기관 주소로 옮기는 중
   try{ const u=new URL(location.href), q=(u.searchParams.get('org')||'').toUpperCase();   // MCP 결과 링크 등 ?org=기관코드
     if(/^[A-Z]\d{3,6}$/.test(q)){ _orgCookie(q); u.searchParams.delete('org'); location.replace('/'+q+(_locPath()==='/'?'':_locPath())+u.search+u.hash); return; } }catch(e){}
   // 기관이 정해진 화면은 주소에 기관 번호를 붙여 둔다(그대로 복사해 공유하면 그 기관이 열린다)

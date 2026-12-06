@@ -213,3 +213,25 @@ def test_list_kept_in_kv_longer_than_refresh_period(monkeypatch, tmp_path):
     O.reg_list("C9995", force=True)
     ex = [int(c[c.index("EX") + 1]) for c in sets if c[0] == "SET" and c[1] == "ng:C9995:list"]
     assert ex and ex[0] >= 7 * 86400 and O.LIST_KEEP > O.LIST_TTL
+
+
+def test_prepare_on_partial_instance_fills_from_pack(kv, monkeypatch):
+    """일부만 받아 둔 서버(로컬 manifest 가 모자람) — 다른 서버가 묶음을 두며 규정별 키를 지웠어도
+    prepare 가 ALIO 에서 다시 받지 않고 묶음에서 채운다(운영: 한국마사회 38개를 하루 두 번 다시 받음)."""
+    N, O = kv["N"], kv["O"]
+    kv["fresh"]()
+    assert O.warm(OID)                                       # 묶음을 두고 규정별 키를 지운다
+    first = _tree(O)
+    assert not any(f"ng:{OID}:{O._key(r)}" in kv["store"] for r in kv["regs"])
+    d = O.org_dir(OID)                                       # 이 서버는 앞의 넷만 가진 채로 남았다
+    man = O._read_json(os.path.join(d, "manifest.json"))
+    keep = {O._key(r) for r in kv["regs"][:4]}
+    for m in man:
+        if f"{m['alio_idx']}:{m['alio_mod']}" not in keep:
+            shutil.rmtree(os.path.join(d, "regulations", m["slug"]), ignore_errors=True)
+    O._write_json(os.path.join(d, "manifest.json"), [m for m in man if f"{m['alio_idx']}:{m['alio_mod']}" in keep])
+    O._ctx.pop(OID, None)
+    monkeypatch.setattr(O, "_convert", lambda *a, **k: pytest.fail("묶음에 있는데 ALIO 에서 다시 받음"))
+    st = O.prepare(N, OID, budget=10)
+    assert st["done"] and st["ready"] == len(kv["regs"])
+    assert {m["title"] for m in _tree(O)["manifest"]} == {m["title"] for m in first["manifest"]}

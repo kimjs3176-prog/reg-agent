@@ -809,6 +809,11 @@ def _norm_changes(changes):
             continue
         t = str(c.get("type") or ("delete" if c.get("delete") else "modify")).lower()
         body = str(c.get("body") or "")[:20000]
+        head = re.match(r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]([^)）\n]{0,100})[)）])?[ \t]*", body)
+        head_title = ""
+        if head and (head.group(1) + (f"의{head.group(2)}" if head.group(2) else "")) == no:
+            # 본문 앞에 같은 조 머리('제1조(목적)')를 붙여 보내면 떼고 제목으로 쓴다 — 개정문에 '제1조(목적) 제1조(목적)'가 겹쳤다
+            body, head_title = body[head.end():].lstrip(), (head.group(3) or "").strip()
         if total + len(body) > MAX_CHANGE_CHARS:
             warn.append(f"고친 조문이 너무 길어 {_lbl(no)}부터는 빼었습니다(합계 {MAX_CHANGE_CHARS:,}자까지).")
             break
@@ -816,6 +821,8 @@ def _norm_changes(changes):
         e = {"article": no, "type": t if t in ("modify", "insert", "delete") else "modify", "body": body}
         if c.get("title") is not None and str(c.get("title")).strip():        # 비우면 현행 제목
             e["title"] = str(c["title"])[:100]
+        elif head_title:
+            e["title"] = head_title
         if no in by:
             warn.append(f"{_lbl(no)}가 두 번 들어와 마지막 것을 썼습니다.")
         else:
@@ -1088,7 +1095,7 @@ TOOLS = [
              "article": {"type": "string", "description": "조 번호(예: 제15조, 15, 3의2)"},
              "type": {"type": "string", "enum": ["modify", "insert", "delete"], "description": "개정(기본)·신설·삭제"},
              "title": {"type": "string", "description": "조 제목(비우면 현행 제목)"},
-             "body": {"type": "string", "description": "고친 뒤의 조 본문 전체(항은 ①② 등으로 줄을 나눈다). 삭제면 비운다."}},
+             "body": {"type": "string", "description": "고친 뒤의 조 본문 전체(항은 ①② 등으로 줄을 나눈다. 앞의 조 머리 '제N조(제목)'는 붙여도 된다). 삭제면 비운다."}},
              "required": ["article"]}},
          "appendix_changes": {"type": "array", "description": "고칠 별표(선택)", "items": {"type": "object", "properties": {
              "id": {"type": "string", "description": "예: 별표 2"}, "head": _STR, "body": {"type": "string", "description": "고친 뒤의 별표 본문 전체"}}, "required": ["id", "body"]}},
