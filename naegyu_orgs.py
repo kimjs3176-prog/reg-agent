@@ -717,6 +717,7 @@ def _store(oid: str, slug: str, item: dict) -> dict:
 # ── 실패 분류 — 일시 오류(연결·시간 초과·5xx)는 다음 준비 때 다시, 파일 자체 문제(첨부 없음·읽을 수 없는 형식)는 바로 실패 ──
 TEMP_TRIES = int(os.environ.get("NAEGYU_TEMP_TRIES", "3"))   # 일시 오류를 이만큼 겪은 파일은 '읽지 못한 파일'로 보인다(다시 시도로 풀림)
 START_MIN = 8.0                         # 남은 시간이 이보다 적으면 새 파일을 시작하지 않는다(받다가 끊기면 헛일)
+PREPARE_WALL = float(os.environ.get("NAEGYU_PREPARE_WALL", "50"))   # 준비 한 번의 전체 상한(초) — 받기·저장·색인·묶음까지(Vercel 60초 안)
 GRACE = 5.0                             # 마감 뒤 이미 받는 중인 파일을 이만큼 더 기다린다(운영 측정: 마감 뒤 저장·KV 에 수 초 — 36+5+여유 < 60)
 _PERM_KINDS = ("NO_FILE", "PARSE", "GONE", "BIG")   # BIG: 받을 수 있는 크기를 넘는 파일 — 다시 받아도 같다
 
@@ -772,13 +773,19 @@ def status(oid: str) -> dict:
             "stale": bool(lst) and time.time() - float((lst or {}).get("at") or 0) >= LIST_TTL}
 
 
-def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0) -> dict:
+def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0,
+            hard_end: float | None = None) -> dict:
     """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·더 받지 않을 실패는 건너뛴다.
     · 같은 기관을 다른 요청이 준비하는 중이면 기다리지 않고 busy 로 답한다(화면이 잠시 뒤 다시 부른다)
     · 일시 오류 파일은 이번에 시간이 남으면 한 번 더, 아니면 다음 준비 때 다시(TEMP_TRIES 번까지)
-    · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)"""
+    · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)
+    · hard_end: 이 시각(time.time())까지는 반드시 돌려준다 — 저장·색인·묶음은 남은 시간이 넉넉할 때만(60초 초과 방지)"""
     budget = budget or PREPARE_BUDGET
     t_start = time.time()
+    hard_end = min(hard_end or t_start + PREPARE_WALL, t_start + PREPARE_WALL)
+
+    def left() -> float:
+        return hard_end - time.time()
     tm = _Timer(f"prepare {oid}")
     deadline = t_start + budget
     touch(oid)
@@ -823,7 +830,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                 return
             added.append(e)
             failed.pop(_key(r), None)
-            if put_kv:
+            if put_kv and left() > 6:                    # 시간이 빠듯하면 KV 는 건너뛴다(이 서버엔 저장됨 — 다음 준비·묶음이 채운다)
                 _kv_put(N, oid, _key(r), {k: item[k] for k in ("entry", "html", "text")})
 
         byk = {_key(r): r for r in todo}
@@ -865,7 +872,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                     r = queue.pop(0)
                     futs[ex.submit(_convert, N, oid, r, deadline)] = r
                     started[_key(r)] = deadline - time.time()
-                hard = deadline + GRACE                  # 이미 받는 중인 파일은 마감 뒤 조금 더 기다린다
+                hard = min(deadline + GRACE, hard_end - 8)   # 이미 받는 중인 파일은 마감 뒤 조금 더(저장할 시간은 남긴다)
                 if not futs or time.time() >= hard:
                     break
                 done, _ = cf.wait(futs, timeout=max(0.05, min(hard - time.time(), 2.0)), return_when=cf.FIRST_COMPLETED)
@@ -908,13 +915,13 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
         if st["done"] and not os.path.isfile(mp) and st["total"]:
             _write_json(mp, [])                          # 모두 실패한 기관도 '준비됨'으로(화면이 같은 409 를 되풀이하지 않게)
         if st["done"] and (added or not os.path.isfile(os.path.join(org_dir(oid), HEALTH_KEY + ".json"))) \
-                and time.time() - t_start < budget + GRACE + 4:
+                and time.time() - t_start < budget + GRACE + 4 and left() > 6:
             health_precompute(oid)                       # 첫 건강검진이 수 초 걸리지 않게(새 인스턴스는 KV 에 남긴 것을 읽는다)
             tm.mark("health")
-            if time.time() - t_start < budget + GRACE + 8:
+            if time.time() - t_start < budget + GRACE + 8 and left() > 6:
                 derived_precompute(oid)                  # 첫 검색도(새 인스턴스는 KV 에 남긴 색인을 받는다)
                 tm.mark("derived")
-        if st["done"] and added and time.time() - t_start < budget + GRACE + 10:
+        if st["done"] and added and time.time() - t_start < budget + GRACE + 10 and left() > 10:
             pack_save(N, oid)                            # 새 인스턴스가 왕복 몇 번에 채우도록 묶음으로도 둔다
             tm.mark("pack_save")
         return {**st, "took": round(time.time() - t_start, 1)}
@@ -1514,7 +1521,7 @@ def warm(oid: str, budget: float = 20.0) -> bool:
             finally:
                 lk.release()
             if res == "partial":                         # 목록은 새것인데 KV 에 빠진 규정이 있다 — 예전처럼 준비를 이어 간다
-                prepare(N, oid, budget=max(5.0, budget - (time.time() - t0)))
+                prepare(N, oid, budget=max(5.0, budget - (time.time() - t0)), hard_end=t0 + budget + 10)
                 tm.mark("prepare")
         finally:
             _prep_sem.release()
@@ -1879,7 +1886,7 @@ def _mcp_prepare(oid: str, t0: float) -> str | None:
     if not _prep_sem.acquire(timeout=5):
         return f"⏳ 이 서버가 다른 기관 내규를 불러오는 중입니다. 10초쯤 뒤에 {again}."
     try:
-        d = prepare(N, oid, budget=max(5.0, min(MCP_PREP_BUDGET, 38.0 - (time.time() - t0))))
+        d = prepare(N, oid, budget=max(5.0, min(MCP_PREP_BUDGET, 38.0 - (time.time() - t0))), hard_end=t0 + 48)
     except ValueError:
         return f"알리오 공시 기관에서 기관코드 {oid}{'을' if _jong(oid) else '를'} 찾지 못했습니다. find_org 로 기관을 찾아 agency 에 넣으세요."
     except Exception as e:                               # noqa: BLE001 — ALIO 연결·응답 오류: 받은 것은 남기고 다음 호출이 이어 받는다
