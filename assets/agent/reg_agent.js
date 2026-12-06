@@ -614,13 +614,13 @@ const RA_WIZ={
     {t:'참고 자료', d:'상위법 근거·비슷한 규정을 고르면 초안이 더 정확해집니다. 건너뛰어도 됩니다.', opt:1},
     {t:'조문 초안', d:'버튼 하나로 조문 초안을 만들고 바로 고쳐 씁니다.'},
     {t:'점검·검토', d:'형식 오류와 심의기준을 미리 점검합니다.'},
-    {t:'문서 받기', d:'규정안·이유서·공고문을 한글·Word로 저장합니다.'},
+    {t:'문서 받기', d:'규정안·이유서·공고문을 한글(hwpx)로 저장합니다.'},
   ],
   amend:[
     {t:'대상 고르기', d:'개정할 내규를 불러와 고칠 조문이나 별표·서식을 체크합니다.'},
     {t:'고치기', d:'개정 의도를 적고 수정안을 만들거나 직접 고칩니다.'},
     {t:'확인·검토', d:'“모두 점검하기” 한 번으로 대비표·인용 영향·점검·같은 문장·개정문 검증·사전검토를 확인합니다.'},
-    {t:'문서 받기', d:'개정문·대비표·이유서·공고문을 한글·Word로 저장합니다.'},
+    {t:'문서 받기', d:'개정문·대비표·이유서·공고문을 한글(hwpx)로 저장합니다.'},
   ],
 };
 // 단계마다 들어갈 수 있는지(빈 문자열이면 가능, 아니면 그 이유)·끝났는지
@@ -2732,7 +2732,7 @@ function raDocsView(mode){
   return `<div class="ra-dtabs">${tabs}</div><div class="ra-docbox">${body}</div>`+
     `<div id="raNota">${raNotaView(mode)}</div>`+
     `<div class="ra-save">${all}<div class="ra-row"><button class="svc-btn ghost" onclick="raCopyDoc('${mode}')">복사</button><button class="svc-btn ghost" onclick="raPrintDoc('${mode}')">인쇄</button>`+
-    `<span class="ra-sep"></span><button class="svc-btn yes" onclick="raExport('${mode}','hwpx')">한글(.hwpx)</button><button class="svc-btn" onclick="raExport('${mode}','docx')">Word(.docx)</button></div></div>`+
+    `<span class="ra-sep"></span><button class="svc-btn yes" onclick="raExport('${mode}','hwpx')">한글(.hwpx)</button></div></div>`+
     raSubmitPanel(mode,B)+                                              // 문서·저장 단추를 먼저 보이고, 제출 정보 입력은 그 아래(접힘)
     `<div class="ra-meta"><span class="ra-days">사전예고 ${RA_ORG.notice_days}일↑</span><span class="ra-days">직원 의견수렴 ${RA_ORG.staff_days}일↑</span>${raTip(`사전예고는 국민 권리·의무 관련 ${RA_ORG.reg_word}${raRefP('notice_public')}일 때, 직원 의견수렴은 ${raRef('staff')?`「${raRules()}」 ${raRef('staff')}에 따라`:'기관 절차에 따라'} — 절차 안내를 확인하세요.`)}</div>`;
 }
@@ -2770,7 +2770,7 @@ function raPrintDoc(mode){
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${_e(B.c.title)}</title><style>body{font-family:'Malgun Gothic',sans-serif;font-size:13px;line-height:1.7;padding:24px;}pre{white-space:pre-wrap;font-family:inherit;}table{width:100%;border-collapse:collapse;}td,th{border:1px solid #444;padding:8px;vertical-align:top;width:50%;}th{background:#eee;}u.ra-d{text-decoration:underline;color:#b91c1c;}u.ra-i{text-decoration:underline;color:#1d4ed8;font-weight:600;}</style></head><body>${inner}</body></html>`);
   w.document.close(); w.focus(); setTimeout(()=>w.print(),300);
 }
-// 대비표 셀 HTML(<u class="ra-d|ra-i">·<br>) → 문서 서식 구간 [{s, u}] — 한글·Word 파일에도 밑줄을 살린다
+// 대비표 셀 HTML(<u class="ra-d|ra-i">·<br>) → 문서 서식 구간 [{s, u}] — 한글 파일에도 밑줄을 살린다
 function raHtmlRuns(html){
   const un=x=>String(x).replace(/<br\s*\/?>/g,'\n').replace(/<[^>]+>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
   const out=[], re=/<u class="ra-([di])">([\s\S]*?)<\/u>/g; let last=0, m;
@@ -3157,7 +3157,7 @@ function raSubmitPanel(mode, B){
   const ck=raSubmitCheck(mode,B), ce=ck.filter(x=>x.st==='err').length, cw=ck.filter(x=>x.st==='warn').length;
   return `<details class="ra-det ra-subp"${RA[mode].subOpen||ce?' open':''} ontoggle="RA['${mode}'].subOpen=this.open;_raSave()"><summary><b>${raIc('doc')}심의 제출 준비</b> <span class="ra-chip ${ce?'bad':cw?'warn':'ok'}">${ce?`고칠 문제 ${ce}건`:cw?`보완 권장 ${cw}건`:'제출 준비 완료'}</span> <span class="ra-sub">제안 부서·심의일 등 입력${raRules()?` · 「${_e(raRules())}」 [별지 제3호 서식] 기준`:''}</span></summary>`+
     form+aiBox+need+`<div id="raSubCk">${raSubmitCheckView(mode,B)}</div>`+
-    `<div class="ra-row"><button class="svc-btn yes" onclick="raSubmitExport('${mode}','hwpx')">${raIc('doc')}심의 제출 패키지 한글(.hwpx)</button><button class="svc-btn" onclick="raSubmitExport('${mode}','docx')">Word(.docx)</button>${raTip('아래에서 체크한 문서를 심의안건서 → 내규안 → 신구조문대비표 → 이유서 → 의견수렴 결과 → (자체 규제심사서·부패영향평가 기초자료) → 사전검토 의견서 순서로 한 파일에 담습니다. 심의안건서의 붙임 목록도 담은 문서에 맞춥니다.')}</div></details>`;
+    `<div class="ra-row"><button class="svc-btn yes" onclick="raSubmitExport('${mode}','hwpx')">${raIc('doc')}심의 제출 패키지 한글(.hwpx)</button>${raTip('아래에서 체크한 문서를 심의안건서 → 내규안 → 신구조문대비표 → 이유서 → 의견수렴 결과 → (자체 규제심사서·부패영향평가 기초자료) → 사전검토 의견서 순서로 한 파일에 담습니다. 심의안건서의 붙임 목록도 담은 문서에 맞춥니다.')}</div></details>`;
 }
 function raSubPickReq(mode){ RA[mode].picks=raSubmitDefaults(mode); _raSave(); raRerender(mode); _toast('필요한 서식만 담았습니다.'); }
 const RA_SUBMIT_ORDER=['request','agenda','law','cmp','reason','notice','staff','opinion','regul','corrupt','review'];
@@ -3246,7 +3246,7 @@ function raLedgerView(){
   const rows=items.slice(0,200).map(x=>`<tr><td>${_e(x.at)}</td><td>${_e(RA_LEDGER_K[x.kind]||x.kind)}</td><td>${_e(x.reg||'')}</td><td>${x.ai?`<span class="ra-chip sem">${_e(x.ai)}</span>`:'규칙 기반'}</td>`+
     `<td>${x.total?`${x.edited}/${x.total}`:'—'}</td><td>${x.cites?`${x.cites_ok}/${x.cites}`:'—'}</td><td>${x.reviewed?`확인 ${_e(x.who||'')}`:'<span class="ra-chip warn">미확인</span>'}</td><td>${x.stored?'저장됨':x.pending?'<span class="ra-chip warn" title="기관 대장에 아직 못 보냈습니다. 다음에 자동으로 다시 보냅니다.">대기</span>':'—'}</td></tr>`).join('');
   const table=items.length?`<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>일시</th><th>산출물</th><th>대상</th><th>AI</th><th>AI 작성분 수정/전체</th><th>인용 원문 일치</th><th>검토</th><th>기관 대장</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    :`<div class="ra-empty sm">${raIc('doc')}아직 저장한 산출물이 없습니다. 자문 회신·제정·개정 문서를 한글·Word로 저장하면 여기에 쌓입니다.</div>`;
+    :`<div class="ra-empty sm">${raIc('doc')}아직 저장한 산출물이 없습니다. 자문 회신·제정·개정 문서를 한글(hwpx)로 저장하면 여기에 쌓입니다.</div>`;
   const acts=items.length?`<div class="ra-row"><button class="svc-btn" onclick="raLedgerCsv()">${raIc('doc')}CSV로 받기</button><button class="svc-btn ghost" onclick="raLedgerClear()">이 브라우저 대장 비우기</button></div>`:'';
   const S=L.srv;
   if(!S) setTimeout(raLedgerSrv,0);
@@ -3255,7 +3255,7 @@ function raLedgerView(){
     :raArr(S.months).length?`<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>월</th><th>산출물</th><th>종류</th><th>AI 활용</th><th>검토 확인</th><th>AI 작성분 수정</th><th>인용 원문 일치</th></tr></thead><tbody>`+
       S.months.map(m=>`<tr><td>${_e(m.month)}</td><td>${m.count}</td><td>${Object.entries(m.kinds||{}).map(([k,n])=>`${_e(RA_LEDGER_K[k]||k)} ${n}`).join(''+RA_VR+'')}</td><td>${m.ai}</td><td>${raPct(m.reviewed,m.count)}</td><td>${raPct(m.edited,m.total)}</td><td>${raPct(m.cites_ok,m.cites)}</td></tr>`).join('')+`</tbody></table></div>`
     :`<div class="ra-empty sm">기관 대장에 아직 기록이 없습니다.</div>`;
-  return `<div class="ra-wide">${raSec(1,'내 작업 실적',raTip('AI가 만든 결과(초안·회신·검토의견)를 사람이 확인해 실제 업무 문서로 저장한 기록입니다. 문서를 한글·Word로 저장할 때 자동으로 남습니다.'),
+  return `<div class="ra-wide">${raSec(1,'내 작업 실적',raTip('AI가 만든 결과(초안·회신·검토의견)를 사람이 확인해 실제 업무 문서로 저장한 기록입니다. 문서를 한글(hwpx)로 저장할 때 자동으로 남습니다.'),
       tiles+`<div class="ra-row"><label class="ra-f ra-me"><span>검토자(직위·성명)</span><input class="ra-in" value="${_e(raMe())}" placeholder="예) 주임 홍길동" oninput="raMeSet(this.value)"></label></div>`+table+acts)}`+
     `${raSec(2,'기관 전체 실적(월별)',raTip('켜 두면(LEDGER_ENABLED=1) 서버에 저장 시각·산출물 종류·형식·대상 내규명·AI 모델·작성분과 수정 수·인용 일치 수·검토 확인 여부만 모입니다. 문서 본문·질의 내용·검토자 이름은 보내지 않습니다.'),srv)}</div>`;
 }
@@ -3570,7 +3570,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   A.docTab='report';
-  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing?' — 대상 확인 필요':''),sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」${raJosa(A.title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':'지시대로 조를 삭제하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글·Word로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글·Word로 저장하세요.'),
+  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing?' — 대상 확인 필요':''),sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」${raJosa(A.title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':'지시대로 조를 삭제하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
 async function raAgEnact(P, step, fin, stop){
@@ -3597,7 +3597,7 @@ async function raAgEnact(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'내규안'+RA_VR+'제정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   E.docTab='report';
-  RA.agent.done={title:`「${E.title||'새 내규'}」 자료조사·제정안·검토 보고서가 준비됐습니다`,sub:'검토 보고서를 확인하고, 조문을 다듬은 뒤 한글·Word로 저장하세요.',
+  RA.agent.done={title:`「${E.title||'새 내규'}」 자료조사·제정안·검토 보고서가 준비됐습니다`,sub:'검토 보고서를 확인하고, 조문을 다듬은 뒤 한글(hwpx)로 저장하세요.',
     acts:[['검토 보고서 열기',"raTab('enact');setTimeout(()=>raGoDoc('enact','report'),80)",1],['제정 결과 열기',"RA.enact.step=2;raTab('enact')"]]};
 }
 // 개정 요청의 낱말이 그 내규에 없을 때 — 같은 요청을 모든 내규 일괄 정비로 이어서 실행
@@ -4142,7 +4142,7 @@ function raBulkDocsView(){
   const tabs=RA_BULK_DOCS.map(([k,l])=>`<button class="ra-dtab${tab===k?' on':''}" onclick="raSet('bulk.docTab','${k}');raRerender('bulk')">${raIc(RA_DOC_IC[k]||'doc')}${l}</button>`).join('');
   const body=tab==='cmp'?`<table class="ra-cmp"><thead><tr><th>현 행</th><th>개 정 안</th></tr></thead><tbody>${D.cmp.map(r=>r.reg?`<tr><td colspan="2" class="ra-cmp-reg">「${_e(r.reg)}」</td></tr>`:`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table>`:`<pre class="ra-doc">${_e(D[tab])}</pre>`;
   return `<div class="ra-dtabs">${tabs}</div><div class="ra-docbox">${body}</div><div class="ra-row"><button class="svc-btn" onclick="raBulkCopy()">복사</button><span class="ra-sep"></span>`+
-    `<button class="svc-btn yes" onclick="raBulkExport('hwpx')">한글(.hwpx)로 저장</button><button class="svc-btn" onclick="raBulkExport('docx')">Word(.docx)로 저장</button></div>`;
+    `<button class="svc-btn yes" onclick="raBulkExport('hwpx')">한글(.hwpx)로 저장</button></div>`;
 }
 function raBulkCopy(){ const D=raBulkDocs(), tab=RA.bulk.docTab||'amend'; _copyText(tab==='cmp'?D.cmp.map(r=>r.reg?`■ 「${r.reg}」`:`[현행]\n${r[2]}\n[개정안]\n${r[3]}`).join('\n\n'):D[tab], ()=>_toast('복사했습니다.')); }
 function raBulkExport(fmt){
@@ -4228,7 +4228,7 @@ function raAdvResView(d){
   const cc=d.cite_check||null;
   const chk=`<div class="ra-row ra-aichk"><label class="ra-chk"><input type="checkbox" id="raAdvRv" ${d.reviewed?'checked':''} onchange="raAdvReviewed(this.checked)"> 근거 조문과 대조해 검토했습니다${cc&&cc.n?` <span class="ra-sub">AI 인용 ${cc.n}건 중 ${cc.ok}건 원문 일치</span>`:''}${d.edited?' <span class="ra-chip ok">담당자 수정</span>':''}</label>`+
     `<label class="ra-f ra-me"><span>검토자(직위·성명)</span><input class="ra-in" value="${_e(raMe())}" placeholder="예) 주임 홍길동" oninput="raMeSet(this.value)"></label></div>`;
-  const acts=chk+`<div class="ra-row"><button class="svc-btn${ed?' yes':''}" onclick="raAdvEdit(${!ed})">${raIc('amend')}${ed?'고치기 마침':'회신 고치기'}</button><button class="svc-btn" onclick="raAdvCopy()">회신 복사</button><span class="ra-sep"></span><button class="svc-btn yes" onclick="raAdvExport('hwpx')">한글(.hwpx)로 저장</button><button class="svc-btn" onclick="raAdvExport('docx')">Word(.docx)로 저장</button></div>`;
+  const acts=chk+`<div class="ra-row"><button class="svc-btn${ed?' yes':''}" onclick="raAdvEdit(${!ed})">${raIc('amend')}${ed?'고치기 마침':'회신 고치기'}</button><button class="svc-btn" onclick="raAdvCopy()">회신 복사</button><span class="ra-sep"></span><button class="svc-btn yes" onclick="raAdvExport('hwpx')">한글(.hwpx)로 저장</button></div>`;
   if(d.expc&&d.expc.loading&&!_raExpcBusy) setTimeout(()=>raAdvExpc(d),0);   // 찾는 중에 새로 고친 경우 다시 찾는다
   return head+ans+li('조건·절차',d.conditions)+li('유의사항',d.caveats)+basis+fu+laws+raAdvExpcView(d)+
     (src.length?raSub(`근거 조문 ${src.length}건`,cards):'')+acts+
@@ -4917,7 +4917,7 @@ function raGantt(st, sc){
     `<div class="ra-stack-l"><span class="t-acc"><i></i>기간 단계</span><span><i class="ra-g-ms ra-g-lg"></i>당일 처리</span>${today>=0&&today<=tot?'<span class="ra-g-lnow">오늘</span>':''}${tg!=null?'<span class="ra-g-ltg">목표 시행일</span>':''}</div></div>`;
 }
 
-// ── 추진계획표 내보내기(한글·Word) ──────────────────────────────────────────
+// ── 추진계획표 내보내기(한글) ──────────────────────────────────────────
 function raPlanExport(fmt){
   const st=raProcState(), sc=raSchedule(st.live), mode=raProcDocMode();
   const names=Object.fromEntries(RA_DOCS[mode||'enact']), title=(mode&&RA[mode].title)||'○○';
@@ -5046,7 +5046,7 @@ function raProcView(){
     `<label class="ra-f"><span>목표 시행일 ${raTip('정하면 여유·부족 일수를 계산하고 일정표에 표시합니다.')}</span><input type="date" class="ra-in" value="${_e(P.target||'')}" onchange="raPlanSet('target',this.value)"></label>`+
     `<div class="ra-plan-s">${raStats([{v:`${sc.total}일`,l:'최소 소요',ic:'proc',tone:'acc',tip:sc.brk.join(' + ')},{v:raMd(sc.end),l:'시행 가능일',ic:'check',tone:'acc'},...(sc.slack!=null?[{v:sc.slack>=0?`+${sc.slack}일`:`${sc.slack}일`,l:sc.slack>=0?'목표까지 여유':'목표 대비 부족',ic:sc.slack>=0?'check':'alert',tone:slackTone}]:[])])}</div></div>`+
     raGantt(st,sc)+
-    `<div class="ra-save"><div class="ra-row" style="margin:0"><span class="ra-sub">${raIc('doc')} 추진계획표 — 단계·담당·근거·예정일·산출 문서·상태</span><span class="ra-sep"></span><button class="svc-btn yes" onclick="raPlanExport('hwpx')">한글(.hwpx)</button><button class="svc-btn" onclick="raPlanExport('docx')">Word(.docx)</button><button class="svc-btn" title="단계별 예정일을 Outlook·구글·네이버 캘린더로 가져올 수 있는 파일(전날 오전 9시 알림)" onclick="raPlanIcs()">캘린더(.ics)</button></div></div>`;
+    `<div class="ra-save"><div class="ra-row" style="margin:0"><span class="ra-sub">${raIc('doc')} 추진계획표 — 단계·담당·근거·예정일·산출 문서·상태</span><span class="ra-sep"></span><button class="svc-btn yes" onclick="raPlanExport('hwpx')">한글(.hwpx)</button><button class="svc-btn" title="단계별 예정일을 Outlook·구글·네이버 캘린더로 가져올 수 있는 파일(전날 오전 9시 알림)" onclick="raPlanIcs()">캘린더(.ics)</button></div></div>`;
   const sum=(RA_ORG.rules_summary||[]).map(([h,t])=>`<div class="ra-rule"><b>${_e(h)}</b><p>${_e(t)}</p></div>`).join('');
   return `<div class="ra-wide ra-procdash">${kpis}`+
     raSec(1,'해당 여부',raTip('답에 따라 단계·기간·문서가 정해집니다. 답하지 않은 조건에 걸린 단계는 “조건 미정”으로 표시됩니다.'),qs)+

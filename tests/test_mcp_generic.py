@@ -105,7 +105,7 @@ def test_amend_from_alio_and_short_link(core, monkeypatch, client):
     d = r["structuredContent"]
     assert not r["isError"], d
     assert "제2조제1항 중 “2만원”을 “3만원”으로 한다." in d["amendment_text"] and d["verification"]["ok"]
-    link = d["download"]["docx"]
+    link = d["download"]["hwpx"]
     tok = link.rsplit("/", 1)[1]
     op, inp = core.read_token(tok)
     assert inp.get("alio_id") == rid and "source_text" not in inp and len(tok) < 1500

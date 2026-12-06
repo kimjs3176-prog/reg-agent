@@ -257,11 +257,11 @@ def _batch(msgs, base, deadline=None):
 
 @bp.route("/api/mcp/doc/<fmt>/<token>")
 def mcp_doc(fmt, token):
-    """MCP 결과의 내려받기 링크 — 링크에 담긴 요청을 다시 실행해 한글(hwpx)·Word(docx) 문서 세트를 만든다."""
+    """MCP 결과의 내려받기 링크 — 링크에 담긴 요청을 다시 실행해 한글(hwpx) 문서 세트를 만든다(서류 세트는 hwpx 로만 준다)."""
     if not enabled():
         return Response("Not Found", status=404)
-    if fmt not in ("hwpx", "docx"):
-        return Response("형식은 hwpx·docx 중 하나입니다.", status=404, mimetype="text/plain; charset=utf-8")
+    if fmt != "hwpx":
+        return Response("서류 세트는 한글(hwpx)로만 받을 수 있습니다. 주소의 형식을 hwpx 로 바꿔 여세요.", status=404, mimetype="text/plain; charset=utf-8")
     deadline = core.request_deadline()                   # 알리오 다시 읽기·엔진을 함수 제한(60초) 전에 끝낸다
     if rate_limited():                                   # 링크를 열면 엔진을 다시 돌리므로 같은 상한으로 센다
         r = Response("요청이 너무 많습니다. 잠시 후 다시 시도하세요.", status=429, mimetype="text/plain; charset=utf-8")

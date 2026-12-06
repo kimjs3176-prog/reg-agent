@@ -101,8 +101,8 @@ def test_run_agent_with_download_links(client):
     f = client.get(link.split("vercel.app", 1)[1])
     assert f.status_code == 200 and f.data[:2] == b"PK" and len(f.data) > 3000
     assert "filename*=UTF-8''%EC%97%AC%EB%B9%84" in f.headers["Content-Disposition"]
-    f = client.get(d["download"]["docx"].split("vercel.app", 1)[1])
-    assert f.status_code == 200 and f.data[:2] == b"PK"
+    assert "docx" not in d["download"]                                                    # 서류 세트는 한글(hwpx)로만
+    assert client.get(link.split("vercel.app", 1)[1].replace("/doc/hwpx/", "/doc/docx/")).status_code == 404
     assert client.get("/api/mcp/doc/hwpx/not-a-token").status_code == 400
     assert client.get("/api/mcp/doc/pdf/x").status_code == 404
     # 문서 링크를 원하지 않으면 주지 않는다
@@ -117,7 +117,7 @@ def test_signed_links_with_token(client, monkeypatch):
     monkeypatch.setenv("MCP_TOKEN", "s3cret")
     auth = {**PUB, "Authorization": "Bearer s3cret"}
     d = call(client, "amend_regulation", {"regulation": "여비규정", "changes": [{"article": "제20조", "type": "delete"}]}, headers=auth)["structuredContent"]
-    link = d["download"]["docx"].split("vercel.app", 1)[1]
+    link = d["download"]["hwpx"].split("vercel.app", 1)[1]
     assert "." in link.rsplit("/", 1)[1]                                                           # 서명이 붙는다
     assert client.get(link).status_code == 200                                                     # 링크만으로 받는다(머리글 없이)
     forged = link.rsplit(".", 1)[0] + ".AAAAAAAAAAAAAAAAAAAAAAAA"
@@ -170,6 +170,6 @@ def test_download_markdown_link_is_named(client):
     """내려받기 링크는 주소가 길어(요청을 링크에 담는다) 이름 붙은 마크다운으로도 준다 — 화면에 긴 주소가 그대로 나오지 않게."""
     d = call(client, "run_agent", {"request": "여비규정 제15조의 일비를 3만원으로 올려줘"}, headers=PUB)["structuredContent"]
     md = d["download"]["markdown"]
-    assert md.startswith("[한글(hwpx) 문서 세트 내려받기](") and d["download"]["hwpx"] in md and d["download"]["docx"] in md
+    assert md.startswith("[한글(hwpx) 문서 세트 내려받기](") and d["download"]["hwpx"] in md and "docx" not in md and "Word" not in md
     assert "download.markdown" in rpc(client, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                                              "clientInfo": {"name": "t", "version": "0"}}).get_json()["result"]["instructions"]

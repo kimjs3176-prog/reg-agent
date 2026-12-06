@@ -120,7 +120,7 @@ def test_references_go_into_amend_and_enact_documents(client, alio_fake):
                                           "references": [{"agency": "한국농어촌공사", "regulation": "드론 운영규정", "article": "5", "title": "비행 승인"}]})["structuredContent"]
     assert e["article_count"] == 3 and e["category"] == "지침" and e["check"]["errors"] == 0 and e["review"]["criteria"]
     assert e["references"][0]["article"] == "제5조"
-    f = client.get(e["download"]["docx"].split("vercel.app", 1)[1])
+    f = client.get(e["download"]["hwpx"].split("vercel.app", 1)[1])
     assert f.status_code == 200 and f.data[:2] == b"PK"
     assert call(client, "enact_regulation", {"title": "x지침", "text": "조문 없음"})["isError"]
 
