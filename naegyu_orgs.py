@@ -313,8 +313,30 @@ def _kv_get(N, oid: str, keys: list) -> dict:
     return out
 
 
+def _r2():
+    try:
+        import r2_store
+    except ImportError:                                  # requests 가 없는 환경 등
+        return None
+    return r2_store if r2_store.on() else None
+
+
+def _r2_key(oid: str, base: str, sha: str) -> str:
+    return f"ng/{oid}/{base.replace(':', '-')}-{sha[:16]}.gz"
+
+
 def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float = KV_TTL) -> dict | None:
-    """큰 값(이미 압축한 바이트)을 KV_MAX 조각으로 나눠 둔다 — 조각마다 따로(Upstash 요청 1MB), 동시에. → {parts, sha} | None(너무 큼)."""
+    """큰 값(이미 압축한 바이트)을 둔다 → 목차 {parts, sha(, r2)} | None(너무 큼).
+    R2 가 켜져 있으면 R2 객체 하나로(KV 에는 목차만), 아니면 KV_MAX 조각으로 나눠 KV 에(Upstash 요청 1MB), 동시에."""
+    sha = hashlib.sha256(raw).hexdigest()
+    R2 = _r2()
+    if R2 is not None:
+        key = _r2_key(oid, base, sha)
+        try:
+            if R2.put(key, raw):
+                return {"parts": 0, "sha": sha, "r2": key, "size": len(raw)}
+        except Exception as e:                           # noqa: BLE001 — R2 가 안 되면 예전처럼 KV 조각
+            print(f"[org] R2 쓰기 실패({oid} {base}): {str(e)[:120]}")
     b64 = base64.b64encode(raw).decode()
     parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
     if len(parts) > max_parts:
@@ -329,11 +351,21 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
         if not _kv_make_room(N, oid, e):
             raise
         put()
-    return {"parts": len(parts), "sha": hashlib.sha256(raw).hexdigest()}
+    return {"parts": len(parts), "sha": sha}
 
 
 def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
-    """_kv_put_parts 로 둔 조각을 동시에 받아 이어 붙인다. 빠지거나 지문(sha)이 다르면 None."""
+    """_kv_put_parts 로 둔 것(R2 객체 또는 KV 조각)을 받는다. 빠지거나 지문(sha)이 다르면 None."""
+    if isinstance(meta, dict) and isinstance(meta.get("r2"), str) and meta.get("sha"):
+        R2 = _r2()
+        if R2 is None or not meta["r2"].startswith(f"ng/{oid}/"):
+            return None
+        try:
+            raw = R2.get(meta["r2"])
+        except Exception as e:                           # noqa: BLE001
+            print(f"[org] R2 읽기 실패({base}): {str(e)[:120]}")
+            return None
+        return raw if raw and hashlib.sha256(raw).hexdigest() == meta["sha"] else None
     try:
         n = int((meta or {}).get("parts") or 0)
     except (TypeError, ValueError, AttributeError):
@@ -1106,7 +1138,8 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
         sha = hashlib.sha256(raw).hexdigest()
         if prev is None:
             prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
-        if not force and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
+        moving = _r2() is not None and isinstance(prev, dict) and not prev.get("r2")   # KV 조각 → R2 로 옮긴다
+        if not force and not moving and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
             if not prev.get("dropped"):
                 _drop_items(N, oid, prev)
             return True
@@ -1119,8 +1152,14 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
             _drop_items(N, oid, meta)
             if not isinstance(prev, dict) or not prev.get("base"):
                 _kv_cap_orgs(N, oid)                     # 새로 들어온 기관 — 기관 수 상한을 넘으면 오래 안 쓴 기관을 비운다
-        if isinstance(prev, dict) and isinstance(prev.get("base"), str) and prev.get("base") != base \
-                and prev["base"].startswith(PACK_KEY + ":"):
+        if isinstance(prev, dict) and isinstance(prev.get("r2"), str) and prev["r2"] != meta.get("r2") \
+                and prev["r2"].startswith(f"ng/{oid}/"):
+            try:                                         # 예전 묶음 R2 객체 — 못 지우면 kv_gc 가 치운다
+                _r2().delete(prev["r2"])
+            except Exception:                            # noqa: BLE001
+                pass
+        if isinstance(prev, dict) and isinstance(prev.get("base"), str) and (prev.get("base") != base or moving) \
+                and prev["base"].startswith(PACK_KEY + ":") and not prev.get("r2"):
             try:                                         # 예전 묶음 조각 — 지금 읽는 중인 서버는 지문이 안 맞아 규정별 키로 넘어간다
                 N._redis([["DEL", f"ng:{oid}:{prev['base']}:{i}"] for i in range(min(int(prev.get("parts") or 0), PACK_MAX_PARTS))])
             except Exception:                            # noqa: BLE001 — 못 지워도 TTL 로 사라진다
@@ -1218,14 +1257,37 @@ def kv_gc(N, usage: bool = False) -> dict:
         meta = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
         if not isinstance(meta, dict) or meta.get("v") != PACK_V or not isinstance(meta.get("base"), str):
             continue
-        cur_sha = meta["base"].split(":", 1)[-1]
+        cur_sha = "" if meta.get("r2") else meta["base"].split(":", 1)[-1]   # R2 에 둔 묶음이면 KV 조각은 모두 예전 것
         drop = [f"ng:{oid}:{r}" for r in rest if _ITEM_SUFFIX.match(r)
                 or ((m := _PACK_PART.match(r)) and m.group(1) != cur_sha)]
         if drop:
             out["deleted"] += _kv_del(N, drop)
         if not meta.get("dropped"):
             _kv_put(N, oid, PACK_KEY, {**meta, "dropped": True})
+    R2 = _r2()
+    if R2 is not None:
+        try:
+            out["r2"] = _r2_gc(N, R2, list(by))
+        except Exception as e:                           # noqa: BLE001
+            out["r2"] = {"error": str(e)[:120]}
     return out
+
+
+R2_GC_AGE = 2 * 3600                    # 막 올려 목차를 쓰기 전인 객체는 지우지 않는다
+
+
+def _r2_gc(N, R2, oids: list) -> dict:
+    """KV 목차(묶음·검색 색인)가 가리키지 않는 R2 객체를 지운다 — KV 에서 기관이 사라졌거나(보관 기간·비우기) 예전 판."""
+    live = set()
+    for oid in oids:
+        for v in _kv_get(N, oid, [PACK_KEY, DERIVED_KEY]).values():
+            if isinstance(v, dict) and isinstance(v.get("r2"), str):
+                live.add(v["r2"])
+    objs = R2.listing("ng/")
+    old = [k for k, _, t in objs if k not in live and time.time() - t > R2_GC_AGE]
+    for k in old:
+        R2.delete(k)
+    return {"objects": len(objs), "mb": round(sum(sz for _, sz, _ in objs) / 1e6, 2), "deleted": len(old)}
 
 
 def _gc_maybe(N) -> None:
