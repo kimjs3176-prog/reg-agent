@@ -27,3 +27,20 @@ def test_runtime_files_are_included():
     for f in need:
         assert (ROOT / f).exists(), f
         assert any(fnmatch.fnmatch(f, p.replace("/**", "/*")) or f == p for p in pats), f
+
+
+def test_assets_are_served_static_not_through_function():
+    """/assets/* 는 함수가 아니라 정적 파일로 나간다 — 화면 하나 열 때마다 함수 호출·CPU를 쓰지 않게(무료 한도)."""
+    routes = CFG["routes"]
+    i_assets = next(i for i, r in enumerate(routes) if r["src"] == "/assets/(.*)")
+    i_catch = next(i for i, r in enumerate(routes) if r["src"] == "/(.*)")
+    assert routes[i_assets]["dest"] == "/assets/$1"
+    assert i_assets < i_catch
+
+
+def test_only_main_branch_deploys():
+    """작업 브랜치(PR)마다 미리보기 배포가 생기지 않게 — main만 자동 배포(하루 100회 배포 한도)."""
+    rules = CFG["git"]["deploymentEnabled"]
+    assert rules.get("main") is True
+    assert rules.get("**") is False                 # "**" 는 claude/… 처럼 / 가 든 이름도 막는다
+    assert all(v is False for k, v in rules.items() if k != "main")

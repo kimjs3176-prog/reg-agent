@@ -5,7 +5,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "ledger-data": false
+      "main": true,
+      "**": false
     }
   },
   "functions": {
@@ -24,6 +25,13 @@
       "dest": "/regulations/$1",
       "headers": {
         "Content-Security-Policy": "default-src 'self'; script-src 'none'; object-src 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'",
+        "X-Content-Type-Options": "nosniff"
+      }
+    },
+    {
+      "src": "/assets/(.*)",
+      "dest": "/assets/$1",
+      "headers": {
         "X-Content-Type-Options": "nosniff"
       }
     },
