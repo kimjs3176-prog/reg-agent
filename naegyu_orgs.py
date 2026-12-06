@@ -339,6 +339,13 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
                 return {"parts": 0, "sha": sha, "r2": key, "size": len(raw)}
         except Exception as e:                           # noqa: BLE001 — R2 가 안 되면 예전처럼 KV 조각
             print(f"[org] R2 쓰기 실패({oid} {base}): {str(e)[:120]}")
+        # Only a tiny search index may fall back; never duplicate a full pack.
+        if base != DERIVED_KEY or len(raw) > 32 * 1024:
+            return None
+        ttl = min(ttl, 900)
+    # Immutable generations also prevent concurrent derived-index part overwrite.
+    if base == DERIVED_KEY:
+        base = f"{base}:{sha[:24]}"
     b64 = base64.b64encode(raw).decode()
     parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
     if len(parts) > max_parts:
@@ -353,7 +360,7 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
         if not _kv_make_room(N, oid, e):
             raise
         put()
-    return {"parts": len(parts), "sha": sha}
+    return {"parts": len(parts), "sha": sha, "base": base}
 
 
 def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
@@ -374,6 +381,12 @@ def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
         return None
     if not isinstance(meta, dict) or not 0 < n <= max_parts or not meta.get("sha"):
         return None
+    stored_base = meta.get("base", base)
+    if not isinstance(meta.get("sha"), str) or not isinstance(stored_base, str):
+        return None
+    if stored_base != base and not (base == DERIVED_KEY and stored_base == f"{base}:{meta['sha'][:24]}"):
+        return None
+    base = stored_base
     try:
         res = _pool_map(lambda i: N._redis([["GET", f"ng:{oid}:{base}:{i}"]])[0], list(range(n)))
         if any(not v for v in res):
@@ -441,37 +454,15 @@ def _kv_evict(N, victims: list, why: str) -> int:
 def _kv_make_room(N, keep: str, err=None, force: bool = False) -> bool:
     """오래 안 쓴 기관(keep 제외)의 KV 데이터를 지운다 → 지웠으면 True(부른 쪽이 쓰기를 한 번 더 한다).
     저장 공간이 찼다는 오류(OOM·maxmemory·db size 등)일 때만 — 다른 오류로 남의 데이터를 지우지 않는다."""
-    if err is not None and not _KV_FULL.search(str(err)):
-        return False
-    with _room_lock:
-        if not force and time.time() - _room_state["at"] < ROOM_EVERY:
-            return False
-        _room_state["at"] = time.time()
-    try:
-        order = _kv_orgs_by_use(N, keep)
-        if not order:
-            return False
-        return _kv_evict(N, order[:max(1, int(len(order) * ROOM_SHARE))], f"가득 참({str(err)[:80]})") > 0
-    except Exception as e:                               # noqa: BLE001
-        print(f"[org] KV 비우기 실패: {type(e).__name__}")
-        return False
+    # Fail closed: a full KV is not permission to delete other institutions.
+    return False
 
 
 def _kv_cap_orgs(N, keep: str) -> int:
     """KV 에 둔 기관이 KV_MAX_ORGS 를 넘으면 오래 안 쓴 기관부터 비운다(가득 차기 전에) → 비운 기관 수.
     비운 기관도 그 기관을 쓰던 브라우저가 묶음을 올려 다시 채우고(/api/org/seed), 없으면 ALIO 에서 받는다."""
-    if KV_MAX_ORGS <= 0:
-        return 0
-    try:
-        order = _kv_orgs_by_use(N, keep)
-        over = len(order) + 1 - KV_MAX_ORGS
-        if over <= 0:
-            return 0
-        _kv_evict(N, order[:over], f"기관 수 상한({KV_MAX_ORGS}곳)")
-        return over
-    except Exception as e:                               # noqa: BLE001
-        print(f"[org] KV 기관 수 맞추기 실패: {type(e).__name__}")
-        return 0
+    return 0  # TTL only until safe distributed reclamation is implemented.
+
 
 
 _conv_sem = threading.BoundedSemaphore(max(1, CONVERT_SLOTS))
@@ -1200,30 +1191,17 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
             prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
         moving = _r2() is not None and isinstance(prev, dict) and not prev.get("r2")   # KV 조각 → R2 로 옮긴다
         if not force and not moving and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
-            if not prev.get("dropped"):
-                _drop_items(N, oid, prev)
+            _drop_items(N, oid, prev)
             return True
         base = f"{PACK_KEY}:{sha[:12]}"
         meta = _kv_put_parts(N, oid, base, raw, PACK_MAX_PARTS)
         if not meta:
             return False
         meta = {**meta, "v": PACK_V, "base": base, "n": n, "at": time.time()}
-        if _kv_put(N, oid, PACK_KEY, meta):              # 목차까지 썼을 때만 — 묶음에 다 들었으니 규정별 키는 지운다(두 벌 두지 않게)
-            _drop_items(N, oid, meta)
-            if not isinstance(prev, dict) or not prev.get("base"):
-                _kv_cap_orgs(N, oid)                     # 새로 들어온 기관 — 기관 수 상한을 넘으면 오래 안 쓴 기관을 비운다
-        if isinstance(prev, dict) and isinstance(prev.get("r2"), str) and prev["r2"] != meta.get("r2") \
-                and prev["r2"].startswith(f"ng/{oid}/"):
-            try:                                         # 예전 묶음 R2 객체 — 못 지우면 kv_gc 가 치운다
-                _r2().delete(prev["r2"])
-            except Exception:                            # noqa: BLE001
-                pass
-        if isinstance(prev, dict) and isinstance(prev.get("base"), str) and (prev.get("base") != base or moving) \
-                and prev["base"].startswith(PACK_KEY + ":") and not prev.get("r2"):
-            try:                                         # 예전 묶음 조각 — 지금 읽는 중인 서버는 지문이 안 맞아 규정별 키로 넘어간다
-                N._redis([["DEL", f"ng:{oid}:{prev['base']}:{i}"] for i in range(min(int(prev.get("parts") or 0), PACK_MAX_PARTS))])
-            except Exception:                            # noqa: BLE001 — 못 지워도 TTL 로 사라진다
-                pass
+        if not _kv_put(N, oid, PACK_KEY, meta):
+            return False
+        # Old generations may still be read by another instance. Retain them.
+        _drop_items(N, oid, meta)
         return True
     except Exception as e:                               # noqa: BLE001
         print(f"[org] KV 묶음 저장 실패({oid}): {type(e).__name__}")
@@ -1242,15 +1220,39 @@ def _drop_items(N, oid: str, meta: dict) -> None:
     """묶음을 다 둔 기관의 규정별 키(ng:<기관>:<idx>:<mod>)를 지우고 묶음 목차에 표시한다.
     규정별 키는 준비 도중(여러 번 나눠 부름·다른 인스턴스) 이어 받기용 — 묶음이 생기면 같은 내용이 두 벌이 된다.
     지울 키는 manifest(이 서버가 묶음을 만든 목록)에서 고른다. 실패해도 TTL 로 사라진다."""
+    # Only shorten fallback TTL when the published pack is still current and readable.
+    # The compare and expiry execute atomically; never overwrite the pack pointer.
     try:
-        man = _read_json(os.path.join(org_dir(oid), "manifest.json"), []) or []
-        keys = [f"ng:{oid}:{_man_key(m)}" for m in man if m.get("alio_idx")]
-        if keys:
-            _kv_del(N, keys)
-        if isinstance(meta, dict):
-            _kv_put(N, oid, PACK_KEY, {**meta, "dropped": True})
-    except Exception as e:                               # noqa: BLE001
-        print(f"[org] 규정별 키 정리 실패({oid}): {type(e).__name__}")
+        key = f"ng:{oid}:{PACK_KEY}"
+        raw_head = N._redis([["GET", key]])[0]
+        if not raw_head:
+            return
+        current = json.loads(zlib.decompress(base64.b64decode(raw_head)).decode("utf-8"))
+        if current != meta:
+            return
+        packed = _pack_load(N, oid, current)
+        if not packed:
+            return
+        script = (
+            "if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])~=ARGV[2] then return 0 end "
+            "local t=redis.call('TTL',KEYS[2]); if t>900 then return redis.call('EXPIRE',KEYS[2],900) end; return 0"
+        )
+        for item_key, item in packed.items():
+            if not _ITEM_SUFFIX.fullmatch(item_key):
+                continue
+            k = f"ng:{oid}:{item_key}"
+            old = N._redis([["GET", k]])[0]
+            if not old:
+                continue
+            try:
+                decoded = json.loads(zlib.decompress(base64.b64decode(old)).decode("utf-8"))
+            except Exception:
+                continue
+            if not all(decoded.get(f) == item.get(f) for f in ("entry", "html", "text")):
+                continue
+            N._redis([["EVAL", script, "2", key, k, raw_head, old]])
+    except Exception as e:
+        print(f"[org] duplicate TTL reduction skipped({oid}): {type(e).__name__}")
 
 
 def _kv_touch(N, oid: str, head: dict) -> None:
@@ -1261,7 +1263,7 @@ def _kv_touch(N, oid: str, head: dict) -> None:
     if isinstance(pk, dict) and isinstance(pk.get("base"), str):
         keys += [f"{pk['base']}:{i}" for i in range(min(int(pk.get("parts") or 0), PACK_MAX_PARTS))]
     if isinstance(dk, dict):
-        keys += [f"{DERIVED_KEY}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
+        keys += [f"{dk.get('base', DERIVED_KEY)}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
     try:
         N._redis([["EXPIRE", f"ng:{oid}:{k}", t] for k in keys])
     except Exception as e:                               # noqa: BLE001
@@ -1328,19 +1330,7 @@ def kv_gc(N, usage: bool = False) -> dict:
             a[1] += int(n or 0)
         out["usage"] = {c: {"keys": a[0], "mb": round(a[1] / 1e6, 2)} for c, a in sorted(cat.items(), key=lambda x: -x[1][1])}
         out["mb"] = round(sum(a[1] for a in cat.values()) / 1e6, 2)
-    for oid, rest in by.items():
-        if PACK_KEY not in rest:
-            continue
-        meta = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
-        if not isinstance(meta, dict) or meta.get("v") != PACK_V or not isinstance(meta.get("base"), str):
-            continue
-        cur_sha = "" if meta.get("r2") else meta["base"].split(":", 1)[-1]   # R2 에 둔 묶음이면 KV 조각은 모두 예전 것
-        drop = [f"ng:{oid}:{r}" for r in rest if _ITEM_SUFFIX.match(r)
-                or ((m := _PACK_PART.match(r)) and m.group(1) != cur_sha)]
-        if drop:
-            out["deleted"] += _kv_del(N, drop)
-        if not meta.get("dropped"):
-            _kv_put(N, oid, PACK_KEY, {**meta, "dropped": True})
+    # Report only; verified duplicates are shortened on successful publication.
     R2 = _r2()
     if R2 is not None:
         try:
@@ -1362,9 +1352,7 @@ def _r2_gc(N, R2, oids: list) -> dict:
                 live.add(v["r2"])
     objs = R2.listing("ng/")
     old = [k for k, _, t in objs if k not in live and time.time() - t > R2_GC_AGE]
-    for k in old:
-        R2.delete(k)
-    return {"objects": len(objs), "mb": round(sum(sz for _, sz, _ in objs) / 1e6, 2), "deleted": len(old)}
+    return {"objects": len(objs), "mb": round(sum(sz for _, sz, _ in objs) / 1e6, 2), "deleted": 0, "candidates": len(old)}
 
 
 def _gc_maybe(N) -> None:
@@ -1379,7 +1367,7 @@ def _gc_maybe(N) -> None:
             try:
                 got = N._redis([["SET", "ng:gc:lock", "1", "NX", "EX", str(GC_EVERY)]])[0]
             except Exception:                            # noqa: BLE001 — 가득 차 쓰기가 막혔어도 지우기는 된다
-                got = "OK"
+                got = None
             if got:
                 r = kv_gc(N)
                 print(f"[org] KV 정리: 키 {r['keys']} · 기관 {r['orgs']} · 지움 {r['deleted']}", flush=True)
@@ -1739,7 +1727,8 @@ def derived_precompute(oid: str) -> bool:
         if not meta:                                     # 너무 큰 기관은 KV 에 두지 않는다(파일만)
             return True
         meta["at"] = time.time()
-        _kv_put(N, oid, DERIVED_KEY, meta)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
+        # A fallback pointer must not outlive its short-lived parts.
+        _kv_put(N, oid, DERIVED_KEY, meta, ttl=900 if _r2() is not None and not meta.get("r2") else KV_TTL)                # 조각을 다 쓴 뒤에 목차를 쓴다(반쯤 쓴 것을 읽지 않게)
         return True
     except Exception as e:                               # noqa: BLE001 — 못 해도 검색은 첫 요청 때 만든다
         print(f"[org] 검색 색인 미리 만들기 실패({oid}): {type(e).__name__}")
@@ -2164,11 +2153,16 @@ def register(app, N) -> None:
             part = 0
         if N._stats_limited("org-bundle", 120):
             return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
-        parts = bundle_parts(bundle_items(oid))
+        items = bundle_items(oid)
+        # Stable across instances with identical signed content and ordering.
+        items.sort(key=lambda item: item["k"])
+        bundle_sha = hashlib.sha256(json.dumps(items, ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":")).encode("utf-8")).hexdigest()
+        parts = bundle_parts(items)
         if part >= len(parts):
-            return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": []})
+            return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "bundle_sha": bundle_sha, "part": part, "parts": len(parts), "items": []})
         # 한글을 \\uXXXX 로 풀면 3배로 커진다 — 그대로(UTF-8) 보낸다
-        r = Response(json.dumps({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": parts[part]},
+        r = Response(json.dumps({"success": True, "org": oid, "v": BUNDLE_V, "bundle_sha": bundle_sha, "part": part, "parts": len(parts), "items": parts[part]},
                                 ensure_ascii=False, separators=(",", ":")), mimetype="application/json")
         r.headers["Cache-Control"] = "no-store"
         return r
