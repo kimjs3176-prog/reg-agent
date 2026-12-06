@@ -62,10 +62,13 @@ def call(tool: str, args: dict, timeout: float | None = None, tries: int = 2):
                 out = json.loads(txt)
             except ValueError:
                 out = txt
-            with _lock:
-                _cache[key] = (time.time(), out)
-                if len(_cache) > 2000:
-                    _cache.clear()
+            # 빈 목차·본문은 일시 장애일 수 있다. 다음 조회에서 다시 확인한다.
+            present = {"get_article_list": ("조문목록",), "get_article": ("본문", "항")}.get(tool)
+            if not present or (isinstance(out, dict) and any(out.get(k) for k in present)):
+                with _lock:
+                    _cache[key] = (time.time(), out)
+                    if len(_cache) > 2000:
+                        _cache.clear()
             return out
         except LawMcpError:
             raise
@@ -161,25 +164,42 @@ def _article(a: dict) -> dict:
 def articles(name: str, budget: float = 25.0, workers: int = 8) -> dict:
     """조문 전체 — 목차(get_article_list)를 받고 조문 본문(get_article)을 시간 안에 받은 만큼 채운다."""
     deadline = time.time() + budget
-    first = call("get_article_list", {"law_name": name, "offset": 0, "limit": 100})
-    if not isinstance(first, dict) or not first.get("조문목록"):
+    def page(offset):
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return None
+        return call("get_article_list", {"law_name": name, "offset": offset, "limit": 100},
+                    timeout=min(8.0, remaining), tries=1)
+
+    first = page(0)
+    if not isinstance(first, dict) or not isinstance(first.get("조문목록"), list) or not first["조문목록"]:
         return {}
     toc = list(first["조문목록"])
-    total = int(first.get("조문수") or len(toc))
-    off = len(toc)
-    while off < total and time.time() < deadline - 5:
-        more = call("get_article_list", {"law_name": name, "offset": off, "limit": 100})
-        rows = (more or {}).get("조문목록") if isinstance(more, dict) else None
-        if not rows:
+    try:
+        total = int(first.get("조문수"))
+    except (TypeError, ValueError):
+        total = None
+    while total is not None and len(toc) < total and time.time() < deadline - 5:
+        try:
+            more = page(len(toc))
+        except LawMcpError:    # 이미 받은 목차와 조문은 살리되, 아래에서 불완전으로 표시
             break
-        toc += rows
-        off += len(rows)
+        rows = more.get("조문목록") if isinstance(more, dict) else None
+        if not isinstance(rows, list) or not rows:
+            break
+        toc.extend(rows)
     lname = first.get("법령명") or name
-    keys = []
+    keys, seen = [], set()
     for t in toc:
+        if not isinstance(t, dict):
+            continue
         m = _NO.search(str(t.get("조문") or ""))
         if m:
-            keys.append((m.group(1), m.group(2) or "", t.get("제목", "")))
+            ident = (m.group(1), m.group(2) or "")
+            if ident not in seen:
+                seen.add(ident)
+                keys.append((*ident, t.get("제목") or ""))
+    toc_complete = total is not None and len(keys) == len(toc) == total
     got: dict = {}
     ex = cf.ThreadPoolExecutor(max_workers=workers)
 
@@ -214,7 +234,8 @@ def articles(name: str, budget: float = 25.0, workers: int = 8) -> dict:
                  "조문내용": "(본문을 받지 못했습니다 — 법제처에서 확인하세요)", "조문구조": []}
         arts.append(a)
     return {"law_name": lname, "law_date": str(first.get("시행일자") or ""), "articles": arts,
-            "complete": len(got) == len(keys), "via": "mcp", "source": first.get("출처", "")}
+            "complete": toc_complete and len(got) == len(keys), "expected_count": total,
+            "body_count": len(got), "via": "mcp", "source": first.get("출처", "")}
 
 
 def ping() -> bool:
@@ -252,10 +273,14 @@ def install(app, oc: str, articles_view: str = "get_law_articles", search_view: 
                 return resp
             if not r or not r.get("articles"):
                 return resp
-            return jsonify({"success": True, "law_name": r["law_name"], "law_date": r["law_date"], "doc_type": "law",
+            resp = jsonify({"success": True, "law_name": r["law_name"], "law_date": r["law_date"], "doc_type": "law",
                             "version": {"status": "현행", "ef": r["law_date"]}, "count": len(r["articles"]),
                             "articles": r["articles"], "via": "law-mcp", "complete": r["complete"],
-                            **({} if r["complete"] else {"message": "일부 조문 본문은 받지 못했습니다(법제처 공식 MCP 보완). 법제처에서 확인하세요."})})
+                            "expected_count": r["expected_count"], "body_count": r["body_count"],
+                            **({} if r["complete"] else {"message": "일부 조문 목록 또는 본문을 받지 못했습니다. 법제처 원문에서 확인하세요."})})
+            if not r["complete"]:
+                resp.headers["Cache-Control"] = "no-store"
+            return resp
         view.__name__ = orig.__name__
         return view
 

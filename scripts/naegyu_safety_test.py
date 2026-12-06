@@ -526,9 +526,9 @@ print("21) 내규 검색의 '관련 법령도 함께 검색' 선택")
 _html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
 check('id="intWithLaw"' in _html and "_intOptSet(this.checked)" in _html and "koat_int_with_law" in _html,
       "화면: 내규 검색 선택 상자(브라우저에 기억)")
-check("/api/search/article?query=${encodeURIComponent(q)}&display=10" in _html and "&scope=priority" in _html,
-      "화면: 켜면 같은 검색어로 법령 조문 API(우선 결과 → 전체)를 부름")
-r = c.get("/api/search/article", query_string={"query": "여비", "display": "10", "scope": "priority"})
+check("await _fetchLawSearch(q)" in _html and "&scope=priority" not in _html,
+      "화면: 단독·교차 법령 검색에 전체 조문 API 한 번만 호출")
+r = c.get("/api/search/article", query_string={"query": "여비", "display": "20"})
 check(r.status_code in (200, 502, 503) and r.is_json, f"법령 조문 API 는 네트워크가 없어도 JSON 으로 응답 ({r.status_code})")
 
 print("22) 기관 키로 모든 이용자에게 AI(선택 — SERVER_AI_FOR_ALL, 기본 꺼짐)")
@@ -2193,11 +2193,12 @@ def _arts54(word):
              "조문내용": f"{word} 제16조의2 본문"}]
 
 
-# (3)·(11) 조문 키워드 검색: 가지번호 유지 / 대부분 못 읽으면 degraded·no-store / 후보 법령 미리 받기는 공용 풀·중복 없음
+# (3)·(11) 조문 키워드 검색: 가지번호 유지 / 일부 조회 실패도 degraded·no-store / 후보 법령 미리 받기는 공용 풀·중복 없음
 def _t54_3():
     _oc = A.OC
     A.OC = "test-oc"
     word = "시험낱말오사"
+    _discover = A._law_get_json
     keys = [f"law:{n}" for n in A.CANDIDATE_LAWS] + [f"admrul:{n}" for n in A.CANDIDATE_ADMRUL]
     try:
         for k in keys:
@@ -2213,12 +2214,15 @@ def _t54_3():
               f"(11) 대상 법령을 거의 못 읽은 결과는 degraded·no-store(CDN 15분 캐시 안 함) {d.get('degraded')} {r.headers.get('Cache-Control')}")
         for k in keys:
             A._cache_set(k, k.split(":", 1)[1], _arts54(word) if k == "law:특허법" else [])
+        # 네트워크 차단 환경: 정상 캐시 사례는 본문뿐 아니라 후보 검색도 정상이어야 한다.
+        A._law_get_json = lambda *a, **k: {"LawSearch": {"totalCnt": "0"}}
         r = c.get("/api/search/article", query_string={"query": word}, headers={"X-Forwarded-For": "203.0.113.203"})
         d = r.get_json() or {}
         check(not d.get("degraded") and "s-maxage" in (r.headers.get("CDN-Cache-Control") or ""),
               f"(11) 다 읽은 결과는 그대로 CDN 캐시 {r.headers.get('CDN-Cache-Control')}")
     finally:
         A.OC = _oc
+        A._law_get_json = _discover
         for k in keys:
             A._LAW_ARTICLE_CACHE.pop(k, None)
     warm = getattr(A, "_warm_law_articles", None)
