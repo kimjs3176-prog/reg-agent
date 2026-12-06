@@ -72,3 +72,43 @@ def test_drop_items_only_after_pack_meta_written(kv, monkeypatch):
     store["ng:C0003:7:20260101"] = "item"
     O._drop_items(N, "C0003", {"v": O.PACK_V, "base": "pack:cccccccccccc", "parts": 1})
     assert "ng:C0003:7:20260101" not in store and O._kv_get(N, "C0003", [O.PACK_KEY])[O.PACK_KEY]["dropped"]
+
+
+def test_full_kv_evicts_least_recently_used_orgs(kv, monkeypatch):
+    """운영(2026-12-05~): KV 가 가득 차 모든 쓰기가 막혔다 — 오래 안 쓴 기관부터 지우고 쓰기를 다시 한다."""
+    N, O, store, ttl = kv
+    base = N._redis
+    full = {"on": True}
+
+    def redis(cmds):
+        if full["on"] and any(c[0] == "SET" for c in cmds):
+            if len([k for k in store if k.startswith("ng:")]) > 9:
+                raise RuntimeError("OOM command not allowed when used memory > 'maxmemory'.")
+        out = []
+        for c in cmds:
+            out.append(ttl.get(c[1], -1) if c[0] == "TTL" else base([c])[0])
+        return out
+    monkeypatch.setattr(N, "_redis", redis)
+    monkeypatch.setitem(O._room_state, "at", 0.0)
+    for i, oid in enumerate(("C0001", "C0002", "C0003", "C0004")):
+        for k in ("list", "pack", "pack:aaaaaaaaaaaa:0"):
+            store[f"ng:{oid}:{k}"] = "x"
+        ttl[f"ng:{oid}:list"] = 1000 * (i + 1)               # C0001 이 가장 오래 안 씀
+    store["st:pv:total"] = "5"
+    assert O._kv_put(N, "C0004", "x", {"a": 1})               # 가득 참 → C0001 을 비우고 다시 써서 성공
+    assert not any(k.startswith("ng:C0001:") for k in store)
+    assert "ng:C0002:list" in store and "ng:C0004:x" in store and "st:pv:total" in store
+    monkeypatch.setitem(O._room_state, "at", 0.0)              # 공간 문제가 아닌 오류로는 남의 데이터를 지우지 않는다
+    assert not O._kv_make_room(N, "C0004", RuntimeError("ERR wrong number of arguments"))
+    assert "ng:C0002:list" in store
+
+
+def test_org_file_warms_or_says_loading(kv, monkeypatch):
+    """다른 서버에서 불러 둔 기관의 별지·원문 링크 — 이 서버에 없으면 KV 에서 채워 보고, 안 되면 '불러오는 중'(자동 다시 열기)."""
+    N, O, _, _ = kv
+    calls = []
+    monkeypatch.setattr(O, "ready", lambda oid: False)
+    monkeypatch.setattr(O, "warm", lambda oid, budget=20.0: calls.append(oid) or False)
+    r = N.app.test_client().get("/org-regs/C0028/기금운용본부_운영규정/form_1.html")
+    assert calls == ["C0028"] and r.status_code == 503 and "불러오는 중" in r.get_data(as_text=True)
+    assert N.app.test_client().get("/org-regs/C0028/../../etc/passwd").status_code == 404
