@@ -2108,11 +2108,16 @@ def register(app, N) -> None:
             part = 0
         if N._stats_limited("org-bundle", 120):
             return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
-        parts = bundle_parts(bundle_items(oid))
+        items = bundle_items(oid)
+        # Stable across instances with identical signed content and ordering.
+        items.sort(key=lambda item: item["k"])
+        bundle_sha = hashlib.sha256(json.dumps(items, ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":")).encode("utf-8")).hexdigest()
+        parts = bundle_parts(items)
         if part >= len(parts):
-            return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": []})
+            return jsonify({"success": True, "org": oid, "v": BUNDLE_V, "bundle_sha": bundle_sha, "part": part, "parts": len(parts), "items": []})
         # 한글을 \\uXXXX 로 풀면 3배로 커진다 — 그대로(UTF-8) 보낸다
-        r = Response(json.dumps({"success": True, "org": oid, "v": BUNDLE_V, "part": part, "parts": len(parts), "items": parts[part]},
+        r = Response(json.dumps({"success": True, "org": oid, "v": BUNDLE_V, "bundle_sha": bundle_sha, "part": part, "parts": len(parts), "items": parts[part]},
                                 ensure_ascii=False, separators=(",", ":")), mimetype="application/json")
         r.headers["Cache-Control"] = "no-store"
         return r
