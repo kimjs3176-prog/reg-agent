@@ -5536,7 +5536,7 @@ function _compactRevHist(host){
     for(const el of [...box.children]){
       if(el.classList.contains('rf-art') || /^(?:제\s*\d+\s*(?:장|절|조)|부\s*칙)(?:\s|$|\()/ .test(line(el))) break;
       if(!el.classList.contains('rf-p') && !el.classList.contains('rf-tablewrap')){ flush(); continue; }
-      const t=line(el);
+      const t=el.classList.contains('rf-tablewrap') ? [...el.querySelectorAll('tr')].map(tr=>[...tr.children].map(line).join(' ')).join(' ') : line(el);
       if(!t || !/^(?:\d{4}\s*[.-]|(?:전\s*(?:문|부)\s*|일\s*부\s*|타\s*(?:법|규정)\s*)?개\s*정|제\s*정|(?:규정|내규|규칙|세칙|훈령|예규|지침)?\s*제\s*\d+\s*호)/.test(t)){ flush(); continue; }
       if(el.querySelector('a,button,input,img,iframe')){ flush(); continue; }
       nodes.push(el); texts.push(t);
