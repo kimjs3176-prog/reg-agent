@@ -12,6 +12,11 @@ def test_regs_mcp_without_org_gives_reason(ng, monkeypatch):
     c = ng.app.test_client()
     r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {}})
     assert r.status_code == 200 and r.get_json()["id"] == 7 and "result" in r.get_json()
+    ins = r.get_json()["result"]["instructions"]                  # 비우면 찾지 않는데 '비우면 공공기관 내규'라고 안내하지 않는다
+    assert "agency 를 비우면 알리오 공시 공공기관 내규입니다" not in ins and "agency 는 꼭 넣으세요" in ins
+    tl = c.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": "tools/list"}).get_json()["result"]["tools"]
+    desc = next(t for t in tl if t["name"] == "search_regulations")["inputSchema"]["properties"]["agency"]["description"]
+    assert "비우면 알리오 공시 공공기관 내규" not in desc and "꼭 넣으세요" in desc
     d = c.post("/mcp", json={"jsonrpc": "2.0", "id": 8, "method": "tools/call",
                                   "params": {"name": "list_regulations", "arguments": {}}}).get_json()
     assert d["id"] == 8 and d["result"]["isError"] and "agency" in d["result"]["content"][0]["text"]

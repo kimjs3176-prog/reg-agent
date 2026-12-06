@@ -411,6 +411,8 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
             conv = None
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
+        if os.path.splitext(fname)[1].lower() == ".pdf":
+            text = A.pdf_drop_running_heads(text, title)  # '여비규정611-4' 같은 쪽머리
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
             {"view_html": f"<!doctype html><meta charset=utf-8><title>{title}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
              "text": ""}
@@ -535,15 +537,19 @@ def compare(N, oid: str, name: str, i) -> tuple:
 
 
 def _repair(item: dict) -> dict:
-    """한/글에서 인쇄한 PDF 처럼 조 머리가 “제 조 목적1 ( )”로 뽑힌 글을 제1조(목적)으로 고친다.
+    """한/글에서 인쇄한 PDF 처럼 조 머리가 “제 조 목적1 ( )”로 뽑힌 글을 제1조(목적)으로 고치고,
+    PDF 공시본 맨 앞의 목차·쪽머리를 뗀다(목차의 '부칙'·'제1조 목적'을 본문으로 잡지 않게).
     예전에 변환해 둔 것(KV·브라우저 묶음)도 불러올 때 고쳐지도록 저장 직전에 한 번 더 본다(이미 고친 글은 그대로)."""
     A = _alio()
     t = item.get("text") or ""
-    if not A.pdf_scrambled(t):
+    e = item.get("entry") or {}
+    fixed = A.pdf_unscramble(t) if A.pdf_scrambled(t) else t
+    if str(e.get("orig_ext") or "").lower() == ".pdf":   # PDF 공시본 — 맨 앞 목차·쪽머리('여비규정611-4')를 뗀다
+        fixed = A.pdf_drop_running_heads(A.pdf_drop_toc(fixed), str(e.get("title") or ""))
+    if fixed == t:
         return item
-    fixed = A.pdf_unscramble(t)
     html = item.get("html") or ""
-    N, e = _mods.get("server"), item.get("entry") or {}
+    N = _mods.get("server")
     if N is not None:
         try:
             meta = {k: e.get(k, "") for k in ("category", "revision", "effective_date", "uploader", "uploaded_at")}
@@ -690,6 +696,14 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             if isinstance(item, dict) and item.get("entry"):
                 keep(byk[k], {**item, "orig": b""}, False)
         got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
+        rest = [k for k in byk if k not in got]
+        if rest and _kv_on(N):
+            # 규정별 키는 묶음(pack)을 둔 뒤 지운다 — 일부만 받아 둔 이 서버는 묶음에서 채워야 ALIO 에서 다시 받지 않는다
+            pk = _pack_load(N, oid, _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY))
+            for k in rest:
+                if k in pk:
+                    keep(byk[k], {**pk[k], "orig": b""}, False)
+            got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         tm.mark("kv_items")
         queue = [r for r in todo if _key(r) not in got]
         requeued: set = set()
@@ -1224,6 +1238,8 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
             s, n = f"{base}_{n}", n + 1
         used.add(s)
         try:
+            if k in from_pack and _repair(item) is not item:   # 고치는 규칙이 바뀌어 다시 고칠 것 — 고친 것으로 묶음도 새로
+                from_pack.discard(k)                     # (from_pack 이 모자라면 아래에서 묶음을 새로 둔다)
             if k in from_pack:                           # 묶음은 이미 고쳐 저장한 파일에서 만든 것 — 다시 고치지 않는다
                 rd = os.path.join(reg_root, s)
                 os.makedirs(rd, exist_ok=True)

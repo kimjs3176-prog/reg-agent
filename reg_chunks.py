@@ -108,10 +108,20 @@ def _valid_start(text: str, pos: int) -> bool:
     return False
 
 
+def _addenda_head(text: str):
+    """부칙 머리 위치(match). 첫 조문 앞의 '부칙'은 목차 줄이라 건너뛴다 — PDF 공시본은
+    맨 앞에 '제1조 목적제2조 …부칙' 같은 목차가 있어, 그걸 부칙으로 보면 모든 조문이 부칙이 된다."""
+    m = _ADDENDA.search(text)
+    if m:
+        return m
+    first = next((a.start() for a in _ART_AT.finditer(text) if _valid_start(text, a.start())), 0)
+    return next((m for m in re.finditer(r"\n\s*부\s*칙", text) if m.start() >= first), None)
+
+
 def split_articles(text: str, title: str = ""):
     """평문 → 조문 청크 목록. [{no, art_title, body, boiler}]"""
     # 부칙 시작 위치(있으면 그 이후 조문은 개정 이력 영역)
-    m_add = _ADDENDA.search(text) or re.search(r"\n\s*부\s*칙", text)
+    m_add = _addenda_head(text)
     add_pos = m_add.start() if m_add else len(text) + 1
 
     starts = [m for m in _ART_AT.finditer(text) if _valid_start(text, m.start())]

@@ -149,3 +149,27 @@ def test_org_rules_regulation_without_procedure_articles(ng, fake_alio, monkeypa
         json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
         shutil.rmtree(slug, ignore_errors=True)
         naegyu_orgs._ctx.pop(OID, None)
+
+
+def test_numbered_rules_regulation_title_is_found(ng, fake_alio):
+    """'203. 제규정관리규정'처럼 앞에 번호가 붙은 이름도 내규 관리 규정으로 찾는다(운영 점검: 한국마사회)."""
+    c = ng.app.test_client()
+    _prep(c)
+    import naegyu_orgs
+    d = naegyu_orgs.org_dir(OID)
+    shutil.copytree(ROOT / "regulations/내규관리규칙", os.path.join(d, "regulations", "203_제규정관리규정"), dirs_exist_ok=True)
+    mp = os.path.join(d, "manifest.json")
+    man = json.load(open(mp, encoding="utf-8"))
+    man.append({"title": "203. 제규정관리규정", "slug": "203_제규정관리규정", "category": "규정"})
+    man.append({"title": "304. 경영관리규정", "slug": "x", "category": "규정"})
+    json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
+    naegyu_orgs._ctx.pop(OID, None)
+    try:
+        r = _rpc(c, f"/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+        txt = r["result"]["content"][0]["text"]
+        assert "「203. 제규정관리규정」 조문에서 정리" in txt and "경영관리규정" not in txt
+    finally:
+        man[:] = [m for m in man if m["slug"] not in ("203_제규정관리규정", "x")]
+        json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
+        shutil.rmtree(os.path.join(d, "regulations", "203_제규정관리규정"), ignore_errors=True)
+        naegyu_orgs._ctx.pop(OID, None)

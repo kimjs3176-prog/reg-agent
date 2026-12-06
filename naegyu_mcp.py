@@ -329,7 +329,7 @@ def _sub_org(v, org: dict):
 
 def org_texts(org: dict) -> dict:
     """기관에 맞춘 서버 이름·제목·안내·도구·프롬프트 — ?org= 로 부른 기관이 소개에도 그대로 나오게(기관마다 한 번 만들어 둔다)."""
-    key = (org.get("id", ""), org.get("name", ""), org.get("short", ""), org.get("brand", ""))
+    key = (org.get("id", ""), org.get("name", ""), org.get("short", ""), org.get("brand", ""), bool(org.get("pick")))
     hit = _TEXTS.get(key)
     if hit:
         return hit
@@ -342,6 +342,12 @@ def org_texts(org: dict) -> dict:
            "title": _sub_org(_TPL["title"], org), "instructions": _sub_org(_TPL["instructions"], org),
            "rules": _sub_org(_TPL["rules"], org), "tools": _sub_org(_TPL["tools"], org),
            "prompts": _sub_org(_TPL["prompts"], org)}
+    if org.get("pick"):                                   # 범용 배포 — 기본 기관이 없어 agency 를 비우면 찾지 않는다
+        out["instructions"] = out["instructions"].replace(
+            f"agency 를 비우면 {org.get('name', '')} 내규입니다.",
+            "agency 는 꼭 넣으세요 — 비우면 어느 기관 내규인지 몰라 찾지 않습니다(기관 주소 /mcp/기관코드 로 연결했으면 비워도 그 기관입니다).")
+        out["tools"] = json.loads(json.dumps(out["tools"], ensure_ascii=False).replace(
+            f"비우면 {org.get('name', '')} 내규.", "꼭 넣으세요(기관 주소 /mcp/기관코드 로 연결했으면 비워도 됨)."))
     if len(_TEXTS) > 200:
         _TEXTS.clear()
     _TEXTS[key] = out
@@ -385,7 +391,7 @@ def register(app, A):
         if o and o.get("mode") == "org" and o.get("name"):
             return {"id": o.get("id", ""), "name": o["name"], "short": o.get("short") or o["name"], "brand": "", "other": True}
         if o and o.get("mode") == "pick":                # 범용 배포 — 기본 기관이 없다(도구마다 agency 로 정한다)
-            return {"id": "", "name": "알리오 공시 공공기관", "short": "공공기관", "brand": "", "other": True}
+            return {"id": "", "name": "알리오 공시 공공기관", "short": "공공기관", "brand": "", "other": True, "pick": True}
         b = getattr(A, "ORG", {}) or {}
         return {"id": "", "name": b.get("name", ""), "short": b.get("short", ""), "brand": b.get("brand", ""), "other": False}
 
@@ -1006,7 +1012,7 @@ def register(app, A):
             org_key = re.sub(r"\s+", "", ro.get("name", ""))
 
             def _rules_reg(t):
-                k = re.sub(r"\s+", "", t)
+                k = re.sub(r"^\d+(?:[.\-]\d+)*\.?", "", re.sub(r"\s+", "", t))   # 앞의 규정 번호('203. 제규정관리규정')는 떼고 본다
                 if org_key and k.startswith(org_key):        # 이름 앞의 기관명은 떼고 본다('…공사 규제…'가 '사규'로 읽히지 않게)
                     k = k[len(org_key):]
                 if re.fullmatch(r"(?:사규|내규|제규정)(?:에관한)?(?:규정|규칙)", k):   # '사규규정'처럼 이름이 곧 규정 관리 규정인 것
