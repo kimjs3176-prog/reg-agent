@@ -136,3 +136,13 @@ def test_retired_tools_are_gone_from_connector(ng):
     assert [x["id"] for x in r] == [1, 2] and r[1]["error"]["code"] == -32602
     html = c.get("/mcp", headers={"Accept": "text/html"}).get_data(as_text=True)
     assert "<code>run_agent</code>" not in html and "<code>fetch</code>" not in html and "<code>amend_regulation</code>" in html
+
+
+def test_web_screen_saves_documents_as_hwpx_only():
+    """웹 화면의 문서 저장도 한글(hwpx)로만 — Word(.docx) 단추·안내가 없다(엔진 원본과 화면 판 모두)."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for f in ("assets/reg_agent.js", "assets/agent/reg_agent.js"):
+        js = (root / f).read_text(encoding="utf-8")
+        assert "Word(.docx)" not in js and "'docx')\"" not in js and "한글·Word" not in js, f
+        assert "raExport('${mode}','hwpx')" in js and "raPlanExport('hwpx')" in js, f
