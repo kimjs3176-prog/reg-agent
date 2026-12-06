@@ -339,8 +339,13 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
                 return {"parts": 0, "sha": sha, "r2": key, "size": len(raw)}
         except Exception as e:                           # noqa: BLE001 — R2 가 안 되면 예전처럼 KV 조각
             print(f"[org] R2 쓰기 실패({oid} {base}): {str(e)[:120]}")
-        # Do not amplify KV usage during an R2 outage.
-        return None
+        # Only a tiny search index may fall back; never duplicate a full pack.
+        if base != DERIVED_KEY or len(raw) > 32 * 1024:
+            return None
+        ttl = min(ttl, 900)
+    # Immutable generations also prevent concurrent derived-index part overwrite.
+    if base == DERIVED_KEY:
+        base = f"{base}:{sha[:24]}"
     b64 = base64.b64encode(raw).decode()
     parts = [b64[i:i + KV_MAX] for i in range(0, len(b64), KV_MAX)] or [""]
     if len(parts) > max_parts:
@@ -355,7 +360,7 @@ def _kv_put_parts(N, oid: str, base: str, raw: bytes, max_parts: int, ttl: float
         if not _kv_make_room(N, oid, e):
             raise
         put()
-    return {"parts": len(parts), "sha": sha}
+    return {"parts": len(parts), "sha": sha, "base": base}
 
 
 def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
@@ -376,6 +381,10 @@ def _kv_get_parts(N, oid: str, base: str, meta, max_parts: int) -> bytes | None:
         return None
     if not isinstance(meta, dict) or not 0 < n <= max_parts or not meta.get("sha"):
         return None
+    stored_base = meta.get("base", base)
+    if stored_base != base and not (base == DERIVED_KEY and stored_base == f"{base}:{meta['sha'][:24]}"):
+        return None
+    base = stored_base
     try:
         res = _pool_map(lambda i: N._redis([["GET", f"ng:{oid}:{base}:{i}"]])[0], list(range(n)))
         if any(not v for v in res):
@@ -1180,6 +1189,7 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
             prev = _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY)
         moving = _r2() is not None and isinstance(prev, dict) and not prev.get("r2")   # KV 조각 → R2 로 옮긴다
         if not force and not moving and isinstance(prev, dict) and prev.get("sha") == sha and prev.get("v") == PACK_V:
+            _drop_items(N, oid, prev)
             return True
         base = f"{PACK_KEY}:{sha[:12]}"
         meta = _kv_put_parts(N, oid, base, raw, PACK_MAX_PARTS)
@@ -1189,6 +1199,7 @@ def pack_save(N, oid: str, prev=None, force: bool = False) -> bool:
         if not _kv_put(N, oid, PACK_KEY, meta):
             return False
         # Old generations may still be read by another instance. Retain them.
+        _drop_items(N, oid, meta)
         return True
     except Exception as e:                               # noqa: BLE001
         print(f"[org] KV 묶음 저장 실패({oid}): {type(e).__name__}")
@@ -1207,8 +1218,39 @@ def _drop_items(N, oid: str, meta: dict) -> None:
     """묶음을 다 둔 기관의 규정별 키(ng:<기관>:<idx>:<mod>)를 지우고 묶음 목차에 표시한다.
     규정별 키는 준비 도중(여러 번 나눠 부름·다른 인스턴스) 이어 받기용 — 묶음이 생기면 같은 내용이 두 벌이 된다.
     지울 키는 manifest(이 서버가 묶음을 만든 목록)에서 고른다. 실패해도 TTL 로 사라진다."""
-    # Retain fallback items until their TTL; no stale metadata rewrite.
-    return None
+    # Only shorten fallback TTL when the published pack is still current and readable.
+    # The compare and expiry execute atomically; never overwrite the pack pointer.
+    try:
+        key = f"ng:{oid}:{PACK_KEY}"
+        raw_head = N._redis([["GET", key]])[0]
+        if not raw_head:
+            return
+        current = json.loads(zlib.decompress(base64.b64decode(raw_head)).decode("utf-8"))
+        if current != meta:
+            return
+        packed = _pack_load(N, oid, current)
+        if not packed:
+            return
+        script = (
+            "if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])~=ARGV[2] then return 0 end "
+            "local t=redis.call('TTL',KEYS[2]); if t>900 then return redis.call('EXPIRE',KEYS[2],900) end; return 0"
+        )
+        for item_key, item in packed.items():
+            if not _ITEM_SUFFIX.fullmatch(item_key):
+                continue
+            k = f"ng:{oid}:{item_key}"
+            old = N._redis([["GET", k]])[0]
+            if not old:
+                continue
+            try:
+                decoded = json.loads(zlib.decompress(base64.b64decode(old)).decode("utf-8"))
+            except Exception:
+                continue
+            if not all(decoded.get(f) == item.get(f) for f in ("entry", "html", "text")):
+                continue
+            N._redis([["EVAL", script, "2", key, k, raw_head, old]])
+    except Exception as e:
+        print(f"[org] duplicate TTL reduction skipped({oid}): {type(e).__name__}")
 
 
 def _kv_touch(N, oid: str, head: dict) -> None:
@@ -1219,7 +1261,7 @@ def _kv_touch(N, oid: str, head: dict) -> None:
     if isinstance(pk, dict) and isinstance(pk.get("base"), str):
         keys += [f"{pk['base']}:{i}" for i in range(min(int(pk.get("parts") or 0), PACK_MAX_PARTS))]
     if isinstance(dk, dict):
-        keys += [f"{DERIVED_KEY}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
+        keys += [f"{dk.get('base', DERIVED_KEY)}:{i}" for i in range(min(int(dk.get("parts") or 0), DERIVED_MAX_PARTS))]
     try:
         N._redis([["EXPIRE", f"ng:{oid}:{k}", t] for k in keys])
     except Exception as e:                               # noqa: BLE001
@@ -1286,7 +1328,7 @@ def kv_gc(N, usage: bool = False) -> dict:
             a[1] += int(n or 0)
         out["usage"] = {c: {"keys": a[0], "mb": round(a[1] / 1e6, 2)} for c, a in sorted(cat.items(), key=lambda x: -x[1][1])}
         out["mb"] = round(sum(a[1] for a in cat.values()) / 1e6, 2)
-    # Audit only: a SCAN snapshot is not a safe deletion predicate.
+    # Report only; verified duplicates are shortened on successful publication.
     R2 = _r2()
     if R2 is not None:
         try:
