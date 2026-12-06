@@ -27,8 +27,11 @@ def test_runtime_files_are_included():
     need = ["assets/reg_agent.js", "certs/law_go_kr_intermediate.pem", "mcp_server/engine_core.js",
             "mcp_server/engine.mjs", "org_config.json", "regulations_manifest.json",
             "regulations_vectors.json", "regulations_vectors.bin"]
-    slug = next(p.name for p in (ROOT / "regulations").iterdir() if p.is_dir())
-    need.append(f"regulations/{slug}/index.html")
+    # Earlier tests can create regulations/.backup; use a real, public runtime document.
+    docs = sorted(p for p in (ROOT / "regulations").glob("*/index.html")
+                  if p.is_file() and not p.parent.name.startswith("."))
+    assert docs, "expected at least one bundled regulation document"
+    need.append(docs[0].relative_to(ROOT).as_posix())
     for f in need:
         assert (ROOT / f).exists(), f
         assert any(fnmatch.fnmatch(f, p.replace("/**", "/*")) or f == p for p in pats), f
