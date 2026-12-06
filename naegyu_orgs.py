@@ -1231,6 +1231,23 @@ def _kv_scan(N, match: str = "ng:*") -> list:
     return keys
 
 
+def forget(N, oid: str, dry: bool = False) -> dict:
+    """한 기관이 저장소에 남긴 것(KV ng:<기관>:*, R2 ng/<기관>/…, 이 서버 임시 저장소)을 지운다 — 전 기관 점검 뒤 비우기.
+    dry 면 지우지 않고 무엇이 있는지만 센다(점검 전에 이미 쓰던 기관인지 보려고)."""
+    keys = _kv_scan(N, f"ng:{oid}:*") if _kv_on(N) else []
+    R2 = _r2()
+    objs = [k for k, _, _ in R2.listing(f"ng/{oid}/")] if R2 else []
+    local = os.path.isdir(org_dir(oid))
+    if not dry:
+        _kv_del(N, keys)
+        for k in objs:
+            R2.delete(k)
+        if local:
+            import shutil
+            shutil.rmtree(org_dir(oid), ignore_errors=True)
+    return {"kv_keys": len(keys), "r2_objects": len(objs), "local": local, "deleted": not dry}
+
+
 def kv_gc(N, usage: bool = False) -> dict:
     """묶음이 있는 기관(ng:<기관>:pack)의 규정별 키와, 지금 묶음이 아닌 예전 묶음 조각을 지운다.
     usage 면 지우기 전 키 수·바이트(STRLEN)를 갈래별로 센다."""
@@ -1982,6 +1999,23 @@ def register(app, N) -> None:
             return jsonify({"success": False, "error": f"KV 정리 실패: {type(e).__name__}"}), 502
         _gc_state["at"] = time.time()
         return jsonify({"success": True, **r})
+
+    @app.route("/api/org/forget", methods=["POST"])
+    def org_forget():
+        """관리자: 한 기관 데이터(KV·R2·이 서버 임시 저장소)를 지운다 — 점검으로 불러 본 기관을 저장소에 남기지 않게.
+        X-Upload-Token 또는 X-Test-Token(NAEGYU_TEST_TOKEN). ?dry=1 이면 세기만."""
+        tt = os.environ.get("NAEGYU_TEST_TOKEN", "").strip()
+        given = (request.headers.get("X-Test-Token") or "").strip()
+        ok = bool(tt and given and hmac.compare_digest(given.encode(), tt.encode())) if given else N._upload_authorized()[0]
+        if not ok:
+            return jsonify({"success": False, "error": "권한이 없습니다."}), 403
+        oid = valid_id(request.args.get("org"))
+        if not oid:
+            return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
+        try:
+            return jsonify({"success": True, "org": oid, **forget(N, oid, dry=request.args.get("dry") == "1")})
+        except Exception as e:                           # noqa: BLE001
+            return jsonify({"success": False, "error": f"지우기 실패: {type(e).__name__}"}), 502
 
     @app.route("/api/org/search")
     def org_search():

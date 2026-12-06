@@ -141,3 +141,16 @@ def test_org_file_fills_partial_instance(kv, monkeypatch):
     monkeypatch.setattr(O, "prepare", lambda N_, oid, budget=0, lock_wait=0: calls.append((oid, budget)))
     r = N.app.test_client().get("/org-regs/C0368/여비지급_세칙/index.html")
     assert calls == [("C0368", 1.0)] and r.status_code == 503
+
+
+def test_forget_org_clears_kv_only_with_token(kv, monkeypatch):
+    """전 기관 점검 뒤 비우기 — 그 기관 KV 키만 지우고, 토큰 없으면 막는다."""
+    N, O, store, _ = kv
+    store.update({"ng:C0001:list": "x", "ng:C0001:pack": "x", "ng:C0002:list": "y"})
+    monkeypatch.setenv("NAEGYU_TEST_TOKEN", "t0k")
+    c = N.app.test_client()
+    assert c.post("/api/org/forget?org=C0001", headers={"X-Test-Token": "bad"}).status_code == 403
+    r = c.post("/api/org/forget?org=C0001&dry=1", headers={"X-Test-Token": "t0k"}).get_json()
+    assert r["kv_keys"] == 2 and "ng:C0001:list" in store
+    r = c.post("/api/org/forget?org=C0001", headers={"X-Test-Token": "t0k"}).get_json()
+    assert r["deleted"] and not any(k.startswith("ng:C0001:") for k in store) and "ng:C0002:list" in store
