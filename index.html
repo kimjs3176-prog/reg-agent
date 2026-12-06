@@ -4284,24 +4284,16 @@ async function doSearchLaw(q, _mySeq){
     return;
   }
   document.getElementById('results').innerHTML = [1,2,3].map(()=>'<div class="skeleton"></div>').join('');
-  // 점진 표시: 관련도 높은 법령(본법·시행령·시행규칙)을 먼저 그리고,
-  // 전체 결과가 도착하면 병합해 다시 그린다. 두 요청은 병렬로 나간다.
-  let _shown=false;
-  const fullPromise = _sfetch(`/api/search/article?query=${encodeURIComponent(q)}&display=20`)
-    .then(r=>r.json()).catch(()=>null);
-  _sfetch(`/api/search/article?query=${encodeURIComponent(q)}&display=20&scope=priority`)
-    .then(r=>r.json()).then(p=>{
-      if(_mySeq !== _searchSeq) return;
-      if(_shown || !p || !p.success || !p.laws?.length) return;
-      _shown=true;
-      setStatus(_lawSearchStatus(p, q) || `법령 ${p.laws.length}건 우선 표시 · 나머지 조회 중...`, !p.mode);
-      renderRegCards(p.laws, _lawSearchKw(p, q), 'law');
-    }).catch(()=>{});
+  // 조문 검색은 한 번만 수행한다. 우선·전체 병렬 요청은 같은 후보 조회를 반복했다.
   try{
-    const d = await fullPromise;
+    const d = await _fetchLawSearch(q);
     if(_mySeq !== _searchSeq) return;
     if(!d){ throw new Error('network'); }
     if(d.error){ setStatus(`오류: ${escHtml(d.error)}`); renderEmpty(escHtml(d.error)); }
+    else if(_lawSearchIncomplete(d) && !d.laws?.length){
+      setStatus(_lawSearchNotice(d));
+      renderEmpty('검색을 끝내지 못했습니다. 잠시 후 다시 시도하거나 법제처에서 확인해 주세요.');
+    }
     else if(d.mode==='article_ref' && !(d.laws||[]).length){
       // 특정 조문 지정 검색인데 해당 조문이 없음 → 원인과 대안을 안내
       const ar=d.article_ref||{};
@@ -4310,16 +4302,13 @@ async function doSearchLaw(q, _mySeq){
         `<small>삭제된 조문이거나 번호가 다를 수 있습니다. <a href="#" onclick="event.preventDefault();openPrimaryDoc('${argAttr(ar.law||'')}','law')">전문에서 확인</a></small>`);
     }
     else if(!d.success || !d.laws?.length){
-      if(_shown){ setStatus(`법령 우선 결과만 표시 · "${escHtml(q)}"`); }
-      else{
-        setStatus(`"${escHtml(q)}" 법령 검색 결과가 없습니다`);
-        renderEmpty(`"${escHtml(q)}"을(를) 포함한 조문이 있는 법령을 찾지 못했습니다`);
-      }
+      setStatus(`"${escHtml(q)}" 법령 검색 결과가 없습니다`);
+      renderEmpty(`"${escHtml(q)}"을(를) 포함한 조문이 있는 법령을 찾지 못했습니다`);
     } else {
-      _shown=true;
-      if(!d.truncated) _cacheSet(`article:${q}`, d.laws);  // 완전한 결과만 캐시
-      const tnote = d.truncated ? ' · 일부 법령만 탐색' : '';
-      setStatus(_lawSearchStatus(d, q) || `법령 ${d.laws.length}건 · "${escHtml(q)}" 매칭 조문 표시${tnote}`);
+      if(!_lawSearchIncomplete(d)) _cacheSet(`article:${q}`, d.laws);
+      const status = _lawSearchStatus(d, q) || `법령 ${d.laws.length}건 · "${escHtml(q)}" 매칭 조문 표시`;
+      const notice = _lawSearchNotice(d);
+      setStatus(notice ? `${status} · ${notice}` : status);
       renderRegCards(d.laws, _lawSearchKw(d, q), 'law');
     }
   }catch(e){ if(_mySeq!==_searchSeq) return; setStatus('서버 연결 실패'); renderEmpty('서버에 연결할 수 없습니다'); }
@@ -4352,6 +4341,22 @@ async function _lawLoadCross(q){
   const d=await _sfetch(`/api/internal/search?query=${encodeURIComponent(q)}`).then(r=>r.json()).catch(()=>null);
   if(seq!==_searchSeq || mode!=='law') return;
   renderCrossPanel(d, q, 'law');
+}
+
+function _fetchLawSearch(q){
+  return _sfetch(`/api/search/article?query=${encodeURIComponent(q)}&display=20`).then(r=>r.json());
+}
+function _lawSearchIncomplete(d){
+  return Boolean(d && (d.degraded || d.truncated || d.pending || d.complete===false));
+}
+function _lawSearchNotice(d){
+  return _lawSearchIncomplete(d) ? '일부 법령을 확인하지 못했습니다' : '';
+}
+function _lawDocNotice(d){
+  return d && d.complete===false ? (d.message || '일부 조문을 받지 못했습니다. 법제처 원문에서 확인하세요.') : '';
+}
+function _lawDocNoticeHtml(notice){
+  return notice ? `<div class="ws-src-warn" role="note"><b>일부 조문만 표시</b> ${escHtml(notice)}</div>` : '';
 }
 
 // 조문 검색 응답(mode)별 상태 문구·하이라이트 키워드
@@ -7150,23 +7155,17 @@ async function _intLoadCrossLaw(q, seq){
   }
   el.innerHTML=crossLoadingHtml('법령 검색', `"${q}" 국가법령 조문 찾는 중...`);
   const live=()=>seq===_searchSeq && mode==='internal' && _intWithLaw();
-  const url=`/api/search/article?query=${encodeURIComponent(q)}&display=10`;
-  let shown=false;
-  const full=_sfetch(url).then(r=>r.json()).catch(()=>null);
-  _sfetch(url+'&scope=priority').then(r=>r.json()).then(p=>{
-    if(!live() || shown || !p || !p.success || !(p.laws||[]).length) return;
-    shown=true; _intRenderCrossLaw(p.laws, _lawSearchKw(p, q), q, true);
-  }).catch(()=>{});
-  const d=await full;
+  const d=await _fetchLawSearch(q).catch(()=>null);
   if(!live()) return;
-  if(d && d.success && (d.laws||[]).length){ _intRenderCrossLaw(d.laws, _lawSearchKw(d, q), q, false); return; }
-  if(shown) return;                              // 우선 결과는 이미 보여 줌
+  const notice=_lawSearchNotice(d);
+  if(d && d.success && (d.laws||[]).length){ _intRenderCrossLaw(d.laws, _lawSearchKw(d, q), q, notice); return; }
   const box=document.getElementById('crossLawSlot'); if(!box) return;
+  const msg=d?.error || (!d ? '법령 검색에 연결하지 못했습니다.' : notice);
   box.innerHTML=`<div class="int-uni"><span class="int-badge int-badge-law">법령 검색</span>`+
-    `<span style="font-size:13px;color:var(--mu);">${d&&d.error?escHtml(d.error):`"${escHtml(q)}"이(가) 들어 있는 국가법령 조문을 찾지 못했습니다.`}</span></div>`;
+    `<span style="font-size:13px;color:var(--mu);">${msg ? escHtml(msg) : `"${escHtml(q)}"이(가) 들어 있는 국가법령 조문을 찾지 못했습니다.`}</span></div>`;
   updateSplitLayout();
 }
-function _intRenderCrossLaw(laws, kw, q, partial){
+function _intRenderCrossLaw(laws, kw, q, notice){
   const el=document.getElementById('crossLawSlot'); if(!el) return;
   const list=(laws||[]).slice(0,8);
   el.innerHTML=`
@@ -7175,7 +7174,7 @@ function _intRenderCrossLaw(laws, kw, q, partial){
         <span class="int-badge int-badge-law">법령 검색</span>
         <span style="font-size:14px;font-weight:600;color:var(--tx);">"${escHtml(q)}" 국가법령 조문</span>
         <span class="int-cnt-badge">${list.length}개 법령</span>
-        ${partial?'<span style="font-size:11px;color:var(--ht);">우선 결과 · 나머지 조회 중</span>':''}
+        ${notice ? `<span role="note" style="font-size:11px;color:var(--ht);">${escHtml(notice)}</span>` : ''}
         <span id="crossLawArrow" class="arrow" style="margin-left:auto;transform:rotate(180deg);">▼</span>
       </div>
       <div id="crossLawBody" style="display:block;cursor:auto;" onclick="event.stopPropagation();">
@@ -9512,7 +9511,7 @@ async function openFullPanel(lawName, lawUrl, org, type){
       renderFpArts(fpArts);
       try{
         const fb=document.getElementById('fpBody'); const ver=d.version||null;
-        if(fb){ fb.insertAdjacentHTML('afterbegin', _lawFamBarHtml(lawName, undefined, ver, 'fp'));
+        if(fb){ fb.insertAdjacentHTML('afterbegin', _lawDocNoticeHtml(_lawDocNotice(d)) + _lawFamBarHtml(lawName, undefined, ver, 'fp'));
           _lawFamily(lawName).then(items=>{ const el=document.getElementById('fpFam');
             if(el && currentPanelLaw && currentPanelLaw.name===lawName) el.outerHTML=_lawFamBarHtml(lawName, items, ver, 'fp'); }); }
       }catch(e){}
@@ -9616,7 +9615,7 @@ async function loadCmpLaw(col){
       return;
     }
     titleEl.textContent=d.law_name||q;
-    bodyEl.innerHTML=d.articles.map(a=>{
+    bodyEl.innerHTML=_lawDocNoticeHtml(_lawDocNotice(d)) + d.articles.map(a=>{
       if(a.type==='header'){
         return `<div class="cmp-struct">${escHtml(a['header_no']?a['header_no']+' ':'')}${escHtml(a['조문제목']||'')}</div>`;
       }
@@ -10600,6 +10599,7 @@ async function _wsLoadPane(pane){
       const d=await r.json();
       pane.loading=false;
       pane.kind=d.doc_type||'law';
+      pane.lawNotice=_lawDocNotice(d);
       if(pane.kind==='admrul' && /law\.go\.kr\/%EB%B2%95%EB%A0%B9\/|law\.go\.kr\/법령\//.test(pane.url||'')) pane.url=_lawGoUrl(name,'admrul');
       if((!d.articles || !d.articles.length)){ pane.error=d.error||'조문을 가져오지 못했습니다.'; }
       else { pane.arts=d.articles||[]; pane.version=d.version||null;
@@ -11060,7 +11060,7 @@ function _lawFamBarHtml(name, items, version, where, id){
 }
 function wsRenderPaneBody(pane){
   const b=document.getElementById('wsbody_'+pane.id); if(!b) return;
-  b.innerHTML=(pane.warn&&!pane.loading&&!pane.error?`<div class="ws-src-warn" role="note"><b>원본 파일 알림</b> ${escHtml(pane.warn)}</div>`:'')+wsBodyHtml(pane);
+  b.innerHTML=_lawDocNoticeHtml(!pane.loading&&!pane.error ? pane.lawNotice : '')+(pane.warn&&!pane.loading&&!pane.error?`<div class="ws-src-warn" role="note"><b>원본 파일 알림</b> ${escHtml(pane.warn)}</div>`:'')+wsBodyHtml(pane);
   if(pane.docType==='internal' && !pane.error && !pane.loading){
     try{ const host=b.querySelector('.ws-doc')||b; _compactRevHist(host); buildApxIndex(host); linkifyApxRefs(host); _wsHideDupTitle(host, pane.name); }catch(e){}
   }
@@ -11436,6 +11436,7 @@ async function openDocRight(name, docType='law', url){
       const d=await r.json();
       _refTabs[tabIdx].loading=false;
       _refTabs[tabIdx].arts = d.articles||[];
+      _refTabs[tabIdx].lawNotice = _lawDocNotice(d);
       _refTabs[tabIdx].kind = d.doc_type||'law';
     }
     renderRefTabs();
@@ -11499,6 +11500,7 @@ async function openRefLaw(refName, sourceArtNos=[], scrollTo=null){
       return;
     }
     _refTabs[tabIdx].arts = d.articles;
+    _refTabs[tabIdx].lawNotice = _lawDocNotice(d);
     _refTabs[tabIdx].loading = false;
     renderRefTabs();
 
@@ -11639,6 +11641,7 @@ function renderActiveRefTab(){
   const body = document.getElementById('fpRightBody');
   body.innerHTML = badge + chainHtml;
   renderRefArts(t.arts, '');
+  body.insertAdjacentHTML('afterbegin', _lawDocNoticeHtml(t.lawNotice));
 }
 
 function closeRefTab(idx){
@@ -12468,7 +12471,8 @@ async function _getLawArtsForPop(name){
   const k='l|'+name; if(_artDocCache[k]) return _artDocCache[k];
   const r=await fetch(`/api/law/articles?name=${encodeURIComponent(name)}`);
   const d=await r.json(); const arts=d.articles||[];
-  _artDocCache[k]=arts; return arts;
+  if(d.success && !_lawSearchIncomplete(d)) _artDocCache[k]=arts;
+  return arts;
 }
 async function _getInternalTextForPop(name){
   const k='i|'+name; if(_artDocCache[k]!=null) return _artDocCache[k];

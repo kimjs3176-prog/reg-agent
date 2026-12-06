@@ -106,3 +106,71 @@ def test_naegyu_search_and_articles_fall_back(ngc, fake, monkeypatch):
     assert d["via"] == "law-mcp" and d["count"] == 2
     d = c.get("/api/law_check").get_json()
     assert d["law_api"] and d["via"] == "law-mcp"
+
+
+@pytest.mark.parametrize("second_page, count, complete", [
+    ("empty", 100, False), ("error", 100, False), ("duplicate", 100, False), ("ok", 101, True),
+    ("no_body", 101, False),
+])
+def test_paginated_mcp_completeness(ngc, fake, monkeypatch, second_page, count, complete):
+    N, c = ngc
+    monkeypatch.setattr(N, "OC", "test-oc")
+    monkeypatch.setattr(N, "_fetch_law_root", lambda *a, **k: None)
+    monkeypatch.setattr(N, "_lookup_law", lambda *a, **k: {"mst": "", "id": "", "rank": 99})
+    offsets = []
+
+    def call(tool, args, **kw):
+        if tool == "get_article_list":
+            offset = args["offset"]
+            offsets.append(offset)
+            if not offset:
+                return {"법령명": "가상법", "조문수": 101,
+                        "조문목록": [{"조문": f"제{i}조"} for i in range(1, 101)]}
+            if second_page == "error":
+                raise law_mcp.LawMcpError("가상 응답 장애")
+            rows = [] if second_page == "empty" else [{"조문": "제1조" if second_page == "duplicate" else "제101조"}]
+            return {"조문목록": rows}
+        if second_page == "no_body" and args["no"] == 101:
+            return {}
+        return {"조문번호": args["no"], "본문": "가상 시험 조문"}
+
+    monkeypatch.setattr(law_mcp, "call", call)
+    r = c.get("/api/law/articles", query_string={"name": "가상법"})
+    d = r.get_json()
+    assert offsets == [0, 100] and d["via"] == "law-mcp"
+    assert d["count"] == count and d["expected_count"] == 101 and d["complete"] is complete
+    assert d["body_count"] == min(count, 100 if second_page == "no_body" else 101)
+    if not complete:
+        assert "법제처 원문" in d["message"]
+        assert r.headers["Cache-Control"] == "no-store"
+        assert not r.headers.get("Vercel-CDN-Cache-Control")
+    else:
+        assert "message" not in d
+        assert "s-maxage=" in r.headers["Vercel-CDN-Cache-Control"]
+
+
+def test_empty_mcp_page_and_body_are_retried(monkeypatch):
+    from collections import Counter
+
+    monkeypatch.delenv("LAW_MCP_OFF", raising=False)
+    monkeypatch.setattr(law_mcp, "_cache", {})
+    calls = Counter()
+
+    def post(_url, **kw):
+        import json
+        key = kw["json"]["params"]["name"]
+        calls[key] += 1
+        data = {} if calls[key] == 1 else {
+            "조문목록": [{"조문": "제1조"}], "본문": "가상 조문"
+        }
+        return type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"result": {"content": [{"text": json.dumps(data)}]}},
+        })()
+
+    monkeypatch.setattr(law_mcp._S, "post", post)
+    for tool in ("get_article_list", "get_article"):
+        assert law_mcp.call(tool, {"law_name": "가상법"}) == {}
+        assert law_mcp.call(tool, {"law_name": "가상법"})
+        assert law_mcp.call(tool, {"law_name": "가상법"})
+        assert calls[tool] == 2

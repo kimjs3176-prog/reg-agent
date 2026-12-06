@@ -83,3 +83,33 @@ def test_switching_org_keeps_one_prefix():
                                        "history.replaceState(null,'','/C0035/C0075/agent'); calls.push(_orgStrip('/C0035/C0075/law?q=1')); "
                                        "window.__ORG_PREFIX__=''; history.replaceState(null,'','/C0035/C0075?q=x'); history.replaceState(null,'','/C0075');"))
     assert out == ["/C0075?q=x", "/C0075/agent", "/law?q=1", "/?q=x", "/"]
+
+
+def test_org_render_cache_reuses_body_on_304_and_keeps_orgs_separate(ng, fake_alio, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    ng._org_page_render.cache_clear()
+    c = ng.app.test_client()
+    r = c.get("/")
+    tag = r.headers["ETag"]
+    headers = {"If-None-Match": "W/" + tag}
+    reused = c.get("/", headers=headers)
+    assert reused.status_code == 304 and not reused.data
+    assert reused.headers["Vary"] == "Cookie" and reused.headers["Cache-Control"] == "no-cache"
+    assert ng._org_page_render.cache_info().hits == 1
+    other = c.get(f"/{OID}", headers=headers)
+    assert other.status_code == 200 and other.headers["ETag"] != tag
+    assert _boot(other.get_data(as_text=True))["id"] == OID
+    assert c.get("/", headers={"If-None-Match": other.headers["ETag"]},
+                 base_url="https://another.example").status_code == 200
+
+
+def test_org_render_cache_uses_a_new_local_template_revision(ng, monkeypatch, tmp_path):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(ng, "__file__", str(tmp_path / "naegyu_server.py"))
+    template = tmp_path / "index.html"
+    template.write_text("<head></head>first", encoding="utf-8")
+    c = ng.app.test_client()
+    first = c.get("/")
+    template.write_text("<head></head>second!", encoding="utf-8")
+    second = c.get("/", headers={"If-None-Match": first.headers["ETag"]})
+    assert second.status_code == 200 and b"second!" in second.data
