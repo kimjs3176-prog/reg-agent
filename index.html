@@ -220,7 +220,10 @@ a.sm-item{text-decoration:none;}
 .op-pc{margin-top:14px;padding-top:12px;border-top:1px solid var(--bd)}
 .op-pc-note{margin-top:8px;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf)}
 .op-pc-h{font-size:12px;font-weight:700;margin:4px 0 6px}
+.op-pc-h em{font-style:normal;font-weight:400;color:var(--tx2,#666)}
 .op-pc-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0}
+.op-pc-go{flex:1;min-width:0;text-align:left;background:none;border:1px solid transparent;border-radius:8px;padding:6px 8px;margin-left:-8px;font:inherit;color:inherit;cursor:pointer}
+.op-pc-go:hover,.op-pc-go:focus-visible{background:var(--bg2,#f3f4f6);border-color:var(--ln,#e5e7eb)}
 .op-pc-row em{font-style:normal;color:var(--tx2,#666);font-size:12px}
 .op-pc-row .op-back{margin-top:0;padding:4px 10px;font-size:12px}
 .wp-note{font-size:12px;color:var(--mu);margin-bottom:12px;line-height:1.6;}
@@ -8431,7 +8434,8 @@ async function _pcListView(){
     for(const k of keys||[]){ const v=await _pcGet(k); if(v) rows.push({id:k, name:v.name||k, n:(v.items||[]).length, at:v.at||0}); } }catch(e){}
   if(!rows.length){ box.innerHTML='<div class="op-empty">이 브라우저에 저장된 기관 내규가 없습니다.</div>'; return; }
   rows.sort((a,b)=>b.at-a.at);
-  box.innerHTML=`<div class="op-pc-h">이 브라우저에 저장된 기관</div>`+rows.map(r=>`<div class="op-pc-row"><span>${escHtml(r.name)} <em>${r.n}개 · ${new Date(r.at).toLocaleDateString('ko-KR')}</em></span><button type="button" class="op-back" onclick="_pcDel('${argAttr(r.id)}').then(_pcListView)">지우기</button></div>`).join('')+
+  const o=window.__ORG__||{}, curId=o.mode==='org'?o.id:'';
+  box.innerHTML=`<div class="op-pc-h">이 브라우저에 저장된 기관 <em>· 이름을 누르면 그 기관으로 바뀝니다</em></div>`+rows.map(r=>{ const now=r.id===curId; return `<div class="op-pc-row"><button type="button" class="op-pc-go" title="${now?'지금 사용 중':'이 기관으로 바꾸기'}" onclick="${now?`_wpClose('orgPick')`:`_orgPick('${argAttr(r.id)}','${argAttr(r.name)}')`}">${escHtml(r.name)}${now?' <i class="op-now">지금 사용 중</i>':''} <em>${r.n}개 · ${new Date(r.at).toLocaleDateString('ko-KR')}</em></button><button type="button" class="op-back" onclick="_pcDel('${argAttr(r.id)}').then(_pcListView)" aria-label="${escHtml(r.name)} 지우기">지우기</button></div>`; }).join('')+
     (rows.length>1?`<button type="button" class="op-back" onclick="_pcClearAll()">모두 지우기</button>`:'');
 }
 async function _pcClearAll(){ try{ const keys=await _pcTx('readonly', st=>_pcReq(st.getAllKeys())); for(const k of keys||[]) await _pcDel(k); }catch(e){} _pcListView(); }

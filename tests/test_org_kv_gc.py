@@ -129,3 +129,28 @@ def test_org_file_warms_or_says_loading(kv, monkeypatch):
     r = N.app.test_client().get("/org-regs/C0028/기금운용본부_운영규정/form_1.html")
     assert calls == ["C0028"] and r.status_code == 503 and "불러오는 중" in r.get_data(as_text=True)
     assert N.app.test_client().get("/org-regs/C0028/../../etc/passwd").status_code == 404
+
+
+def test_org_file_fills_partial_instance(kv, monkeypatch):
+    """일부만 받아 둔 서버(ready 이지만 덜 끝남)에 그 규정 파일이 없으면 저장소에 있는 것으로 채워 본다
+    (운영: 우체국시설관리단 「여비지급 세칙」 원문이 '없는 파일입니다')."""
+    N, O, _, _ = kv
+    calls = []
+    monkeypatch.setattr(O, "ready", lambda oid: True)
+    monkeypatch.setattr(O, "status", lambda oid: {"done": False})
+    monkeypatch.setattr(O, "prepare", lambda N_, oid, budget=0, lock_wait=0: calls.append((oid, budget)))
+    r = N.app.test_client().get("/org-regs/C0368/여비지급_세칙/index.html")
+    assert calls == [("C0368", 1.0)] and r.status_code == 503
+
+
+def test_forget_org_clears_kv_only_with_token(kv, monkeypatch):
+    """전 기관 점검 뒤 비우기 — 그 기관 KV 키만 지우고, 토큰 없으면 막는다."""
+    N, O, store, _ = kv
+    store.update({"ng:C0001:list": "x", "ng:C0001:pack": "x", "ng:C0002:list": "y"})
+    monkeypatch.setenv("NAEGYU_TEST_TOKEN", "t0k")
+    c = N.app.test_client()
+    assert c.post("/api/org/forget?org=C0001", headers={"X-Test-Token": "bad"}).status_code == 403
+    r = c.post("/api/org/forget?org=C0001&dry=1", headers={"X-Test-Token": "t0k"}).get_json()
+    assert r["kv_keys"] == 2 and "ng:C0001:list" in store
+    r = c.post("/api/org/forget?org=C0001", headers={"X-Test-Token": "t0k"}).get_json()
+    assert r["deleted"] and not any(k.startswith("ng:C0001:") for k in store) and "ng:C0002:list" in store
