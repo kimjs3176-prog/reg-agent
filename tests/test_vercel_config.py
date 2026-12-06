@@ -4,6 +4,10 @@ import fnmatch
 import json
 import os
 import pathlib
+import shutil
+import subprocess
+
+import pytest
 
 from mcp_server import core, engine
 
@@ -12,6 +16,7 @@ CFG = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
 
 
 def test_function_max_duration_covers_mcp_limits():
+    assert "framework" in CFG and CFG["framework"] is None  # API 파일 관례와 정적 빌드를 함께 사용
     assert "builds" not in CFG                      # 옛 builds 와 functions 는 함께 쓸 수 없다(Vercel)
     fn = CFG["functions"]["api/index.py"]
     assert fn["maxDuration"] >= max(engine.HTTP_TIMEOUT, core.COMPARE_BUDGET) + 10
@@ -29,13 +34,45 @@ def test_runtime_files_are_included():
         assert any(fnmatch.fnmatch(f, p.replace("/**", "/*")) or f == p for p in pats), f
 
 
-def test_assets_are_served_static_not_through_function():
-    """/assets/* 는 함수가 아니라 정적 파일로 나간다 — 화면 하나 열 때마다 함수 호출·CPU를 쓰지 않게(무료 한도)."""
+def test_static_asset_routes_resolve_before_function():
     routes = CFG["routes"]
-    i_assets = next(i for i, r in enumerate(routes) if r["src"] == "/assets/(.*)")
-    i_catch = next(i for i, r in enumerate(routes) if r["src"] == "/(.*)")
-    assert routes[i_assets]["dest"] == "/assets/$1"
-    assert i_assets < i_catch
+    filesystem = routes.index({"handle": "filesystem"})
+    dynamic = next(i for i, route in enumerate(routes) if route.get("src") == "/(.*)")
+    header, filesystem_route, not_found = routes[filesystem - 1:filesystem + 2]
+    assert filesystem_route == {"handle": "filesystem"}
+    assert header == {
+        "src": "/assets/(.*)", "headers": {"X-Content-Type-Options": "nosniff"}, "continue": True,
+    }
+    assert not_found == {"src": "/assets/(.*)", "status": 404}
+    assert filesystem + 1 < dynamic
+    for path in ("/api/(.*)", "/mcp/?", r"/\.well-known/(.*)", "/regulations/(.*)"):
+        route = next(route for route in routes[:filesystem] if route.get("src") == path)
+        assert "dest" in route
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Vercel asset staging requires Node.js")
+def test_publish_only_explicit_public_assets(tmp_path):
+    script = "scripts/stage_vercel_static.mjs"
+    expected = {
+        "assets/agent/reg_agent.css", "assets/agent/reg_agent.js",
+        "assets/apple-touch-icon.png", "assets/favicon.svg", "assets/og.png", "assets/reg_agent.js",
+    }
+    for path in {*expected, script}:
+        dest = tmp_path / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, dest)
+    output = tmp_path / CFG["outputDirectory"]
+    assert CFG["outputDirectory"] == "vercel-public"
+    assert CFG["buildCommand"] == f"node {script}"
+    output.mkdir()
+    (output / "stale.txt").touch()
+    (tmp_path / "org_config.json").touch()
+    (tmp_path / "assets" / "private.txt").touch()
+
+    subprocess.run(["node", script], cwd=tmp_path, check=True, timeout=15)
+    assert {f.relative_to(output).as_posix() for f in output.rglob("*") if f.is_file()} == expected
+    for path in expected:
+        assert (output / path).read_bytes() == (ROOT / path).read_bytes()
 
 
 def test_only_main_branch_deploys():
