@@ -5712,6 +5712,15 @@ def internal_compare():
                     "new": {"revision": m.get("revision", ""), "text": new}})
 
 
+def _src_warn(text: str) -> str:
+    """원본 파일 문제(스캔본·조 제목만·깨진 글자) 알림 — 고치지 않고 화면에 알리기만."""
+    try:
+        import alio
+        return alio.src_warn(text)
+    except Exception:                                    # noqa: BLE001
+        return ""
+
+
 @app.route("/api/internal/doc")
 def internal_doc():
     """내규 전문 조회 — 규정명을 질의로 MCP를 호출해 해당 규정의 전문 텍스트 반환."""
@@ -5739,7 +5748,7 @@ def internal_doc():
         if body and len(body) >= 40:
             return jsonify({"success": True, "name": m_exact.get("title", name),
                             "tool": "local-html", "is_full": True,
-                            "text": body, "structured": None, "source": "local",
+                            "text": body, "structured": None, "source": "local", "warn": _src_warn(body),
                             "revision": m_exact.get("revision", ""), "prev": _prev_versions(m_exact)})
 
     # 번들된 규정 HTML 본문으로 전문을 구성(오프라인/무MCP 리더 지원).
@@ -5751,7 +5760,7 @@ def internal_doc():
             return None
         return {"success": True, "name": m_local.get("title", name),
                 "tool": "local-html", "is_full": True,
-                "text": body, "structured": None, "source": "local",
+                "text": body, "structured": None, "source": "local", "warn": _src_warn(body),
                 "revision": m_local.get("revision", ""), "prev": _prev_versions(m_local)}
 
     if not SAGYU_MCP_URL:
