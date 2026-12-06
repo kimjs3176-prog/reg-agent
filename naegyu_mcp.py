@@ -674,7 +674,9 @@ def register(app, A):
         nxt = off + len(part)
         tail = (f"\n\n…(이어서 읽기: offset={nxt}, 전체 {len(body):,}자)" if nxt < len(body)
                 else f"\n\n(끝 — 전체 {len(body):,}자)")
-        return f"「{title}」 전문 [{_meta_line(reg)}] {_link(title)}\n{off:,}~{nxt:,}자\n\n{part}{tail}"
+        warn = A._src_warn(body) if off == 0 else ""      # 원본 파일 문제(스캔본·조 제목만·깨진 글자)는 알리기만
+        return (f"「{title}」 전문 [{_meta_line(reg)}] {_link(title)}\n" + (f"※ {warn}\n" if warn else "")
+                + f"{off:,}~{nxt:,}자\n\n{part}{tail}")
 
     def t_list(keyword=None, category=None, **_):
         man = A._load_reg_manifest()

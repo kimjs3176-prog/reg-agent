@@ -2358,6 +2358,8 @@ body{line-height:1.6;}
 .upd-list li:first-child{border-top:0}
 .upd-list time{flex:none;color:var(--tx2,#666);font-variant-numeric:tabular-nums;font-size:12px;padding-top:2px}
 .upd-list .upd-new{display:inline-block;font-style:normal;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--warm-l);border:1px solid var(--warm);color:var(--warm);font-size:10.5px;font-weight:700;vertical-align:1px}
+.ws-src-warn{margin:0 0 12px;padding:9px 12px;border:1px solid var(--warm);border-radius:10px;background:var(--warm-l);color:var(--tx);font-size:13px;line-height:1.55}
+.ws-src-warn b{color:var(--warm);margin-right:4px}
 /* 따뜻한 강조: 개정·새 소식(빨강 오류색 대신) */
 .rrev-box{background:var(--sf);border:1px solid var(--bd);}
 .rrev-new{background:var(--warm);}
@@ -10588,7 +10590,7 @@ async function _wsLoadPane(pane){
       const d=await r.json();
       pane.loading=false;
       if(d.error){ pane.error=d.error; }
-      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[];
+      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[]; pane.warn=d.warn||'';
              if(!pane.text && !(pane.structured&&pane.structured.length)) pane.error='전문을 찾지 못했습니다.'; }
     } else {
       const r=await fetch(`/api/law/articles?name=${encodeURIComponent(name)}`);
@@ -11055,7 +11057,7 @@ function _lawFamBarHtml(name, items, version, where, id){
 }
 function wsRenderPaneBody(pane){
   const b=document.getElementById('wsbody_'+pane.id); if(!b) return;
-  b.innerHTML=wsBodyHtml(pane);
+  b.innerHTML=(pane.warn&&!pane.loading&&!pane.error?`<div class="ws-src-warn" role="note"><b>원본 파일 알림</b> ${escHtml(pane.warn)}</div>`:'')+wsBodyHtml(pane);
   if(pane.docType==='internal' && !pane.error && !pane.loading){
     try{ const host=b.querySelector('.ws-doc')||b; _compactRevHist(host); buildApxIndex(host); linkifyApxRefs(host); _wsHideDupTitle(host, pane.name); }catch(e){}
   }

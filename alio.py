@@ -695,6 +695,21 @@ def html_drop_toc(html: str) -> str:
     return html[:m.start()] + html[j:]
 
 
+def src_warn(text: str) -> str:
+    """원본 파일 자체 문제로 본문이 제대로 안 보일 때 화면에 띄울 알림 → '' 이면 문제 없음.
+    (원본 문제는 고치려 들지 않고 알리기만 한다 — 스캔본·조 제목만 있는 파일·깨진 글자)"""
+    t = (text or "").strip()
+    if not t:
+        return "원본 파일에서 본문을 읽지 못했습니다(스캔본 등). 원본 파일로 확인하세요."
+    heads = re.findall(r"(?m)^\s*제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（][^)）\n]{0,60}[)）](.*)$", t)
+    if len(heads) >= 5 and not any(h.strip() for h in heads):
+        return "원본 파일에 조문 제목만 있어 본문이 보이지 않습니다. 원본 파일로 확인하세요."
+    body = re.sub(r"\s+", "", t)
+    if len(body) >= 300 and len(re.findall(r"[가-힣]", body)) < len(body) * 0.2:
+        return "원본 파일의 글자가 깨져 일부가 제대로 보이지 않을 수 있습니다. 원본 파일로 확인하세요."
+    return ""
+
+
 def pdf_drop_running_heads(text: str, title: str) -> str:
     """'611. 여비규정' 같은 번호 붙은 규정의 PDF 쪽머리·쪽번호('여비규정611-4', '611-7')를 지운다.
     쪽머리가 문장 한가운데 끼어 '지여비규정611-7급한다'처럼 본문을 끊는다."""
