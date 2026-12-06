@@ -404,3 +404,23 @@ def test_graph_org_prefixed_and_wrapped_citations(ra, monkeypatch):
     monkeypatch.setattr(ra, "_GRAPH_CACHE", {"key": None, "v": None})
     g = ra.citation_graph()
     assert not g["broken"] and g["edges"]
+
+
+def test_bundle_on_empty_instance_warms_first(ng, fake_alio, tmp_path, monkeypatch):
+    """묶음 요청이 그 기관 데이터가 없는 서버로 가면 404 대신 KV 에서 채운 뒤 준다(브라우저 보관 실패 방지)."""
+    import naegyu_orgs as o
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    monkeypatch.setenv("NAEGYU_SEAL_KEY", "test-seal-key")
+    c = ng.app.test_client()
+    calls = []
+    monkeypatch.setattr(o, "warm", lambda oid, budget=20.0: calls.append(oid) or False)
+    r = c.get(f"/api/org/bundle?org={OID}&part=0")
+    assert r.status_code == 404 and calls == [OID] and r.get_json()["transient"]
+    _prep(c)
+    calls.clear()
+    assert c.get(f"/api/org/bundle?org={OID}&part=0").get_json()["success"] and calls == []
+
+
+def test_pc_save_retries_and_dedupes():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "if(seen.has(x.k)) return;" in html and "for(let t=0;t<3;t++)" in html
