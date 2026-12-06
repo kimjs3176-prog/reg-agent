@@ -66,5 +66,7 @@ def test_restore_rejects_corrupt_parts(env):
     assert O.derived_precompute(OID)
     path = N.derived_path(os.path.join(d, "regulations"))
     os.remove(path)
-    store[f"ng:{OID}:derived:0"] = store[f"ng:{OID}:derived:0"][:-8] + "AAAAAAAA"
+    meta = O._kv_get(N, OID, [O.DERIVED_KEY])[O.DERIVED_KEY]
+    key = f"ng:{OID}:{meta['base']}:0"
+    store[key] = store[key][:-8] + "AAAAAAAA"
     assert not O.derived_restore(OID) and not os.path.exists(path)

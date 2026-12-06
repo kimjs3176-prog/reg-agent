@@ -8469,7 +8469,7 @@ async function _pcPut(id, val){
     return true;
   }catch(e){ return false; }
 }
-// 서버에서 서명한 묶음을 받아 이 PC 에 둔다(이미 같은 건수가 있으면 넘어감)
+// 서명한 묶음의 모든 조각이 같은 세대·기관이면 기존 보관본을 교체한다.
 async function _pcSave(id, count, name){
   const cur=await _pcGet(id); let version=null, expectedParts=null;
   const items=[], seen=new Set();
@@ -8479,10 +8479,10 @@ async function _pcSave(id, count, name){
     if(d && d.success) return d; if(d && d.disabled) return null; } return null; };
   for(let part=0, parts=1; part<parts && part<60; part++){
     const d=await get(part); if(!d) return false;
-    if(!/^[a-f0-9]{64}$/.test(d.bundle_sha||'') || d.org!==id || d.part!==part || !Number.isInteger(d.parts) || d.parts<1 || d.parts>60) return false;
+    if(!/^[a-f0-9]{64}$/.test(d.bundle_sha||'') || d.org!==id || d.part!==part || d.v!==1 || !Array.isArray(d.items) || !Number.isInteger(d.parts) || d.parts<1 || d.parts>60) return false;
     if(version===null){ version=d.bundle_sha; expectedParts=d.parts; } else if(version!==d.bundle_sha || expectedParts!==d.parts) return false;
     if(part===0 && cur && cur.bundle_sha===version && cur.items && cur.items.length===count) return true;
-    parts=d.parts; for(const x of (d.items||[])){ if(!x.k || !x.d || !x.s || seen.has(x.k)) return false; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); }   // 서버마다 조각 나눔이 달라도 겹치지 않게
+    parts=d.parts; for(const x of (d.items||[])){ if(!x || typeof x.k!=='string' || !x.k || typeof x.d!=='string' || !x.d || !/^[a-f0-9]{64}$/.test(x.s||'') || seen.has(x.k)) return false; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); }   // 서버마다 조각 나눔이 달라도 겹치지 않게
   }
   const o=window.__ORG__||{};
   return items.length && items.length===count ? _pcPut(id,{v:1, bundle_sha:version, at:Date.now(), name:name||(o.id===id?o.name:'')||(cur&&cur.name)||id, items}) : false;
@@ -8512,8 +8512,7 @@ async function _pcSeed(id, onStat){
     if(onStat) onStat(sent, cur.items.length); return true; };
   for(const it of cur.items){ batch.push({d:it.d,s:it.s}); size+=it.d.length; if(size>2500000 && !(await send())) break; }
   await send();
-  // Preserve signed local data on ambiguous rejection.
-  if(rej && !acc) return 0;                     // 서버 비밀값이 바뀌었거나 예전 형식 — 버리고 다시 받는다
+  if(rej && !acc) return 0;                     // 서버 교체 등 일시 오류일 수 있어 이 PC 의 묶음을 보존한다
   return acc;
 }
 // 준비 요청 한 번 — 서버는 한 번에 약 45초까지 받으니 75초가 지나도 답이 없으면 끊고 다시(연결 끊김과 같게 다룬다)

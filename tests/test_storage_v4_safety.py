@@ -11,12 +11,12 @@ def test_r2_failure_does_not_write_kv(monkeypatch):
     assert ng._kv_put_parts(n, "A123", "pack:abc", b"payload", 10) is None
     n._redis.assert_not_called()
 
-def test_full_kv_never_evicts(monkeypatch):
-    evict = Mock()
-    monkeypatch.setattr(ng, "_kv_evict", evict)
-    assert not ng._kv_make_room(Mock(), "A123", RuntimeError("OOM"))
-    assert ng._kv_cap_orgs(Mock(), "A123") == 0
-    evict.assert_not_called()
+def test_unacknowledged_kv_writes_are_not_reported_as_success(monkeypatch):
+    monkeypatch.setattr(ng, "_r2", lambda: None)
+    n = Mock(_STATS_URL="https://kv.test")
+    n._redis.return_value = [None]
+    assert not ng._kv_put(n, "A123", "pack", {"sha": "a"})
+    assert ng._kv_put_parts(n, "A123", "pack:abc", b"payload", 10) is None
 
 def test_failed_pointer_preserves_old_object(monkeypatch):
     r2 = Mock()

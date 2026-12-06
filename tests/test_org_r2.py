@@ -71,7 +71,7 @@ def test_without_r2_settings_uses_kv(env, monkeypatch):
     assert "r2" not in meta and not objs
 
 
-def test_r2_gc_deletes_objects_no_index_points_to(env):
+def test_r2_gc_reports_candidates_without_deleting(env):
     N, O, store, objs = env
     live = O._kv_put_parts(N, "C0185", "pack:aaaaaaaaaaaa", b"live", O.PACK_MAX_PARTS)
     O._kv_put(N, "C0185", O.PACK_KEY, {**live, "v": O.PACK_V, "base": "pack:aaaaaaaaaaaa"})
@@ -79,5 +79,5 @@ def test_r2_gc_deletes_objects_no_index_points_to(env):
     objs["ng/C0999/pack-cccccccccccc-gone.gz"] = (b"gone", time.time() - 3 * 3600)   # KV 에서 사라진 기관
     objs["ng/C0185/derived-new.gz"] = (b"new", time.time())                          # 막 올림(목차 쓰기 전)
     r = O.kv_gc(N)
-    assert r["r2"]["deleted"] == 2
-    assert set(objs) == {live["r2"], "ng/C0185/derived-new.gz"}
+    assert r["r2"]["deleted"] == 0 and r["r2"]["candidates"] == 2
+    assert len(objs) == 4 and live["r2"] in objs

@@ -421,6 +421,6 @@ def test_bundle_on_empty_instance_warms_first(ng, fake_alio, tmp_path, monkeypat
     assert c.get(f"/api/org/bundle?org={OID}&part=0").get_json()["success"] and calls == []
 
 
-def test_pc_save_retries_and_dedupes():
+def test_pc_save_has_version_and_retry_validation():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "if(seen.has(x.k)) return;" in html and "for(let t=0;t<3;t++)" in html
+    assert "seen.has(x.k)) return false;" in html and "for(let t=0;t<3;t++)" in html
