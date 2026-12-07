@@ -40,3 +40,14 @@ def engine_ok():
 
 
 needs_engine = pytest.mark.skipif(not engine_ok(), reason="MCP 엔진 도구는 quickjs 패키지나 Node.js 가 필요하다")
+
+
+@pytest.fixture(autouse=True)
+def _clear_org_late_results():
+    """기관 준비의 '마감 뒤 끝난 변환' 보관(서버 인스턴스 전역)을 테스트마다 비운다 — 같은 가짜 기관·규정 키가 섞이지 않게."""
+    import sys
+    o = sys.modules.get("naegyu_orgs")
+    if o is not None:
+        o._LATE.clear()
+        o._INFLIGHT.clear()
+    yield
