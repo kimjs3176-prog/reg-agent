@@ -5913,11 +5913,20 @@ function formatRuleText(raw){
   }
   // ── 제·개정 연혁 블록(구분/시행일/종류/번호가 셀 단위로 흩어진 경우) ──
   const _DATE_RE=/^\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2}\s*\.?$/;
+  // 날짜가 '2014.'·'2.'·'17.'처럼 한 줄에 한 조각씩 흩어진 PDF·한글 — 연혁 셀로 잇는다(연도 줄 + 1~2자리 숫자 줄 1~2개)
+  const _YEAR_FRAG=/^(?:19|20)\d{2}\s*[.년]?$/, _MD_FRAG=/^\d{1,2}\s*[.월일]?$/;
+  const histJoinDate=(lines,j)=>{
+    const y=(lines[j]||'').trim(); if(!_YEAR_FRAG.test(y)) return null;
+    const parts=[y.replace(/[.년]$/,'').trim()]; let k=j+1;
+    while(k<lines.length && parts.length<3){ const v=lines[k].trim(); if(!v){ k++; continue; }
+      if(!_MD_FRAG.test(v)) break; parts.push(v.replace(/[.월일]$/,'').trim().padStart(2,'0')); k++; }
+    if(parts.length<2) return null;
+    return {text:parts.join('. ')+'.', next:k}; };
   const _REV_RE=/^\(?\s*(?:타|전부|일부|자동|최초)?\s*\)?\s*(?:제정|개정|폐지|전면개정|일부개정|전부개정)\s*$/;
   const _HNUM_RE=/^제\s*\d[\d\-\s]*\s*호$/;
   const _KIND_RE=/^(?:내규|훈령|예규|규정|지침|고시|지시|공고|규칙|조례)$/;
   const histType=s=>{ s=(s||'').trim();
-    if(_DATE_RE.test(s)) return 'date';
+    if(_DATE_RE.test(s) || /^\d{4}\. \d{2}\.$/.test(s)) return 'date';     // 잇댄 조각 날짜(일 없이 연·월만 남은 것 포함)
     if(_HNUM_RE.test(s)) return 'num';
     if(_REV_RE.test(s)) return 'gubun';
     if(_KIND_RE.test(s)) return 'kind';
@@ -6056,9 +6065,10 @@ function formatRuleText(raw){
     }
     // 제·개정 연혁 블록: 구분/시행일/종류/번호 셀이 연속으로 흩어진 경우 표로 복원.
     // 시작 셀 유형에 상관없이 '연혁 셀'이 8개 이상 연속되면 표로 복원(원문 포맷 차이에 견고).
-    if(histType(t)!==null){
+    if(histType(t)!==null || _YEAR_FRAG.test(t)){
       const cells=[]; let j=i;
       while(j<merged.length){ const u=merged[j].trim(); if(!u){ j++; continue; }
+        const jd=histJoinDate(merged,j); if(jd){ cells.push(jd.text); j=jd.next; continue; }
         if(histType(u)===null) break; cells.push(u); j++; }
       // 날짜 셀이 2개 이상 포함될 때만 연혁으로 인정(단독 '내규'·'개정' 오탐 방지)
       const dateCnt=cells.filter(c=>histType(c)==='date').length;
