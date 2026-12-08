@@ -1639,3 +1639,38 @@ test('심의 요청 공문: 심의 방식(내규심의·상급위원회·전문 
   assert.ok(c.raDocsBuild('amend').request.includes('수신'));
   assert.equal(c.raSubmitDefaults('amend')[0], 'request');
 });
+
+test('건강검진: 미채점 문서를 오류·노후 문서와 분리하고 검색과 유형을 함께 적용', () => {
+  const c = load();
+  const fixture = {rows:[
+    {slug:'real',title:'예산 규정',grade:'C',score:78,counts:{ref:1},age:4,stale_laws:[{}]},
+    {slug:'unread',title:'출장 규정',grade:'?',score:null,counts:{noparse:1},age:8,stale_laws:[{}]},
+    {slug:'manual',title:'출장 안내',grade:'-',score:null,counts:{noart:1},age:9},
+  ]};
+  const rows = (k,q='',g='') => Array.from(c.raHealthRows(fixture,{k,q,g}),r=>r.slug);
+  for(const k of ['issues','age','law']) assert.deepEqual(rows(k),['real']);
+  assert.deepEqual(rows('unread'),['unread']);
+  assert.deepEqual(rows('excluded','출장'),['manual']);
+  assert.deepEqual(rows('excluded','예산'),[]);
+  assert.deepEqual(rows('issues','예 산','C'),['real']);
+  assert.match(c.raHealthTbody([]),/조건에 맞는 문서가 없습니다/);
+});
+
+test('건강검진: 못 찾았거나 시행일이 없는 법령은 확인 건수에 넣지 않는다', () => {
+  const c = load();
+  const out = c.raHealthLawCoverage({laws:['가 법','나법'],rules:['가법','다규칙','라규칙']},{
+    '가법':{ef:'20261201'}, '나법':{found:false,ef:'20261201'}, '다규칙':{found:true,ef:''}, '관계없음':{ef:'20261201'},
+  });
+  assert.equal(out.known,1);
+  assert.equal(out.total,4);
+});
+
+test('건강검진: 점검 제외·읽지 못함·중복 등록은 개정 작업으로 넘기지 않는다', () => {
+  const c = load();
+  const r={slug:'doc',score:null,issues:[{code:'ref',no:'1'},{code:'noparse'},{code:'dupreg'}]};
+  c.__RA().health.open={doc:'all'};
+  assert.equal(c.raHealthPicked(r).length,0);
+  assert.doesNotMatch(c.raHealthDetail(r),/개정 작업|type="checkbox"/);
+  r.score=75;
+  assert.deepEqual(Array.from(c.raHealthPicked(r),x=>x.code),['ref']);
+});
