@@ -481,12 +481,25 @@ def _submit(ex, N, oid: str, r: dict, deadline: float):
         return _watch(f, sk)
 
 
+def _late_expire(now: float) -> None:
+    for sk in [x for x, (t, _) in _LATE.items() if now - t > LATE_TTL]:
+        _LATE.pop(sk, None)
+
+
+def _late_claim(oid: str, k: str, fut) -> None:
+    """준비가 제때 받은 결과 — _LATE 에 남지 않게 표시한다(콜백이 결과를 쓰기 전·후 어느 쪽이어도)."""
+    with _late_lock:
+        fut._ng_taken = True
+        _LATE.pop((oid, k), None)
+
+
 def _watch(f, sk):
     def _done(fut, sk=sk):
         with _late_lock:
             if _INFLIGHT.get(sk) is fut:
                 _INFLIGHT.pop(sk, None)
-            if not fut.cancelled() and fut.exception() is None:
+            _late_expire(time.time())
+            if not getattr(fut, "_ng_taken", False) and not fut.cancelled() and fut.exception() is None:
                 _LATE[sk] = (time.time(), fut.result())
     f.add_done_callback(_done)
     return f
@@ -494,10 +507,8 @@ def _watch(f, sk):
 
 def _late_take(oid: str, k: str):
     """마감 뒤에 끝난 변환 결과 하나를 꺼낸다(없으면 None). 오래된 것은 버린다."""
-    now = time.time()
     with _late_lock:
-        for sk in [x for x, (t, _) in _LATE.items() if now - t > LATE_TTL]:
-            _LATE.pop(sk, None)
+        _late_expire(time.time())
         got = _LATE.pop((oid, k), None)
     return got[1] if got else None
 
@@ -865,6 +876,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                 done, _ = cf.wait(futs, timeout=max(0.05, min(hard - time.time(), 2.0)), return_when=cf.FIRST_COMPLETED)
                 for f in done:
                     r = futs.pop(f)
+                    _late_claim(oid, _key(r), f)         # 제때 받은 결과 — 마감 뒤 보관(_LATE)에 남기지 않는다
                     try:
                         item = f.result()
                     except Exception as e:               # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
@@ -881,7 +893,6 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                             failed[k] = {"title": r["title"], "error": str(e)[:120] or type(e).__name__, "v": FAIL_V,
                                          "kind": "perm", "tries": 1, "at": time.time()}
                         continue
-                    _late_take(oid, _key(r))             # 제때 끝났으니 남긴 결과는 지운다
                     keep(r, item, True)
             for r in futs.values():                      # 마감까지 못 끝낸 파일 — 결과를 버리고 다음 준비 때 처음부터
                 note = _stage_note(oid, r)
@@ -933,7 +944,11 @@ def bundle_items(oid: str) -> list:
     """그 기관의 준비된 내규 → [{k, d(JSON 글), s(서명)}]. 원본 파일은 싣지 않는다(크기)."""
     d = org_dir(oid)
     out = []
+    lst = _read_json(os.path.join(d, "list.json")) or {}
+    cur = {_key(r) for r in lst.get("regs") or []} if isinstance(lst.get("regs"), list) else None
     for m in _read_json(os.path.join(d, "manifest.json"), []) or []:
+        if cur is not None and f"{m.get('alio_idx')}:{m.get('alio_mod', '')}" not in cur:
+            continue                                     # 현행 목록에서 빠진 옛 판 — status 의 ready 와 건수를 맞춘다
         base = os.path.join(d, "regulations", m.get("slug", ""))
         try:
             with open(os.path.join(base, "index.html"), encoding="utf-8") as f:
@@ -1254,6 +1269,9 @@ def forget(N, oid: str, dry: bool = False) -> dict:
     objs = [k for k, _, _ in R2.listing(f"ng/{oid}/")] if R2 else []
     local = os.path.isdir(org_dir(oid))
     if not dry:
+        with _late_lock:                                 # 이 서버에 남은 마감 뒤 변환 결과도
+            for sk in [x for x in _LATE if x[0] == oid]:
+                _LATE.pop(sk, None)
         _kv_del(N, keys)
         for k in objs:
             R2.delete(k)
@@ -2097,6 +2115,8 @@ def register(app, N) -> None:
         oid = valid_id(request.args.get("org")) or selected()
         if not seal_key():
             return jsonify({"success": False, "disabled": True, "error": "브라우저 보관을 쓰지 않는 서버입니다."}), 404
+        if N._stats_limited("org-bundle", 120):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
         if oid and not ready(oid):                        # 다른 서버 인스턴스가 준비한 기관 — KV 에 남긴 변환본으로 채운다(1~2초)
             try:
                 warm(oid, budget=15.0)
@@ -2108,8 +2128,6 @@ def register(app, N) -> None:
             part = max(0, int(request.args.get("part", "0")))
         except ValueError:
             part = 0
-        if N._stats_limited("org-bundle", 120):
-            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
         items = bundle_items(oid)
         # Stable across instances with identical signed content and ordering.
         items.sort(key=lambda item: item["k"])
