@@ -437,10 +437,11 @@ function raNextModel(){
   if(t==='health'){
     if(!_raHealth) return {crumb:[lbl,'진단 중'], hint:`${RA_ORG.reg_word} 전체를 진단하고 있습니다.`, busy:true};
     if((RA.health||{}).v&&RA.health.v!=='diag') return {crumb:[lbl,'세부 보기'], hint:'진단 요약으로 돌아가 정비 우선순위를 확인하세요.', next:{l:'진단 요약 보기',js:"raNextHealthDiag()"}};
-    const top=raArr(_raHealth.rows).find(r=>raArr(r.reasons).length);
-    if(top) return {crumb:[lbl,'우선순위 확인'], hint:`가장 먼저 볼 ${RA_ORG.reg_word}: 「${top.title}」 ${RA_GRADE[top.grade]?top.grade+'등급':'(원문을 읽지 못해 점수 없음)'} — 문제를 열어 고칠 곳을 고르면 개정으로 이어집니다.`,
+    const top=raArr(_raHealth.rows).find(r=>raHealthScored(r)&&raArr(r.reasons).length);
+    if(top) return {crumb:[lbl,'우선순위 확인'], hint:`가장 먼저 볼 ${RA_ORG.reg_word}: 「${top.title}」 ${top.grade}등급 — 문제를 열어 고칠 곳을 고르면 개정으로 이어집니다.`,
       next:{l:'1순위 문제 보기',js:`raNextHealth('${_a(top.slug)}')`}, alt:{l:'개정 열기',js:"raTab('amend')"}};
-    return {crumb:[lbl,'정비할 곳 없음'], hint:`정비가 필요한 ${RA_ORG.reg_word}가 없습니다.`, next:{l:'새 작업 맡기기',js:"raTab('agent')"}};
+    if(_raHealth.unread) return {crumb:[lbl,'원문 확인 필요'], hint:'조문을 읽지 못한 문서가 있습니다. 점수를 매기기 전에 원문을 확인하세요.', next:{l:'원문 확인 목록',js:"raHealthJump('unread')"}};
+    return {crumb:[lbl,'진단 요약'], hint:'채점한 문서에 정비 후보가 없습니다. 점검 제외 문서는 따로 확인할 수 있습니다.', next:{l:'전체 진단표',js:"raHealthJump('')"}};
   }
   const n0=RA_NEXT_TAB[t], n=n0&&raTabOk(n0[0])?n0:null, d=(RA_TABS.find(x=>x[0]===t)||[])[2]||'';
   return {crumb:[lbl], hint:d, plain:true, next:n?{l:n[1],js:`raTab('${n[0]}')`}:null};   // plain: 안내 없이 탭 설명만 — 휴대폰에선 한 줄로
@@ -3671,7 +3672,7 @@ async function _raHealthLoad(){
   let d; try{ d=await raHealthFetch({law_info:H.law||{}}); } finally{ clearInterval(tick); }
   box=document.getElementById('raHealth');
   if(!d.success){ if(box) box.innerHTML=raHealthErr(d.error||'진단 실패'); return; }
-  _raHealth=d; _raHealthAt=Date.now(); raRerender('health');
+  _raHealth=d; _raHealthAt=Date.now(); H.pick={}; _raSave(); raRerender('health');
 }
 let _raHealth=null, _raHealthAt=0;
 // 다시 진단하기 — 내규를 새로 올렸거나 고친 뒤 점수를 새로 매긴다(상위법 확인 결과는 그대로 둔다)
@@ -3741,6 +3742,26 @@ function raWatchView(d){
 }
 // 시행일을 확인할 상위 규범: 법률·시행령·시행규칙 + 정부 규정·훈령·예규·고시·지침(내규 제외)
 function raHealthNorms(d){ return raArr(d&&d.laws).concat(raArr(d&&d.rules)); }
+// 상태는 겹칠 수 있다. 읽지 못한 문서와 점검 제외 자료에는 등급·조문 오류를 매기지 않는다.
+const RA_HEALTH_FILTERS=[
+  ['', '전체'], ['issues', '조문·등록 문제'], ['law', '상위법 반영 검토'],
+  ['age', '3년 이상 개정 없음'], ['unread', '원문 확인 필요'], ['excluded', '점검 제외'],
+];
+const raHealthScored=r=>Number.isFinite(r.score);
+function raHealthMatches(r,k){
+  if(k==='unread') return r.grade==='?';
+  if(k==='excluded') return r.grade==='-';
+  if(k==='issues') return raHealthScored(r)&&Object.entries(r.counts||{}).some(([c,n])=>!['noparse','noart'].includes(c)&&n>0);
+  if(k==='law') return raHealthScored(r)&&raArr(r.stale_laws).length>0;
+  if(k==='age') return raHealthScored(r)&&r.age>=3;
+  return true;
+}
+function raHealthLawCoverage(d, lookup){
+  const key=n=>String(n).normalize('NFKC').replace(/\s+/g,'');
+  const norms=[...new Set(raHealthNorms(d).map(key).filter(Boolean))];
+  const found=new Set(Object.entries(lookup||{}).filter(([,x])=>x&&x.found!==false&&/^\d{4}[-.]?\d{2}[-.]?\d{2}$/.test(String(x.ef||''))).map(([n])=>key(n)));
+  return {known:norms.filter(n=>found.has(n)).length,total:norms.length};
+}
 function raHealthView(){
   if(!_raHealth){ setTimeout(raHealthLoad,0); return `<div class="ra-wide" id="raHealth">${raSpin('진단 준비 중…')}</div>`; }
   const d=_raHealth, H=RA.health, f=H.f||{q:'',g:''};
@@ -3748,42 +3769,51 @@ function raHealthView(){
   if(H.v==='errors') return `<div class="ra-wide" id="raHealth">${seg}`+raHealthErrorsView()+`</div>`;
   if(H.v==='one') return `<div class="ra-wide" id="raHealth">${seg}`+raHealthOneView()+`</div>`;
   const gradeOf=s=>s>=95?'A':s>=85?'B':s>=75?'C':s>=60?'D':'E';
-  const ag=gradeOf(d.avg);
-  const norms=raHealthNorms(d), lawN=norms.filter(n=>(H.law||{})[n]).length, nTot=Math.max(1,norms.length), nr=raArr(d.rules).length;
+  const scored=d.rows.filter(raHealthScored), hasScore=scored.length>0, ag=hasScore?gradeOf(d.avg):'-';
+  const {known:lawN,total:nTot}=raHealthLawCoverage(d,H.law), nr=raArr(d.rules).length;
+  const lawLabel=nTot?`시행일 확인 ${lawN}/${nTot}개 · 미확인 ${nTot-lawN}개`:'확인할 인용 법령 없음';
+  const issueRows=scored.filter(r=>raHealthMatches(r,'issues'));
+  const flagged=scored.filter(r=>raArr(r.reasons).length).length;
+  const oldN=scored.filter(r=>raHealthMatches(r,'age')).length;
+  const staleN=scored.filter(r=>raHealthMatches(r,'law')).length;
+  const issueTotal=issueRows.reduce((a,r)=>a+Object.values(r.counts).reduce((b,n)=>b+n,0),0);
+  const pct=n=>hasScore?Math.round(n/scored.length*100):0;
   const tiles=`<div class="ra-kpis">`+
-    `<div class="ra-kpi hero"><div class="ra-kpi-l">평균 건강 점수</div><div class="ra-kpi-v">${d.avg}<small>/ 100</small></div><div class="ra-kpi-s"><span class="ra-gr g-${RA_GRADE[ag][1]}">${ag}</span>${RA_GRADE[ag][0]}, ${d.count}개 ${_e(RA_ORG.reg_word)} 진단</div></div>`+
-    `<div class="ra-kpi"><div class="ra-kpi-l">문제가 발견된 ${_e(RA_ORG.reg_word)}</div><div class="ra-kpi-v">${d.with_issues}<small>건</small></div>${raMeter(d.with_issues/d.count,'serious')}<div class="ra-kpi-s">전체의 ${Math.round(d.with_issues/d.count*100)}%</div></div>`+
-    `<div class="ra-kpi"><div class="ra-kpi-l">인용·명칭·번호 문제</div><div class="ra-kpi-v">${d.issue_total}<small>곳</small></div><div class="ra-kpi-s">오류가 있는 ${_e(RA_ORG.reg_word)} ${d.with_errors}건</div></div>`+
-    `<div class="ra-kpi"><div class="ra-kpi-l">3년 이상 개정 없음</div><div class="ra-kpi-v">${d.old_regs}<small>건</small></div>${raMeter(d.old_regs/d.count,'warning')}<div class="ra-kpi-s">전체의 ${Math.round(d.old_regs/d.count*100)}%</div></div>`+
-    `<div class="ra-kpi"><div class="ra-kpi-l">상위법·행정규칙 개정 미반영 의심</div><div class="ra-kpi-v">${lawN?d.stale_regs:'—'}<small>${lawN?'건':''}</small></div>${raMeter(lawN/nTot,'acc')}<div class="ra-kpi-s">${lawN?`법령·규칙 ${lawN}/${norms.length}개 확인`+(raArr(d.unfound).length?`, 못 찾음 ${d.unfound.length}`:''):'법제처 확인 전'}</div></div></div>`+
-    (d.unread?`<div class="ra-chip warn">${raIc('info')}원문에서 조문을 읽지 못한 ${_e(RA_ORG.reg_word)} ${d.unread}건은 점수 없이 목록 맨 앞에 둡니다</div>`:'')+
-    (d.noart?`<div class="ra-chip">${raIc('info')}헌장·매뉴얼처럼 조 체계가 아닌 문서 ${d.noart}건은 점검에서 빼고 목록 끝에 둡니다</div>`:'');
+    `<div class="ra-kpi hero"><div class="ra-kpi-l">평균 건강 점수</div><div class="ra-kpi-v">${hasScore?`${_e(d.avg)}<small>/ 100</small>`:'—'}</div><div class="ra-kpi-s">${hasScore?`<span class="ra-gr g-${RA_GRADE[ag][1]}">${ag}</span>${RA_GRADE[ag][0]} · 채점 ${scored.length}/${d.rows.length}건`:`채점 가능한 문서 없음 · 전체 ${d.rows.length}건`}</div></div>`+
+    `<div class="ra-kpi"><div class="ra-kpi-l">검토 대상</div><div class="ra-kpi-v">${flagged}<small>건</small></div>${raMeter(pct(flagged)/100,'serious')}<div class="ra-kpi-s">${hasScore?`채점 문서의 ${pct(flagged)}%`:'채점 문서 없음'}</div></div>`+
+    `<div class="ra-kpi"><div class="ra-kpi-l">조문·등록 문제</div><div class="ra-kpi-v">${issueTotal}<small>곳</small></div><div class="ra-kpi-s">채점 문서 ${issueRows.length}건에서 발견</div></div>`+
+    `<div class="ra-kpi"><div class="ra-kpi-l">3년 이상 개정 없음</div><div class="ra-kpi-v">${oldN}<small>건</small></div>${raMeter(pct(oldN)/100,'warning')}<div class="ra-kpi-s">${hasScore?`채점 문서의 ${pct(oldN)}%`:'채점 문서 없음'}</div></div>`+
+    `<div class="ra-kpi"><div class="ra-kpi-l">상위법 반영 검토</div><div class="ra-kpi-v">${lawN?staleN:'—'}<small>${lawN?'건':''}</small></div>${raMeter(nTot?lawN/nTot:0,'acc')}<div class="ra-kpi-s">${lawLabel}</div></div></div>`+
+    (d.unread?`<button class="ra-chip btn warn" type="button" onclick="raHealthJump('unread')">${raIc('info')}원문 확인 필요 ${d.unread}건 보기</button>`:'')+
+    (d.noart?`<button class="ra-chip btn" type="button" onclick="raHealthJump('excluded')">${raIc('info')}점검 제외 ${d.noart}건 보기</button>`:'');
   const mx=Math.max(1,...Object.values(d.grades));
-  const dist=`<div class="ra-dist" role="img" aria-label="등급 분포">`+'ABCDE'.split('').map(g=>{ const n=d.grades[g]||0;
-    return `<button class="ra-dist-r${f.g===g?' on':''}" onclick="raHealthF('g','${g}')" title="${g}등급(${RA_GRADE[g][0]}) ${n}건 — 눌러서 목록 거르기"><span class="ra-dist-k"><span class="ra-gr g-${RA_GRADE[g][1]}">${g}</span>${RA_GRADE[g][0]}</span>`+
+  const dist=`<div class="ra-dist" role="group" aria-label="등급 분포">`+'ABCDE'.split('').map(g=>{ const n=d.grades[g]||0;
+    return `<button class="ra-dist-r${f.g===g?' on':''}" onclick="raHealthF('g','${g}')" aria-pressed="${f.g===g}" title="${g}등급(${RA_GRADE[g][0]}) ${n}건 — 눌러서 목록 거르기"><span class="ra-dist-k"><span class="ra-gr g-${RA_GRADE[g][1]}">${g}</span>${RA_GRADE[g][0]}</span>`+
       `<span class="ra-dist-t"><i class="g-${RA_GRADE[g][1]}" style="width:${n?Math.max(2,n/mx*100):0}%"></i></span><span class="ra-dist-n">${n}</span></button>`; }).join('')+`</div>`;
-  const top=d.rows.filter(r=>r.reasons.length).slice(0,10);
+  const top=scored.filter(r=>raArr(r.reasons).length).slice(0,10);
   const prio=top.length?`<ol class="ra-prio">`+top.map((r,i)=>`<li id="raHp-${_a(r.slug)}"><span class="ra-prio-n">${i+1}</span><div class="ra-prio-b"><div class="ra-prio-t"><b>「${_e(r.title)}」</b><span class="ra-gr g-${RA_GRADE[r.grade][1]}">${r.grade}</span>${raMini(r.score||0,RA_GRADE[r.grade][1])}<span class="ra-prio-s">${r.score==null?'점수 없음':r.score+'점'}</span><span class="ra-sub">${_e(r.revision)}</span></div>`+
     `<div class="ra-prio-r">${raHealthChips(r)}</div>`+
     `</div><div class="ra-prio-a"><button class="svc-btn sm" onclick="raHealthOpen('${_a(r.slug)}','all')">${raIc('search')}문제 보기</button><a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">원문</a></div>`+
-    `<div class="ra-hdet" id="raHd-${_a(r.slug)}">${(H.open||{})[r.slug]?raHealthDetail(r):''}</div></li>`).join('')+`</ol>`:'<div class="ra-ok">정비가 필요한 내규가 없습니다.</div>';
+    `<div class="ra-hdet" id="raHd-${_a(r.slug)}">${(H.open||{})[r.slug]?raHealthDetail(r):''}</div></li>`).join('')+`</ol>`:hasScore?'<div class="ra-hint">채점한 문서에서 정비 후보가 발견되지 않았습니다.</div>':'<div class="ra-hint">채점한 문서가 없어 정비 우선순위를 매기지 않았습니다.</div>';
   const rows=raHealthRows(d,f);
-  const table=`<div class="ra-row"><input class="ra-in sm" style="max-width:220px" aria-label="${_e(RA_ORG.reg_word)}명으로 진단표 거르기" placeholder="${_e(RA_ORG.reg_word)}명 검색" value="${_e(f.q||'')}" oninput="raHealthF('q',this.value)">`+
-    (f.g?`<button class="ra-chip btn" onclick="raHealthF('g','')">${f.g}등급만 보는 중 ${raIc('x')}<span class="ra-sr">거르기 풀기</span></button>`:'')+`<span class="ra-hint" id="raHealthN" aria-live="polite">${rows.length}건</span></div>`+
+  const filters=`<div class="ra-row" role="group" aria-label="진단 유형">${RA_HEALTH_FILTERS.map(([k,l])=>
+    `<button class="ra-chip btn${(f.k||'')===k?' on':''}" type="button" aria-pressed="${(f.k||'')===k}" data-hfilter="${k}" onclick="raHealthF('k','${k}')">${l} <b>${d.rows.filter(r=>raHealthMatches(r,k)).length}</b></button>`).join('')}</div>`;
+  const table=filters+`<p class="ra-meta">유형은 서로 겹칠 수 있습니다. 개정이 오래됐거나 상위법 시행일이 더 최근이라는 사실만으로 오류가 확정되지는 않습니다.</p><div class="ra-row"><input class="ra-in sm" style="max-width:220px" aria-label="${_e(RA_ORG.reg_word)}명으로 진단표 거르기" placeholder="${_e(RA_ORG.reg_word)}명 검색" value="${_e(f.q||'')}" oninput="raHealthF('q',this.value)">`+
+    (f.g?`<button class="ra-chip btn" onclick="raHealthF('g','')">${f.g}등급만 보는 중 ${raIc('x')}<span class="ra-sr">거르기 풀기</span></button>`:'')+`<span class="ra-hint" id="raHealthN" aria-live="polite">${rows.length} / ${d.rows.length}건</span></div>`+
     `<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>${_e(RA_ORG.reg_word)}</th><th>등급</th><th>점수</th><th>최종 개정</th><th>진단</th></tr></thead><tbody id="raHealthTb">${raHealthTbody(rows)}</tbody></table></div>`;
-  const rule=d.rules?`<details class="ra-det"><summary>점수 기준</summary><div class="ra-hint">100점에서 감점: 없는 조문 인용 건당 -10(최대 -30) · 다른 내규의 없는·삭제된 조문 인용 -8 · 조 번호 중복·순서 오류 -8 · 현행 목록에 없는 내규명 인용 -6 · 옛 기관명·직위 -5 · 중복 등록 의심 -10 · 개정 경과 ${_e(d.rules.age)} · ${_e(d.rules.law)}<br>등급: A 95점 이상(양호) · B 85(관심) · C 75(주의) · D 60(경고) · E 60점 미만(위험)</div></details>`:'';
+  const rule=d.scoring_rules?`<details class="ra-det"><summary>점수 기준</summary><div class="ra-hint">100점에서 감점: 없는 조문 인용 건당 -10(최대 -30) · 다른 내규의 없는·삭제된 조문 인용 -8 · 조 번호 중복·순서 오류 -8 · 현행 목록에 없는 내규명 인용 -6 · 옛 기관명·직위 -5 · 중복 등록 의심 -10 · 개정 경과 ${_e(d.scoring_rules.age)} · ${_e(d.scoring_rules.law)}<br>등급: A 95점 이상(양호) · B 85(관심) · C 75(주의) · D 60(경고) · E 60점 미만(위험)</div></details>`:'';
   const lawSec=`<div class="ra-row"><button class="svc-btn" onclick="raHealthLaws()" ${RA_ORG._law===false?`disabled title="법제처 아이디(LAW_OC)가 설정되지 않았습니다"`:''}>${raIc('upper')}상위법·행정규칙 최신성 확인</button>${raTip(`${_e(RA_ORG.reg_word)}가 인용한 법령 ${d.laws.length}개와 정부 규정·훈령·고시·지침 등 ${nr}개의 현행 시행일을 법제처(법령·행정규칙)에서 조회해, ${_e(RA_ORG.reg_word)} 개정일보다 나중에 시행된 것을 찾습니다. 법제처에 없는 이름(기관 자체 기준 등)은 건너뜁니다.${lawN?` (확인 ${lawN}개)`:''}`)}</div>${RA_ORG._law===false?`<div class="ra-note">${raIc('info')}<span>법제처 Open API 아이디(LAW_OC)가 서버에 설정되지 않아 상위법·행정규칙 조회를 쓸 수 없습니다. 관리자가 서버 환경변수 <code>LAW_OC</code>를 지정하면 됩니다. 나머지 진단은 그대로 됩니다.</span></div>`:''}<div id="raLawProg"></div>`+
     raStats([{v:d.laws.length,l:'인용 법령',ic:'upper',tone:'acc'},{v:nr,l:'인용 행정규칙 등',ic:'doc',tone:'acc'},{v:lawN,l:'시행일 확인',ic:'check',tone:lawN?'ok':'n'},{v:lawN?d.stale_regs:'—',l:'미반영 의심 내규',ic:'alert',tone:lawN&&d.stale_regs?'warn':'n'}])+
-    raMeter(lawN/nTot,'acc')+`<div class="ra-meta" style="margin-top:6px">법제처 확인 ${Math.round(lawN/nTot*100)}%</div>`+
+    raMeter(nTot?lawN/nTot:0,'acc')+`<div class="ra-meta" style="margin-top:6px">${lawLabel}</div>`+
     (H.lawErr&&RA_ORG._law===false?'':H.lawErr?`<div class="ra-chip warn" style="margin-top:6px">${raIc('alert')}법제처에 연결하지 못한 법령·규칙 ${H.lawErr.n}건${H.lawErr.msg?` — ${_e(H.lawErr.msg)}`:''} · 이 법령들의 최신성은 확인하지 못했습니다(망 차단이면 관리자가 law.go.kr 허용). <button class="ra-link" onclick="raHealthLaws()">다시 확인</button></div>`:'')+
     (raArr(d.unfound).length&&lawN?`<div class="ra-meta" style="margin-top:4px">법제처에서 못 찾은 이름 ${d.unfound.length}건: ${d.unfound.slice(0,6).map(x=>'「'+_e(x)+'」').join(', ')}${d.unfound.length>6?' 외':''} — 약칭·옛 이름·끊긴 띄어쓰기면 조문의 법령명을 정식 명칭으로 고치세요.</div>`:'');
   return `<div class="ra-wide" id="raHealth">${seg}${tiles}`+
-    `<div class="ra-grid2 ra-h2">${raSec(1,'등급 분포',raTip('막대를 누르면 아래 목록을 거릅니다'),dist+rule)}${raSec(2,'상위법·행정규칙 최신성','법제처 현행 법령·행정규칙 기준',lawSec)}</div>`+
-    raSec(3,`상위법 변경 알림${raWatchNew().length?` <span class="ra-badge">${raWatchNew().length}</span>`:''}`,raTip('지난번 법제처 확인과 견줘 새로 공포됐거나 시행된 상위법·행정규칙입니다. “영향 조문 찾기”로 고칠 조문을 바로 엽니다. 사내 서버에서는 scripts/watch_laws.py를 매일 돌려 메신저로 받을 수도 있습니다.'),raWatchView(d))+
-    raSec(3,'곧 시행되는 상위법·행정규칙',raTip('공포됐지만 아직 시행 전인 상위법·행정규칙입니다(180일 안). 시행 전에 인용한 '+RA_ORG.reg_word+'를 미리 정비할 수 있습니다. “상위법·행정규칙 최신성 확인”을 누르면 함께 찾습니다.'),raUpcomingView(d,lawN))+
-    raSec(4,'정비 우선순위 Top 10','점수 낮은 순',prio)+
-    raSec(4,`전체 ${_e(RA_ORG.reg_word)} 진단표`,'',table)+
-    raSec(5,'유관 기관 규정 체계 비교',raTip('알리오에 공시된 유관 기관(같은 주무부처 등)의 내부규정 목록과 우리 기관 내규를 견줍니다. 여러 기관이 두고 있는데 우리에게 없는 규정은 제정을 검토할 만합니다.'),`<div id="raBench">${raBenchView()}</div>`)+
+    raSec(1,'정비 우선순위 Top 10','채점한 문서 중 점수 낮은 순',prio)+
+    raSec(2,`전체 ${_e(RA_ORG.reg_word)} 진단표`,'',`<div id="raHealthResults">${table}</div>`)+
+    `<div class="ra-grid2 ra-h2">${raSec(3,'등급 분포',raTip('막대를 누르면 아래 목록을 거릅니다'),dist+rule)}${raSec(4,'상위법·행정규칙 최신성','법제처 현행 법령·행정규칙 기준',lawSec)}</div>`+
+    raSec(5,`상위법 변경 알림${raWatchNew().length?` <span class="ra-badge">${raWatchNew().length}</span>`:''}`,raTip('지난번 법제처 확인과 견줘 새로 공포됐거나 시행된 상위법·행정규칙입니다. “영향 조문 찾기”로 고칠 조문을 바로 엽니다. 사내 서버에서는 scripts/watch_laws.py를 매일 돌려 메신저로 받을 수도 있습니다.'),raWatchView(d))+
+    raSec(6,'곧 시행되는 상위법·행정규칙',raTip('공포됐지만 아직 시행 전인 상위법·행정규칙입니다(180일 안). 시행 전에 인용한 '+RA_ORG.reg_word+'를 미리 정비할 수 있습니다. “상위법·행정규칙 최신성 확인”을 누르면 함께 찾습니다.'),raUpcomingView(d,lawN)+(lawN&&lawN<nTot?`<p class="ra-meta">시행일을 확인한 ${lawN}개 기준입니다. 미확인 ${nTot-lawN}개는 ‘예정 없음’으로 판단하지 않습니다.</p>`:''))+
+    raSec(7,'유관 기관 규정 체계 비교',raTip('알리오에 공시된 유관 기관(같은 주무부처 등)의 내부규정 목록과 우리 기관 내규를 견줍니다. 여러 기관이 두고 있는데 우리에게 없는 규정은 제정을 검토할 만합니다.'),`<div id="raBench">${raBenchView()}</div>`)+
     `</div>`;
 }
 // 건강검진 보기 전환 — 점수 요약 / 조문 오류 전체 목록(옛 ‘전체 점검’) / 내규 하나 자세히. 오류 목록은 처음 열 때 전체 점검을 바로 돌린다(단추 한 번 덜 누르기)
@@ -3807,10 +3837,11 @@ function raHealthOneView(){
 }
 function raMeter(p, tone){ return `<div class="ra-meter"><i class="t-${tone}" style="width:${Math.round(Math.max(0,Math.min(1,p||0))*100)}%"></i></div>`; }
 function raMini(v, tone){ return `<span class="ra-mini" aria-hidden="true"><i class="t-${tone}" style="width:${Math.max(0,Math.min(100,v))}%"></i></span>`; }
-function raHealthRows(d,f){ const q=(f.q||'').replace(/\s+/g,''); return d.rows.filter(r=>(!f.g||r.grade===f.g)&&(!q||r.title.replace(/\s+/g,'').includes(q))); }
+function raHealthRows(d,f){ const q=(f.q||'').replace(/\s+/g,''); return d.rows.filter(r=>raHealthMatches(r,f.k)&&(!f.g||r.grade===f.g)&&(!q||r.title.replace(/\s+/g,'').includes(q))); }
 function raHealthTbody(rows){
+  if(!rows.length) return '<tr><td colspan="5"><div class="ra-hint">조건에 맞는 문서가 없습니다. 검색어 또는 진단 유형을 바꿔 보세요.</div></td></tr>';
   return rows.map(r=>`<tr><td><a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">${_e(r.title)}</a><div class="ra-sub">${_e(r.category)}${RA_VR}${r.n_articles}개 조${RA_VR}인용 법령 ${r.laws.length}${raArr(r.rules).length?`${RA_VR}행정규칙 등 ${r.rules.length}`:''}</div></td>`+
-    `<td><span class="ra-gr g-${RA_GRADE[r.grade][1]}">${r.grade}</span></td><td class="num"><span class="ra-sc">${raMini(r.score||0,RA_GRADE[r.grade][1])}${raScoreTxt(r)}</span></td><td>${_e(r.revision)}</td><td>${r.reasons.length?raHealthChips(r):'<span class="ra-mu">이상 없음</span>'}</td></tr>`+
+    `<td><span class="ra-gr g-${RA_GRADE[r.grade][1]}">${r.grade}</span></td><td class="num"><span class="ra-sc">${raMini(r.score||0,RA_GRADE[r.grade][1])}${raScoreTxt(r)}</span></td><td>${_e(r.revision)}</td><td>${raHealthChips(r)||'<span class="ra-mu">점검 항목에서 문제 없음</span>'}</td></tr>`+
     ((RA.health.open||{})[r.slug]?`<tr class="ra-hdet-tr"><td colspan="5"><div class="ra-hdet">${raHealthDetail(r)}</div></td></tr>`:'')).join('');
 }
 
@@ -3997,19 +4028,20 @@ function raHealthPick(slug, i, on){ const H=RA.health; H.pick=H.pick||{}; H.pick
   document.querySelectorAll('.ra-hdet input[type=checkbox]').forEach(c=>{ const m=(c.getAttribute('onchange')||'').match(/raHealthPick\('([^']*)',(\d+)/); if(m&&m[1]===slug&&+m[2]===i) c.checked=on; }); }
 function raHealthPickAll(slug, on){
   const r=raHealthRow(slug); if(!r) return; const code=(RA.health.open||{})[slug]||'all';
-  raArr(r.issues).forEach((x,i)=>{ if(x.code!=='dupreg'&&(code==='all'||x.code===code)) raHealthPick(slug,i,on); });
+  raArr(r.issues).forEach((x,i)=>{ if(raHealthCanAmend(r,x)&&(code==='all'||x.code===code)) raHealthPick(slug,i,on); });
   const b=document.querySelector('.ra-hpick-all'); if(b) b.innerHTML=raAllNone(`raHealthPickAll('${_a(slug)}',true)`,`raHealthPickAll('${_a(slug)}',false)`,on?1:0);
 }
-function raHealthPicked(r){ const p=((RA.health.pick||{})[r.slug])||{}; return raArr(r.issues).filter((x,i)=>p[i]!==false&&x.code!=='dupreg'); }   // 중복 등록은 조문 개정 대상이 아니다
+const raHealthCanAmend=(r,x)=>raHealthScored(r)&&!['dupreg','noparse','noart'].includes(x.code);
+function raHealthPicked(r){ const p=((RA.health.pick||{})[r.slug])||{}; return raArr(r.issues).filter((x,i)=>p[i]!==false&&raHealthCanAmend(r,x)); }
 function raHealthDetail(r){
   const code=(RA.health.open||{})[r.slug]; if(!code) return '';
   const iss=raArr(r.issues), p=((RA.health.pick||{})[r.slug])||{};
   const mark=(t,term)=>{ const s=_e(t||''); return term?s.split(_e(term)).join(`<mark>${_e(term)}</mark>`):s; };
   const rows=iss.map((x,i)=>({x,i})).filter(({x})=>code==='all'||x.code===code);
   let h='';
-  const pickRows=rows.filter(({x})=>x.code!=='dupreg');
+  const pickRows=rows.filter(({x})=>raHealthCanAmend(r,x));
   if(pickRows.length>1) h+=`<div class="ra-row ra-hpick-all">`+raAllNone(`raHealthPickAll('${_a(r.slug)}',true)`,`raHealthPickAll('${_a(r.slug)}',false)`,pickRows.filter(({i})=>p[i]!==false).length)+`</div>`;
-  if(rows.length) h+=`<ul class="ra-hlist">`+rows.map(({x,i})=>`<li>${x.code==='dupreg'?'':`<label class="ra-hpick"><input type="checkbox" ${p[i]!==false?'checked':''} onchange="raHealthPick('${_a(r.slug)}',${i},this.checked)" aria-label="${_e(raLbl(x.no))} 문제를 개정 작업에 넣기"></label>`}<div>`+
+  if(rows.length) h+=`<ul class="ra-hlist">`+rows.map(({x,i})=>`<li>${!raHealthCanAmend(r,x)?'':`<label class="ra-hpick"><input type="checkbox" ${p[i]!==false?'checked':''} onchange="raHealthPick('${_a(r.slug)}',${i},this.checked)" aria-label="${_e(raLbl(x.no))} 문제를 개정 작업에 넣기"></label>`}<div>`+
       `<div class="ra-hl-h"><span class="ra-chip ${['ref','xref','dup','order'].includes(x.code)?'hi':'warn'}">${_e(RA_HCODE[x.code]||x.code)}</span>${x.no?`<b>${_e(raLbl(x.no))}${x.art_title?`(${_e(x.art_title)})`:''}</b>`:''}</div>`+
       `<div class="ra-hl-m">${_e(String(x.msg||'').replace(/^제\d+조(?:의\d+)?(?:의|에서|에)\s+/,'').replace(x.new?/\s*\(유사: [^)]*\)$/:/$^/,''))}</div>`+
       (x.snip?`<div class="ra-snip">${mark(x.snip,x.term)}</div>`:'')+
@@ -4022,8 +4054,8 @@ function raHealthDetail(r){
   if((code==='all'||code==='unfound')&&raArr(r.unfound).length) h+=`<div class="ra-hl-x">${raIc('info')}<span>법제처에서 찾지 못해 최신성을 확인하지 못한 이름: ${r.unfound.map(n=>'「'+_e(n)+'」').join(', ')}. 약칭·옛 이름·끊긴 띄어쓰기면 조문의 법령명을 정식 명칭으로 고치세요.</span></div>`;
   if(!h) h=`<div class="ra-meta">이 항목은 따로 볼 세부 내용이 없습니다.</div>`;
   const n=raHealthPicked(r).filter(x=>code==='all'||x.code===code).length;
-  return h+`<div class="ra-row ra-hgo">`+(rows.some(({x})=>x.code!=='dupreg')?`<button class="svc-btn yes sm" data-hgo="${_a(r.slug)}" onclick="raHealthToAmend('${_a(r.slug)}')">${raIc('amend')}고른 ${n}건으로 개정 작업</button>`+
-    (rows.some(({x})=>x.new)?`<span class="ra-hint">고칠 말이 정해진 곳은 수정안에 미리 바꿔 넣습니다.</span>`:''):code==='dupreg'?'':`<button class="svc-btn sm" onclick="raCheckToAmend('${_a(r.slug)}','${_a(r.title)}')">${raIc('amend')}개정 작업</button>`)+
+  return h+`<div class="ra-row ra-hgo">`+(pickRows.length?`<button class="svc-btn yes sm" data-hgo="${_a(r.slug)}" onclick="raHealthToAmend('${_a(r.slug)}')">${raIc('amend')}고른 ${n}건으로 개정 작업</button>`+
+    (rows.some(({x})=>x.new)?`<span class="ra-hint">고칠 말이 정해진 곳은 수정안에 미리 바꿔 넣습니다.</span>`:''):(!raHealthScored(r)||rows.length||code==='unfound')?'':`<button class="svc-btn sm" onclick="raCheckToAmend('${_a(r.slug)}','${_a(r.title)}')">${raIc('amend')}개정 작업</button>`)+
     `<button class="ra-link" onclick="raHealthOpen('${_a(r.slug)}','${code}')">닫기</button></div>`;
 }
 function raHealthToAmend(slug){
@@ -4064,11 +4096,18 @@ function raUpcomingView(d, lawN){
         `<td>${raTabOk('upper')?`<button class="svc-btn sm" onclick="raHealthUpper('${_a(u.law)}')">${raIc('search')}영향 조문 찾기</button>`:''}</td></tr>`; }).join('')+`</tbody></table></div>`;
 }
 function raHealthUpper(law){ if(!raTabOk('upper')) return; Object.assign(RA.upper,{law,arts:'',old:'',neu:'',res:null}); _raSave(); raTab('upper'); setTimeout(()=>{ if(typeof raUpperRun==='function') raUpperRun(); },80); }
+function raHealthJump(k){
+  RA.health.f={q:'',g:'',k}; _raSave(); raRerender('health');
+  const el=document.getElementById('raHealthResults'); if(!el) return;
+  el.scrollIntoView({block:'start'}); el.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+}
 function raHealthF(k,v){ const H=RA.health; H.f=H.f||{q:'',g:''}; H.f[k]=(k==='g'&&H.f.g===v)?'':v; _raSave();
   if(k==='q'){ clearTimeout(raHealthF._t); raHealthF._t=setTimeout(()=>{   // 입력란은 그대로 두고 표만 바꾼다(한글 조합 중 다시 그리면 글자가 겹친다)
       const tb=document.getElementById('raHealthTb'), n=document.getElementById('raHealthN'); if(!tb||!_raHealth) return;
-      const rows=raHealthRows(_raHealth,H.f); tb.innerHTML=raHealthTbody(rows); if(n) n.textContent=`${rows.length}건`; },200); }
-  else { const y=window.scrollY; raRerender('health'); window.scrollTo(0,y); } }
+      const rows=raHealthRows(_raHealth,H.f); tb.innerHTML=raHealthTbody(rows); if(n) n.textContent=`${rows.length} / ${_raHealth.rows.length}건`; },200); }
+  else { const y=window.scrollY, focus=document.activeElement; const selector=focus&&focus.getAttribute('onclick');
+    raRerender('health'); window.scrollTo(0,y);
+    if(selector) [...document.querySelectorAll('#raHealth button[onclick]')].find(b=>b.getAttribute('onclick')===selector)?.focus({preventScroll:true}); } }
 
 // ══════════════════════════════════════════════════════════════════════════
 // 일괄 정비 — 기관명·직위·부서명·내규명이 바뀌면 모든 내규에서 찾아 바꾸고(조사 교정),

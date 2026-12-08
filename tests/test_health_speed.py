@@ -174,3 +174,10 @@ def test_org_result_invalidated_when_reg_text_changes(org_env, monkeypatch):
     assert calls == [1]                                        # 원문이 바뀌면 지문이 달라져 다시 계산한다
     fp1 = json.load(open(os.path.join(o.org_dir(OID), o.HEALTH_KEY + ".json"), encoding="utf-8"))["fp"]
     assert fp1 != fp0
+
+
+def test_report_keeps_scoring_guide_separate_from_cited_rules(client, ra):
+    with client.application.test_request_context():
+        rep = ra.health_report({}, TODAY)
+    assert isinstance(rep["rules"], list)
+    assert {"weights", "grades", "age", "law"} <= set(rep["scoring_rules"])

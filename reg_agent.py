@@ -4281,7 +4281,7 @@ def health_report(law_info: dict, today: str) -> dict:
     all_rules = sorted(max(v, key=lambda t: (v[t], -t.count(" "))) for v in spell.values())
     n = len(scored) or 1
     v = {"success": True, "today": today, "count": len(rows), "unread": grades["?"], "noart": grades["-"],
-                    "rules": {"weights": _H_W, "grades": _H_GRADE,
+                    "scoring_rules": {"weights": _H_W, "grades": _H_GRADE,
                               "age": "2년 -4 · 3년 -8 · 5년 이상 -15", "law": "상위법·행정규칙 건당 -8(최대 -32)"},
                     "avg": round(sum(x["score"] for x in scored) / n, 1), "grades": grades,
                     "unfound": sorted({nm for x in rows for nm in x["unfound"]}),
