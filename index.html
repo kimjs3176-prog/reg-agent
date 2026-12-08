@@ -4592,7 +4592,8 @@ function previewArticle(el, artNo){
     return;
   }
   wsOpen(name,'law',card.dataset.docUrl||'',card.dataset.docOrg||'',card.dataset.docType||'');
-  if(!no) return;
+  const key=_lawArtKey(artNo);                                  // '16의2' 가지 조문도 그대로(예전엔 parseInt 로 제16조로 감)
+  if(!key) return;
   // 창(법령)이 로드된 뒤 해당 조문으로 스크롤(로딩 시간 고려해 몇 차례 시도)
   let tries=0;
   const tick=setInterval(()=>{
@@ -4600,7 +4601,7 @@ function previewArticle(el, artNo){
     try{
       const p=_wsPanes.find(x=>_rnorm(x.name)===_rnorm(name) && x.docType==='law');
       const el=p?document.getElementById('wspane_'+p.id):null;
-      if(el && el.querySelector('.ws-art')){ wsJumpArt(el,no); clearInterval(tick); return; }
+      if(el && el.querySelector('.ws-art')){ wsJumpArt(el,key); clearInterval(tick); return; }
     }catch(e){}
     if(tries>24) clearInterval(tick);
   },220);
@@ -8482,6 +8483,8 @@ async function _pcPut(id, val){
 // 서명한 묶음의 모든 조각이 같은 세대·기관이면 기존 보관본을 교체한다.
 async function _pcSave(id, count, name){
   const cur=await _pcGet(id); let version=null, expectedParts=null;
+  // 같은 건수로 최근(12시간 안)에 확인한 보관본이면 요청하지 않는다 — 화면을 열 때마다 묶음 첫 조각(수 MB)을 받던 것
+  if(cur && cur.bundle_sha && cur.items && cur.items.length===count && Date.now()-(cur.checked||cur.at||0) < 12*3600e3) return true;
   const items=[], seen=new Set();
   const get=async part=>{ for(let t=0;t<3;t++){   // 요청이 데이터 없는 서버로 가면 잠시 뒤 다시(그 서버가 KV 에서 채운다)
     if(t) await new Promise(r=>setTimeout(r, 2000*t));
@@ -8491,7 +8494,7 @@ async function _pcSave(id, count, name){
     const d=await get(part); if(!d) return false;
     if(!/^[a-f0-9]{64}$/.test(d.bundle_sha||'') || d.org!==id || d.part!==part || d.v!==1 || !Array.isArray(d.items) || !Number.isInteger(d.parts) || d.parts<1 || d.parts>60) return false;
     if(version===null){ version=d.bundle_sha; expectedParts=d.parts; } else if(version!==d.bundle_sha || expectedParts!==d.parts) return false;
-    if(part===0 && cur && cur.bundle_sha===version && cur.items && cur.items.length===count) return true;
+    if(part===0 && cur && cur.bundle_sha===version && cur.items && cur.items.length===count){ cur.checked=Date.now(); _pcPut(id,cur); return true; }
     parts=d.parts; for(const x of (d.items||[])){ if(!x || typeof x.k!=='string' || !x.k || typeof x.d!=='string' || !x.d || !/^[a-f0-9]{64}$/.test(x.s||'') || seen.has(x.k)) return false; seen.add(x.k); items.push({k:x.k,d:x.d,s:x.s}); }   // 서버마다 조각 나눔이 달라도 겹치지 않게
   }
   const o=window.__ORG__||{};
@@ -9813,6 +9816,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         // 오른쪽 문서 안의 자기 참조는 오른쪽 문서에서 이동한다.
         const tab=_refTabs[_refActive];
         if(tab?.arts){ tab.scrollTo={artNo,hangNo,hoNo}; activateRefTab(_refActive); }
+        else if(tab?.docType==='internal') _wsScrollToArtInternal(document.getElementById('fpRightBody'), String(artNo));   // 내규 탭: 그 내규 안의 조문으로
       }
       return;
     }

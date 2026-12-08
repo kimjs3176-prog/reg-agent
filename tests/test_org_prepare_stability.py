@@ -349,3 +349,18 @@ def test_late_conversion_is_reused_not_redone(o, ng, monkeypatch):
 def test_convert_slots_limit_cpu_work():
     import naegyu_orgs as o
     assert o.CONVERT_SLOTS >= 1 and o.CONVERT_SLOTS < o.CONCURRENCY
+
+
+def test_on_time_results_leave_no_late_copy(o, ng, monkeypatch):
+    """제때 받은 변환은 마감 뒤 보관(_LATE)에 남지 않는다 — 콜백이 늦게 돌아도(원본 바이트가 메모리에 남던 것)."""
+    import concurrent.futures as cf
+    real = cf.Future._invoke_callbacks
+
+    def slow_callbacks(self):                                  # 기다리는 쪽이 먼저 깨어난 뒤 콜백이 돈다
+        time.sleep(0.05)
+        real(self)
+    monkeypatch.setattr(cf.Future, "_invoke_callbacks", slow_callbacks)
+    Fake(monkeypatch, o, n=4, plan={str(i): [("cpu", 0.2)] for i in range(1, 5)})   # 콜백을 단 뒤에 끝나게
+    st = o.prepare(ng, OID, budget=20, hard_end=time.time() + 30)
+    time.sleep(0.3)
+    assert st["ready"] == 4 and not [k for k in o._LATE if k[0] == OID]

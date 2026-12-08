@@ -29,6 +29,8 @@ def test_result_and_cache_policy(setup_search, monkeypatch, failure):
     def discover(params, **kw):
         if failure == "search" and params["target"] == "admrul":
             raise requests.exceptions.Timeout("가상 검색 장애")
+        if params["target"] == "admrul":                       # 법제처 행정규칙 검색은 루트가 AdmRulSearch
+            return {"AdmRulSearch": {"totalCnt": "0"}}
         return {"LawSearch": {"totalCnt": "0"}}
 
     def match(name, *a, **kw):
@@ -58,6 +60,7 @@ def test_result_and_cache_policy(setup_search, monkeypatch, failure):
 
 @pytest.mark.parametrize("xml, confirmed", [
     ("<LawSearch><totalCnt>0</totalCnt></LawSearch>", True),
+    ("<AdmRulSearch><totalCnt>0</totalCnt></AdmRulSearch>", True),
     ("<error><message>unavailable</message></error>", False),
 ])
 def test_only_explicit_zero_is_confirmed(setup_search, monkeypatch, xml, confirmed):
