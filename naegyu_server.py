@@ -509,7 +509,7 @@ def _lookup_law_live(law_name: str, target: str = "law") -> dict:
                 print(f"[MST] '{law_name}'({target}) fallback {tag}={el.text.strip()}")
                 out["mst"] = el.text.strip()
                 return out
-        if root.tag == "LawSearch" and (root.findtext("totalCnt") or "").strip() == "0":
+        if root.tag in ("LawSearch", "AdmRulSearch") and (root.findtext("totalCnt") or "").strip() == "0":
             out["not_found"] = True            # 응답에서 확인된 실제 0건
         else:
             out["_err"] = True                 # 예상하지 못한 XML은 0건이라고 단정하지 않는다
@@ -1657,7 +1657,7 @@ def search_by_article_keyword():
     def _discover(target, q):
         try:
             d = _law_get_json({"target": target, "query": q, "display": "10"}, timeout=(5, 10))
-            ls = d["LawSearch"]
+            ls = d.get("AdmRulSearch") if target == "admrul" and isinstance(d.get("AdmRulSearch"), dict) else d["LawSearch"]   # 행정규칙은 루트가 AdmRulSearch
             items = (ls.get("admrul") or ls.get("law")) if target == "admrul" else ls.get("law")
             items = [items] if isinstance(items, dict) else (items or [])
             if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
@@ -1984,6 +1984,7 @@ def get_law_articles():
         if root is None:
             return jsonify({
                 "success": True, "law_name": law_name, "count": 0, "articles": [], "doc_type": doc_type,
+                "degraded": True,                        # 받지 못한 것 — CDN·브라우저가 '0건'으로 오래 두지 않게
                 "message": "조문 데이터를 가져올 수 없습니다. 법제처에서 직접 확인해주세요."
             })
 
