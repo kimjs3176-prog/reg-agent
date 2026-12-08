@@ -4592,7 +4592,8 @@ function previewArticle(el, artNo){
     return;
   }
   wsOpen(name,'law',card.dataset.docUrl||'',card.dataset.docOrg||'',card.dataset.docType||'');
-  if(!no) return;
+  const key=_lawArtKey(artNo);                                  // '16의2' 가지 조문도 그대로(예전엔 parseInt 로 제16조로 감)
+  if(!key) return;
   // 창(법령)이 로드된 뒤 해당 조문으로 스크롤(로딩 시간 고려해 몇 차례 시도)
   let tries=0;
   const tick=setInterval(()=>{
@@ -4600,7 +4601,7 @@ function previewArticle(el, artNo){
     try{
       const p=_wsPanes.find(x=>_rnorm(x.name)===_rnorm(name) && x.docType==='law');
       const el=p?document.getElementById('wspane_'+p.id):null;
-      if(el && el.querySelector('.ws-art')){ wsJumpArt(el,no); clearInterval(tick); return; }
+      if(el && el.querySelector('.ws-art')){ wsJumpArt(el,key); clearInterval(tick); return; }
     }catch(e){}
     if(tries>24) clearInterval(tick);
   },220);
@@ -9813,6 +9814,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         // 오른쪽 문서 안의 자기 참조는 오른쪽 문서에서 이동한다.
         const tab=_refTabs[_refActive];
         if(tab?.arts){ tab.scrollTo={artNo,hangNo,hoNo}; activateRefTab(_refActive); }
+        else if(tab?.docType==='internal') _wsScrollToArtInternal(document.getElementById('fpRightBody'), String(artNo));   // 내규 탭: 그 내규 안의 조문으로
       }
       return;
     }
