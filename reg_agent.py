@@ -1528,6 +1528,90 @@ def _ai_on(provider: str, key: str) -> bool:
     return provider == "compat" and bool(_CTX.get("compat_ready") and _CTX["compat_ready"]())
 
 
+# ── 서버 키 AI 호출 상한(/api/regagent/*) ─────────────────────────────────────
+# _ai_conf 는 본문 api_key 가 없으면 서버 환경 키(GEMINI_API_KEY 등)로 폴백한다 — 본문 키를 넣지 않은
+# 누구나 서버 키로 AI 초안·검토·계획·자문을 부를 수 있는 구멍이었다. 그래서 서버 키로 부르는 AI 호출에만
+# IP별 분당 상한을 둔다. 값은 내규똑똑 /api/internal/ask 의 기관 키 상한과 같은 SERVER_AI_PER_MIN(기본 6).
+# · 본문 api_key(사용자 키)로 부르는 호출은 사용자 부담이라 세지 않는다 — 정상적인 웹 UI 사용은 막히지 않는다.
+# · AI 를 안 부르는 호출(ai:false·키 없음·규칙만)도 세지 않는다.
+# · 인스턴스 메모리에만 센다(서버리스는 인스턴스마다 따로 세므로 대략의 상한 — MCP 의 _RATE 와 같은 방식).
+#   내규똑똑 앱의 _stats_rate 와는 표를 공유하지 않으므로, /api/internal/ask 와는 따로 센다.
+_SERVER_AI_RATE: dict = {}
+_SERVER_AI_RATE_LOCK = threading.Lock()
+_SERVER_AI_RATE_MAX = 5000                         # 표에 두는 (주소, 분) 수 상한 — 꾸민 주소로 메모리를 늘리지 못하게
+
+
+def _server_ai_per_min() -> int:
+    try:
+        return max(1, int(os.environ.get("SERVER_AI_PER_MIN") or 6))
+    except ValueError:
+        return 6
+
+
+def _server_ai_client_ip() -> str:
+    """호출 상한용 접속 주소 — 내규똑똑 _client_ip 와 같은 규칙. Vercel 은 앞단에서 X-Forwarded-For 를
+    실제 접속 주소로 채우므로 맨 앞 값을 쓰고, 그 밖에서는 요청자가 머리글을 꾸밀 수 있어 remote_addr 를 쓴다."""
+    xff = request.headers.get("X-Forwarded-For") or ""
+    if os.environ.get("VERCEL"):
+        return (xff or request.remote_addr or "").split(",")[0].strip()
+    try:
+        hops = int(os.environ.get("TRUSTED_PROXY_HOPS") or 0)
+    except ValueError:
+        hops = 0
+    parts = [p.strip() for p in xff.split(",") if p.strip()]
+    if hops > 0 and parts:
+        return parts[-hops] if len(parts) >= hops else parts[0]
+    return (request.remote_addr or "").strip()
+
+
+def _server_key_used(b: dict, key: str) -> bool:
+    """해석된 키가 서버 환경 키 폴백인가 — 본문에 api_key 를 넣지 않았는데 키가 있으면 서버 키다.
+    Ollama·사내 모델처럼 키 없이 부르는 경우는 서버 키가 아니므로 False."""
+    return bool(key) and not (b.get("api_key") or "").strip()
+
+
+def _server_ai_limited() -> bool:
+    """이번 1분 동안 이 주소의 서버 키 AI 호출이 상한을 넘었는가(세면서 판단)."""
+    now = int(time.time() // 60)
+    k = (_server_ai_client_ip(), now)
+    with _SERVER_AI_RATE_LOCK:
+        n = _SERVER_AI_RATE.get(k, 0) + 1
+        _SERVER_AI_RATE[k] = n
+        if len(_SERVER_AI_RATE) > _SERVER_AI_RATE_MAX:
+            for kk in [x for x in _SERVER_AI_RATE if x[1] != now]:
+                _SERVER_AI_RATE.pop(kk, None)
+            while len(_SERVER_AI_RATE) > _SERVER_AI_RATE_MAX:
+                kk = next(iter(_SERVER_AI_RATE))
+                v = _SERVER_AI_RATE.pop(kk)
+                if kk == k:                                # 이번 요청의 칸은 남긴다(끝으로 옮김)
+                    _SERVER_AI_RATE[k] = v
+    return n > _server_ai_per_min()
+
+
+def _server_ai_retry_after() -> str:
+    return str(max(1, 60 - int(time.time()) % 60))
+
+
+def _server_ai_too_many():
+    """서버 키 AI 상한 초과 — MCP 와 같은 429 + Retry-After."""
+    r = jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."})
+    r.status_code = 429
+    r.headers["Retry-After"] = _server_ai_retry_after()
+    return r
+
+
+def _server_ai_gate(b: dict, provider: str, key: str):
+    """서버 키로 AI 를 부르기 전 상한 검사 — 넘으면 429 응답, 아니면 None(그대로 진행).
+    AI 를 안 부르거나 본문 키(사용자 키)로 부르면 None."""
+    if not _ai_on(provider, key):
+        return None
+    if not _server_key_used(b, key):
+        return None
+    if _server_ai_limited():
+        return _server_ai_too_many()
+    return None
+
+
 def _ref_block(refs: list, cap: int = 7000) -> str:
     out, n = [], 0
     for r in refs or []:
@@ -2529,14 +2613,19 @@ def ra_parse():
 def ra_draft():
     b = _body()
     mode = (b.get("mode") or "enact").lower()
+    if mode == "amend":
+        if not (b.get("intent") or "").strip():
+            return jsonify({"success": False, "error": "개정 의도를 입력하세요."}), 400
+    elif not ((b.get("purpose") or "").strip() or (b.get("title") or "").strip()):
+        return jsonify({"success": False, "error": "내규명이나 제정 목적을 입력하세요."}), 400
+    provider, key, _ = _ai_conf(b)
+    gated = _server_ai_gate(b, provider, key)          # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
+    if gated is not None:
+        return gated
     try:
         if mode == "amend":
-            if not (b.get("intent") or "").strip():
-                return jsonify({"success": False, "error": "개정 의도를 입력하세요."}), 400
             d, err = ai_amend(b)
         else:
-            if not ((b.get("purpose") or "").strip() or (b.get("title") or "").strip()):
-                return jsonify({"success": False, "error": "내규명이나 제정 목적을 입력하세요."}), 400
             d, err = ai_enact(b)
     except Exception as e:
         import traceback
@@ -3487,6 +3576,9 @@ def ra_review():
     if b.get("ai"):
         provider, key, model = _ai_conf(b)
         if _ai_on(provider, key):
+            gated = _server_ai_gate(b, provider, key)  # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
+            if gated is not None:
+                return gated
             mdl = model or _CTX["default_model_for"](provider, key)
             crit = "\n".join(f"- {r['id']}: {r['t']} — {r['d']}" for r in res["rows"])
             system = f"""당신은 {ORG['org_name']} {ORG['reg_word']}심의위원회 간사입니다. 「{ORG['rules_name']}」의 심의기준으로 {ORG['reg_word']}안을 검토해 의견을 쓰세요.
@@ -5338,6 +5430,9 @@ def ra_plan():
     provider, key, model = _ai_conf(b)
     plan["ai"] = False
     if _ai_on(provider, key):
+        gated = _server_ai_gate(b, provider, key)      # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
+        if gated is not None:
+            return gated
         mdl = model or _CTX["default_model_for"](provider, key)
         system = f"""당신은 {ORG['org_name']} {ORG['reg_word']} 제·개정 에이전트의 작업 계획 담당입니다.
 사용자의 한 문장 요청을 분석해 JSON만 반환하세요.
@@ -5853,6 +5948,10 @@ def ra_advise():
     slug = (b.get("slug") or "").strip()
     if slug and not find_reg(slug, ""):
         return jsonify({"success": False, "error": "지정한 내규를 찾을 수 없습니다."}), 404
+    provider, key, _ = _ai_conf(b)
+    gated = _server_ai_gate(b, provider, key)          # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
+    if gated is not None:
+        return gated
     S = advise_sources(q, slug, syn=b.get("synonyms"))
     ans, notice = ai_advise(b, S)
     hint = ""
