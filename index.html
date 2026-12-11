@@ -12739,8 +12739,10 @@ function _regSplitArticles(t){
       cur={key:sup, label:supLbl, text:''}; out.push(cur); return;
     }
     if(/^제\s*\d+\s*(장|절|관)(\s|$)/.test(ln)) return;
-    // 조문 머리만 — ‘제18조제4호를 다음과 같이…’ 같은 개정 지시문은 조문이 아니다
-    const m=ln.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?=\s*\(|\s|$)\s*(\([^)]*\))?/);
+    // 조문 머리만 — ‘제18조제4호를 다음과 같이…’ 같은 개정 지시문은 조문이 아니다.
+    // 지시문은 ‘제1조 중 …’, ‘제36조 다음에 …’처럼 조 뒤에 공백+지시어가 오므로,
+    // 조 뒤에는 제목 ‘(…)’, 삭제 표시 ‘<삭제 …>’, 줄 끝만 허용한다.
+    const m=ln.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?=\s*\(|\s*<|\s*$)\s*(\([^)]*\))?/);
     if(m){
       const no='제'+m[1]+'조'+(m[2]?'의'+m[2]:'');
       cur={key:(sup?sup+' ':'')+no, label:(sup?supLbl+' ':'')+no+(m[3]||''), text:ln}; out.push(cur); return;
@@ -12753,14 +12755,23 @@ function _regCmpNorm(s){ return String(s||'').replace(/[\s|]+/g,''); }
 // 조문 단위 신구 대비 — 바뀐·새로 생긴·없어진 조문만. [{st:'chg'|'add'|'del', label, old, new}]
 function _regCompareArticles(oldT, newT){
   const A=_regSplitArticles(oldT), B=_regSplitArticles(newT);
-  const am=new Map(A.map(x=>[x.key,x])), bm=new Map(B.map(x=>[x.key,x]));
+  // 같은 키가 두 번 나오는 문서가 있다(부칙 머리보다 앞에 나온 시행일, 부칙 안 지시문).
+  // 키만으로 Map을 만들면 뒤것이 앞것을 덮어 진짜 조문이 사라지므로, 키별로 발생 순서대로 짝짓는다.
+  const byKey=list=>{ const m=new Map(); list.forEach(x=>{ if(!m.has(x.key)) m.set(x.key,[]); m.get(x.key).push(x); }); return m; };
+  const am=byKey(A), bm=byKey(B);
   const rows=[];
-  B.forEach(b=>{
-    const a=am.get(b.key);
-    if(!a){ if(b.text) rows.push({st:'add', label:b.label, old:'', new:b.text}); }
-    else if(_regCmpNorm(a.text)!==_regCmpNorm(b.text)) rows.push({st:'chg', label:b.label, old:a.text, new:b.text});
+  bm.forEach((blist, key)=>{
+    const alist=am.get(key)||[];
+    blist.forEach((b, i)=>{
+      const a=alist[i];
+      if(!a){ if(b.text) rows.push({st:'add', label:b.label, old:'', new:b.text}); }
+      else if(_regCmpNorm(a.text)!==_regCmpNorm(b.text)) rows.push({st:'chg', label:b.label, old:a.text, new:b.text});
+    });
   });
-  A.forEach(a=>{ if(!bm.has(a.key) && a.text) rows.push({st:'del', label:a.label, old:a.text, new:''}); });
+  am.forEach((alist, key)=>{
+    const blist=bm.get(key)||[];
+    alist.slice(blist.length).forEach(a=>{ if(a.text) rows.push({st:'del', label:a.label, old:a.text, new:''}); });
+  });
   return rows;
 }
 async function openRegCompare(name, i){
