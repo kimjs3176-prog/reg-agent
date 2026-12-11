@@ -7,6 +7,8 @@
 import os, json, re, time, threading, webbrowser, base64
 import concurrent.futures as _cf
 from collections import OrderedDict
+from functools import lru_cache
+from hashlib import sha256
 import xml.etree.ElementTree as ET
 # 신뢰할 수 없는 XML(업로드 파일·외부 법령 XML)의 엔티티 폭탄(billion laughs) 방어.
 # defusedxml 이 있으면 그 파서를 쓴다 — 모듈 첫 로드(냉시 시작)에서 70ms 를 차지해 첫 사용 때 불러온다.
@@ -513,6 +515,10 @@ def _lookup_law_live(law_name: str, target: str = "law") -> dict:
                 print(f"[MST] '{law_name}'({target}) fallback {tag}={el.text.strip()}")
                 out["mst"] = el.text.strip()
                 return out
+        if root.tag in ("LawSearch", "AdmRulSearch") and (root.findtext("totalCnt") or "").strip() == "0":
+            out["not_found"] = True            # 응답에서 확인된 실제 0건
+        else:
+            out["_err"] = True                 # 예상하지 못한 XML은 0건이라고 단정하지 않는다
         print(f"[MST] '{law_name}'({target}) 실패 — 태그: {sorted({e.tag for e in root.iter()})}")
     except Exception as e:
         print(f"[MST] 오류: {e}")
@@ -923,63 +929,52 @@ def _page_org() -> dict:
     return {**ORG, "id": bid, "mode": "bundled"}
 
 
-# 화면 틀 파일(0.9MB)은 프로세스에 한 번만 읽고, 기관 설정이 같은 렌더 결과는 기억한다 —
-# 첫 화면 요청마다 파일 읽기·14군데 치환·sha256 을 다시 하던 것(약 17ms).
-_ORG_PAGE_FILE: dict = {}                                   # fname -> 파일 그대로(배포본, 실행 중 안 바뀜)
-_ORG_PAGE_RENDER: "OrderedDict[str, tuple]" = OrderedDict()  # 렌더 키 -> (본문, ETag)
-_ORG_PAGE_RENDER_MAX = 4                                    # 기관을 여러 개 오가도 5MB 안쪽(본문 1MB * 4)
+@lru_cache(maxsize=2)
+def _org_page_template(path: str, revision: tuple) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+@lru_cache(maxsize=4)
+def _org_page_render(path: str, revision: tuple, vals: tuple, boot: str):
+    html = _org_page_template(path, revision)
+    for k, v in vals:
+        html = html.replace("{{" + k + "}}", v)
+    body = html.replace("</head>", boot + "\n</head>", 1).encode("utf-8")
+    return body, sha256(body).hexdigest()[:20]
 
 
 def _org_page(fname: str):
-    """index.html·upload.html 의 {{ORG_…}} 자리에 기관 설정을 넣어 준다(같은 틀로 어느 기관이든).
-
-    화면 틀이 약 0.9MB 라, 요청마다 파일을 읽고 14군데를 치환하고 ETag 를 해시하면 CPU 를
-    17ms 넘게 쓴다(첫 화면 요청 한 번의 대부분). 배포본 파일은 실행 중 바뀌지 않으므로
-    파일 내용은 한 번만 읽고, 기관 설정이 같은 요청은 만들어 둔 본문과 ETag 를 그대로 쓴다.
-    """
-    html0 = _ORG_PAGE_FILE.get(fname)
-    if html0 is None:
-        try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), fname), encoding="utf-8") as f:
-                html0 = f.read()
-        except FileNotFoundError:
-            return Response(f"<h1>{fname} not found</h1>", status=404)
-        _ORG_PAGE_FILE[fname] = html0
+    """기관 설정으로 렌더한 본문과 ETag를 재사용한다."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fname)
     base = (os.environ.get("PUBLIC_BASE_URL") or request.host_url or "").rstrip("/")
     org = _page_org()
+    slug = re.sub(r"[^a-z0-9]+", "-", org["brand"].lower()).strip("-") or "org"
+    vals = {"ORG_NAME": org["name"], "ORG_SHORT": org["short"], "ORG_BRAND": org["brand"],
+            "ORG_HOME": org["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
+            "SECRETARY_URL": org["secretary_url"] or "#"}
     pub = {k: org[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
     pub = {k: ([_org_val(x) for x in v] if isinstance(v, list) else _org_val(v)) for k, v in pub.items()}
     pub.update({"id": _org_val(org.get("id", "")), "mode": org.get("mode", "bundled"),
                 "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key())})
-    # 화면 본문은 (틀, 주소, 기관 설정)이 같으면 같다 — 그 키로 기억한다(기관 수만큼만, LRU)
-    key = (fname, base, json.dumps(pub, ensure_ascii=False, sort_keys=True))
-    hit = _ORG_PAGE_RENDER.get(key)
-    if hit is None:
-        html = html0
-        slug = re.sub(r"[^a-z0-9]+", "-", pub["brand"].lower()).strip("-") or "org"
-        vals = {"ORG_NAME": pub["name"], "ORG_SHORT": pub["short"], "ORG_BRAND": pub["brand"],
-                "ORG_HOME": pub["home"] or base, "BASE_URL": base, "MCP_NAME": f"{slug}-regulations",
-                "SECRETARY_URL": pub["secretary_url"] or "#"}
-        for k, v in vals.items():
-            html = html.replace("{{" + k + "}}", _org_val(v))
-        boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
-        html = html.replace("</head>", boot + "\n</head>", 1)
-        # 화면 틀(약 0.9MB)은 기관이 같으면 매번 같다 — ETag 로 다시 받지 않게(바뀌면 새로 받는다)
-        import hashlib as _hl
-        etag = '"' + _hl.sha256(html.encode("utf-8")).hexdigest()[:20] + '"'
-        hit = (html, etag)
-        _ORG_PAGE_RENDER[key] = hit
-        _ORG_PAGE_RENDER.move_to_end(key)
-        while len(_ORG_PAGE_RENDER) > _ORG_PAGE_RENDER_MAX:
-            _ORG_PAGE_RENDER.popitem(last=False)
-    html, etag = hit
-    if etag in (request.headers.get("If-None-Match") or ""):
+    boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
+    try:
+        # 배포 파일은 고정. 로컬에서는 템플릿을 고쳐도 서버 재시작 없이 읽는다.
+        if os.environ.get("VERCEL"):
+            revision = ()
+        else:
+            st = os.stat(path)
+            revision = (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        body, etag = _org_page_render(path, revision, tuple((k, _org_val(v)) for k, v in vals.items()), boot)
+    except FileNotFoundError:
+        return Response(f"<h1>{fname} not found</h1>", status=404)
+    if request.if_none_match.contains_weak(etag):
         r = Response(status=304)
     else:
-        r = Response(html, mimetype="text/html; charset=utf-8")
-    r.headers["ETag"] = etag
-    r.headers["Cache-Control"] = "no-cache"                  # 쓸 때마다 확인(304 면 본문 없이)
-    r.headers["Vary"] = "Cookie"                             # 고른 기관(쿠키)마다 다른 화면
+        r = Response(body, mimetype="text/html; charset=utf-8")
+    r.set_etag(etag)
+    r.headers["Cache-Control"] = "no-cache"
+    r.headers["Vary"] = "Cookie"
     return r
 
 
@@ -1148,6 +1143,13 @@ def _cache_get(law_name: str):
 def _cache_set(law_name: str, lname: str, articles: list):
     with _CACHE_LOCK:
         _LAW_ARTICLE_CACHE[law_name] = {"lname": lname, "articles": articles, "ts": time.time()}
+
+
+def _law_article_unavailable(name: str, doc_type: str) -> bool:
+    if _cache_get(f"{doc_type}:{name}")[1] is not None:
+        return False
+    hit = _LOOKUP_CACHE.get(f"{doc_type}:{_norm_key(name)}")
+    return not (hit and hit[1].get("not_found") and time.time() - hit[0] < _LOOKUP_MISS_TTL)
 
 
 # 농업·지식재산 분야 핵심 법령 (조문 검색 대상)
@@ -1457,6 +1459,7 @@ def _search_law_scoped(query: str):
                     targets.append((sub.get("name") or name + suf, "law", sub))
         laws = []
         truncated = False
+        failed = 0
         with _pool(3) as ex:
             futs = {ex.submit(_fetch_matching_articles, n, kw, dt, False, inf): (n, dt, inf)
                     for n, dt, inf in targets}
@@ -1466,18 +1469,21 @@ def _search_law_scoped(query: str):
                     try:
                         res = f.result()
                     except Exception:
-                        res = None
+                        failed += 1
+                        continue
                     if res:
                         laws.append(_law_entry(res["law_name"], dt, inf,
                                                [_art_brief(a) for a in res["articles"][:15]],
                                                total=len(res["articles"])))
+                    elif _law_article_unavailable(n, dt):
+                        failed += 1
             except _cf.TimeoutError:
                 truncated = True
         order = {n: i for i, (n, _, _) in enumerate(targets)}
         laws.sort(key=lambda x: order.get(x["법령명한글"], 9))
         return {"success": True, "mode": "law_scoped",
                 "scoped": {"law": name, "keyword": kw, "family": [t[0] for t in targets]},
-                "count": len(laws), "laws": laws, "truncated": truncated}
+                "count": len(laws), "laws": laws, "truncated": truncated, "degraded": bool(failed or truncated)}
     return None
 
 
@@ -1523,8 +1529,10 @@ def _search_by_sentence(query: str):
     nq = _norm_sent(query)
     toks = _sent_tokens(query)
     names = []
+    discovery_failed = False
 
     def _body_search(q):
+        nonlocal discovery_failed
         try:
             root = _law_get_xml("lawSearch.do", {"target": "law", "query": q, "search": "2",
                                                  "display": "20"}, timeout=(4, 10))
@@ -1535,6 +1543,7 @@ def _search_by_sentence(query: str):
                         names.append(nm)
                         break
         except Exception as e:
+            discovery_failed = True
             print(f"[sentence] 본문검색 오류({log_safe(q)}): {e}")
 
     _body_search(query[:120])
@@ -1550,8 +1559,10 @@ def _search_by_sentence(query: str):
 
     def _scan(nm):
         lname, arts = _law_articles_cached(nm, "law")
+        if arts is None:
+            return None, _law_article_unavailable(nm, "law")
         if not arts:
-            return None
+            return None, False
         scored = []
         for a in arts:
             if a.get("type") != "article":
@@ -1560,22 +1571,27 @@ def _search_by_sentence(query: str):
             if sc >= 0.75:
                 scored.append((sc, a))
         if not scored:
-            return None
+            return None, False
         scored.sort(key=lambda x: -x[0])
-        return lname, scored
+        return (lname, scored), False
 
     found = []
+    failed = discovery_failed
+    truncated = False
     try:
         with _pool(12) as ex:
             futs = [ex.submit(_scan, n) for n in targets]
             for f in _cf.as_completed(futs, timeout=25):
                 try:
-                    r = f.result()
+                    r, unavailable = f.result()
+                    failed = failed or unavailable
                 except Exception:
-                    r = None
+                    failed = True
+                    continue
                 if r:
                     found.append(r)
     except _cf.TimeoutError:
+        truncated = True
         print("[sentence] 시간 초과 — 일부 법령만 대조")
     laws = []
     for lname, scored in found:
@@ -1593,7 +1609,7 @@ def _search_by_sentence(query: str):
     return {"success": True, "mode": "sentence", "count": len(laws), "laws": laws[:10],
             "sentence": {"exact": any(a.get("_match") == "exact" for e in laws for a in e["matched_articles"]),
                          "scanned": len(targets)},
-            "truncated": False}
+            "truncated": truncated, "degraded": failed or truncated}
 
 
 @app.route("/api/search/article")
@@ -1613,6 +1629,7 @@ def search_by_article_keyword():
         return jsonify({"error": "검색어는 2자 이상 입력하세요"}), 400
 
     # ── Stage 0: 조문 검색 — 특정 조문 지정 / 특정 법령 안 키워드 ───────────────
+    stage0_incomplete = False
     try:
         ref = _search_article_ref(query)
         if ref is not None:
@@ -1621,58 +1638,59 @@ def search_by_article_keyword():
         if named is not None:
             return jsonify(named)
         scoped = _search_law_scoped(query)
-        if scoped is not None and scoped.get("laws"):
-            return jsonify(scoped)
+        if scoped is not None:
+            if scoped.get("laws"):
+                return jsonify(scoped)
+            stage0_incomplete = bool(scoped.get("degraded") or scoped.get("truncated"))
         if _is_sentence_query(query):
-            # 화면은 1차(priority)·전체 요청을 동시에 보낸다 → 문장 대조는 전체 요청에서만 한 번
+            # 옛 클라이언트의 scope=priority 는 호환용으로 유지한다.
             if (request.args.get("scope") or "").strip() == "priority":
                 return jsonify({"success": True, "mode": "sentence", "count": 0, "laws": [], "pending": True})
             sent = _search_by_sentence(query)
+            if stage0_incomplete:
+                sent["degraded"] = True
             if sent.get("laws"):
                 return jsonify(sent)
+            stage0_incomplete = stage0_incomplete or bool(sent.get("degraded") or sent.get("truncated"))
     except Exception as e:
-        print(f"[article-search] Stage0 오류: {e}")
+        stage0_incomplete = True
+        print(f"[article-search] Stage0 오류: {_safe_err(e)}")
 
     # ── Stage 1: law + admrul 병렬 검색 ────────────────────────────────────────
     # law_name → {"meta": dict, "doc_type": "law"|"admrul"}
     stage1_meta: dict = {}
 
-    def _stage1_law():
+    def _discover(target, q):
         try:
-            d = _law_get_json({"target": "law", "query": query, "display": "10"}, timeout=(5, 10))
-            items = d.get("LawSearch", {}).get("law", []) or []
-            if isinstance(items, dict): items = [items]
-            return [{"meta": l, "doc_type": "law",
-                     "name": l.get("법령명한글", "").strip()} for l in items]
+            d = _law_get_json({"target": target, "query": q, "display": "10"}, timeout=(5, 10))
+            ls = d.get("AdmRulSearch") if target == "admrul" and isinstance(d.get("AdmRulSearch"), dict) else d["LawSearch"]   # 행정규칙은 루트가 AdmRulSearch
+            items = (ls.get("admrul") or ls.get("law")) if target == "admrul" else ls.get("law")
+            items = [items] if isinstance(items, dict) else (items or [])
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise ValueError("invalid law search payload")
+            return items, 0
         except Exception as e:
-            print(f"[article-search] Stage1(law) 오류: {e}")
-        return []
+            print(f"[article-search] Stage1({target} q={log_safe(q)}) 오류: {_safe_err(e)}")
+            return [], 1
+
+    def _stage1_law():
+        items, failures = _discover("law", query)
+        return ([{"meta": l, "doc_type": "law", "name": (l.get("법령명한글") or "").strip()}
+                 for l in items], failures)
 
     def _stage1_admrul_multi():
-        """행정규칙 이름 검색 — 전체 쿼리 + 2글자 이상 개별 토큰으로 다중 쿼리"""
-        results = []
-        seen = set()
-        # 검색할 쿼리 목록: 전체 쿼리 + 개별 토큰
-        queries = [query] + [t for t in re.findall(r'[가-힣]{2,}', query) if t != query]
-
-        def _one(q):
-            try:
-                d = _law_get_json({"target": "admrul", "query": q, "display": "10"}, timeout=(5, 10))
-                ls = d.get("LawSearch", {})
-                items = ls.get("admrul") or ls.get("law") or []
-                return [items] if isinstance(items, dict) else items
-            except Exception as e:
-                print(f"[article-search] Stage1(admrul q={log_safe(q)}) 오류: {e}")
-                return []
-        with _cf.ThreadPoolExecutor(max_workers=4) as _ex2:          # 최대 4개 쿼리를 한꺼번에(예전엔 하나씩 차례로)
-            got = list(_ex2.map(_one, queries[:4]))
-        for items in got:                                            # 쿼리 순서대로 합쳐 결과 순서는 예전과 같다
-            for l in items:
-                nm = (l.get("행정규칙명") or l.get("법령명한글") or "").strip()
-                if nm and nm not in seen:
-                    seen.add(nm)
-                    results.append({"meta": l, "doc_type": "admrul", "name": nm})
-        return results
+        results, seen, failures = [], set(), 0
+        # 같은 토큰을 반복 입력해도 후보 조회는 한 번씩만.
+        queries = list(dict.fromkeys([query, *re.findall(r"[가-힣]{2,}", query)]))[:4]
+        with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+            for items, errors in ex.map(lambda q: _discover("admrul", q), queries):
+                failures += errors
+                for l in items:
+                    nm = (l.get("행정규칙명") or l.get("법령명한글") or "").strip()
+                    if nm and nm not in seen:
+                        seen.add(nm)
+                        results.append({"meta": l, "doc_type": "admrul", "name": nm})
+        return results, failures
 
     # 후보 법령(고정 목록) 조문은 Stage1 결과와 상관없이 필요하므로 지금 받기 시작한다(캐시에 있으면 즉시 끝남)
     _scope0 = (request.args.get("scope") or "").strip()
@@ -1685,10 +1703,13 @@ def search_by_article_keyword():
     with _cf.ThreadPoolExecutor(max_workers=2) as _ex:
         _f_law    = _ex.submit(_stage1_law)
         _f_admrul = _ex.submit(_stage1_admrul_multi)
-        for entry in _f_law.result():
+        found_laws, law_errors = _f_law.result()
+        found_rules, rule_errors = _f_admrul.result()
+        source_failures = law_errors + rule_errors
+        for entry in found_laws:
             if entry["name"]:
                 stage1_meta[entry["name"]] = entry
-        for entry in _f_admrul.result():
+        for entry in found_rules:
             if entry["name"] and entry["name"] not in stage1_meta:
                 stage1_meta[entry["name"]] = entry
     print(f"[article-search] Stage1 law={sum(1 for v in stage1_meta.values() if v['doc_type']=='law')} "
@@ -1703,7 +1724,7 @@ def search_by_article_keyword():
             stage1_meta[nm] = {"meta": {}, "doc_type": "admrul", "name": nm}
     all_target = list(CANDIDATE_LAWS) + list(CANDIDATE_ADMRUL) + extra_laws
     # scope=priority: 질의어와 이름이 직접 관련된 법령만 먼저 조회(빠른 1차 응답용).
-    # 프런트가 1차/전체를 병렬 호출해, 가장 관련 높은 결과를 먼저 그린다.
+    # API 호환용. 현재 프런트는 전체 조회를 한 번만 보낸다.
     scope = (request.args.get("scope") or "").strip()
     if scope == "priority":
         prio = [n for n in all_target if _law_name_rel(n, query) <= 2]
@@ -1713,7 +1734,7 @@ def search_by_article_keyword():
           f"(법령:{len(CANDIDATE_LAWS)} + 행정규칙:{len(CANDIDATE_ADMRUL)} + 추가:{len(extra_laws)})")
 
     kw = query.lower()
-    failed = []                                    # 조문을 받지 못한 법령(연결 오류 등) — '0건'과 구별
+    failed = 0                                     # 조문을 받지 못한 법령 — 정상 0건과 구별
 
     def fetch_and_filter(law_name: str):
         doc_type = "law"
@@ -1727,9 +1748,7 @@ def search_by_article_keyword():
             res = _fetch_matching_articles(law_name, kw, doc_type=doc_type,
                                            always=(nrel <= 1))
             if not res:
-                if _cache_get(f"{doc_type}:{law_name}")[1] is None:
-                    failed.append(law_name)
-                return None
+                return None, _law_article_unavailable(law_name, doc_type)
             lname = res["law_name"]
             # admrul은 meta에 행정규칙명 필드가 있을 수 있음
             if not meta:
@@ -1746,11 +1765,10 @@ def search_by_article_keyword():
                 "matched_count": len(res["articles"]),
                 "matched_articles": top_arts,
                 "_matched_count": len(res["articles"]),
-            }
+            }, False
         except Exception as e:
-            print(f"[article-search] {law_name} 오류: {e}")
-            failed.append(law_name)
-        return None
+            print(f"[article-search] {law_name} 오류: {_safe_err(e)}")
+            return None, True
 
     results, truncated = [], False
     try:
@@ -1758,11 +1776,13 @@ def search_by_article_keyword():
             futures = {ex.submit(fetch_and_filter, name): name for name in all_target}
             for future in _cf.as_completed(futures, timeout=25):
                 try:
-                    res = future.result()
+                    res, unavailable = future.result()
+                    failed += int(unavailable)
                     if res:
                         results.append(res)
                 except Exception as e:
-                    print(f"[article-search] future 오류: {e}")
+                    failed += 1
+                    print(f"[article-search] future 오류: {_safe_err(e)}")
     except _cf.TimeoutError:
         truncated = True
         print(f"[article-search] 타임아웃, {len(results)}/{len(all_target)}건 탐색")
@@ -1803,11 +1823,9 @@ def search_by_article_keyword():
         "truncated": truncated,
         "searched_total": len(all_target),
     }
-    # 법제처 장애로 대상 법령을 거의(절반 이상) 못 읽었거나, 못 읽은 것이 있는데 결과가 0건이면 '불완전' 표시 —
-    # 그런 응답을 CDN 이 15분 동안 '0건'으로 기억하지 않게 한다(_law_cdn_cache 가 no-store 로 보냄).
-    if failed and (not results or len(failed) * 2 >= len(all_target)):
-        out["degraded"] = True
-        out["failed"] = len(failed)
+    if failed or source_failures or stage0_incomplete or truncated:
+        # 한 출처만 실패해도 나머지 결과를 보여 주되, 완전한 조회로 캐시하지 않는다.
+        out.update(degraded=True, failed=failed, source_failures=source_failures)
     return jsonify(out)
 
 
@@ -1818,7 +1836,7 @@ _SUGGEST_TTL = 3600
 # ── 법령 조회 응답 CDN 캐시 ────────────────────────────────────────────────────
 # 법령 응답은 주소(검색어)만으로 정해지고 사용자마다 다르지 않다. 성공한 응답만 CDN 에 LAW_CDN_TTL 초(기본 15분)
 # 두고, 그 뒤 하루 동안은 옛 응답을 바로 주면서 뒤에서 새로 받는다(stale-while-revalidate). 같은 검색을 다른
-# 직원이 다시 하면 서버리스 함수가 뜨지도 않고 바로 답한다. 일부만 탐색한(truncated) 결과는 1분만.
+# 직원이 다시 하면 서버리스 함수가 뜨지도 않고 바로 답한다. 불완전한 응답은 캐시하지 않는다.
 _LAW_CDN_PATHS = {"/api/search/article", "/api/law/articles", "/api/law/suggest", "/api/law/family",
                   "/api/law/related", "/api/law/history", "/api/law/amendments", "/api/law/prev_article",
                   "/api/law/art_history"}
@@ -1828,17 +1846,17 @@ _LAW_CDN_PATHS = {"/api/search/article", "/api/law/articles", "/api/law/suggest"
 def _law_cdn_cache(resp):
     try:
         if (request.method != "GET" or request.path not in _LAW_CDN_PATHS or resp.status_code != 200
-                or not OC or resp.headers.get("Cache-Control")):
+                or resp.headers.get("Cache-Control")):
             return resp
         d = resp.get_json(silent=True)
-        if isinstance(d, dict) and d.get("degraded"):
-            resp.headers["Cache-Control"] = "no-store"          # 외부 장애로 불완전한 결과 — 브라우저·CDN 모두 기억하지 않음
+        if not isinstance(d, dict):
             return resp
-        if not isinstance(d, dict) or d.get("error") or d.get("success") is False or d.get("pending"):
+        if d.get("degraded") or d.get("truncated") or d.get("complete") is False or d.get("pending"):
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        if not OC or d.get("error") or d.get("success") is False:
             return resp
         ttl = int(os.environ.get("LAW_CDN_TTL") or 900)
-        if d.get("truncated"):
-            ttl = min(ttl, 60)
         resp.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
         resp.headers["CDN-Cache-Control"] = f"public, s-maxage={ttl}, stale-while-revalidate=86400"
         resp.headers["Vercel-CDN-Cache-Control"] = f"public, s-maxage={ttl}, stale-while-revalidate=86400"
@@ -1972,6 +1990,7 @@ def get_law_articles():
         if root is None:
             return jsonify({
                 "success": True, "law_name": law_name, "count": 0, "articles": [], "doc_type": doc_type,
+                "degraded": True,                        # 받지 못한 것 — CDN·브라우저가 '0건'으로 오래 두지 않게
                 "message": "조문 데이터를 가져올 수 없습니다. 법제처에서 직접 확인해주세요."
             })
 

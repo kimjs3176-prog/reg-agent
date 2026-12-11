@@ -5,9 +5,13 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "ledger-data": false
+      "main": true,
+      "**": false
     }
   },
+  "framework": null,
+  "buildCommand": "node scripts/stage_vercel_static.mjs",
+  "outputDirectory": "vercel-public",
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
@@ -20,19 +24,12 @@
       "dest": "/api/index.py"
     },
     {
-      "src": "/assets/(.*)",
-      "dest": "/assets/$1?static=1",
-      "headers": {
-        "X-Content-Type-Options": "nosniff"
-      }
-    },
-    {
       "src": "/regulations/(.*)",
-      "dest": "/regulations/$1",
       "headers": {
         "Content-Security-Policy": "default-src 'self'; script-src 'none'; object-src 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'",
         "X-Content-Type-Options": "nosniff"
-      }
+      },
+      "continue": true
     },
     {
       "src": "/mcp/?",
@@ -41,6 +38,20 @@
     {
       "src": "/\\.well-known/(.*)",
       "dest": "/api/index.py"
+    },
+    {
+      "src": "/assets/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/assets/(.*)",
+      "status": 404
     },
     {
       "src": "/(.*)",
