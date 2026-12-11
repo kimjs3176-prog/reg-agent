@@ -48,9 +48,16 @@ def test_static_asset_routes_resolve_before_function():
     }
     assert not_found == {"src": "/assets/(.*)", "status": 404}
     assert filesystem + 1 < dynamic
-    for path in ("/api/(.*)", "/mcp/?", r"/\.well-known/(.*)", "/regulations/(.*)"):
+    for path in ("/api/(.*)", "/mcp/?", r"/\.well-known/(.*)"):
         route = next(route for route in routes[:filesystem] if route.get("src") == path)
         assert "dest" in route
+    # /regulations is served statically like /assets: no "dest", the filesystem
+    # handle answers staged files and unstaged ones (originals, prev) still
+    # fall through to the function behind the org gate.
+    reg_route = next(route for route in routes[:filesystem] if route.get("src") == "/regulations/(.*)")
+    assert reg_route.get("continue") is True and "dest" not in reg_route
+    assert reg_route["headers"]["Content-Security-Policy"].startswith("default-src 'self'")
+    assert reg_route["headers"]["X-Content-Type-Options"] == "nosniff"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Vercel asset staging requires Node.js")
@@ -59,11 +66,19 @@ def test_publish_only_explicit_public_assets(tmp_path):
     expected = {
         "assets/agent/reg_agent.css", "assets/agent/reg_agent.js",
         "assets/apple-touch-icon.png", "assets/favicon.svg", "assets/og.png", "assets/reg_agent.js",
+        "regulations/감사규정/index.html", "regulations/감사규정/styles.css",
+        "regulations/복무규정_시행세칙/bindata/BIN0001.png",
     }
     for path in {*expected, script}:
         dest = tmp_path / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, dest)
+    # Must NOT be staged: originals, plain text, previous versions, dot-folders.
+    for path in ("regulations/감사규정/original.hwpx", "regulations/감사규정/text.txt",
+                 "regulations/감사규정/prev/old.txt", "regulations/.backup/secret.txt"):
+        dest = tmp_path / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"must not be published")
     output = tmp_path / CFG["outputDirectory"]
     assert CFG["outputDirectory"] == "vercel-public"
     assert CFG["buildCommand"] == f"node {script}"
