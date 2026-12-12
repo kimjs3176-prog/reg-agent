@@ -1674,3 +1674,22 @@ test('건강검진: 점검 제외·읽지 못함·중복 등록은 개정 작업
   r.score=75;
   assert.deepEqual(Array.from(c.raHealthPicked(r),x=>x.code),['ref']);
 });
+
+test('대비표: 항이 하나뿐이던 조에 ①이 붙으면 “(현행 제N조와 같음)”, 첫 항 번호가 밀려도 조 머리를 목으로 읽지 않는다', () => {
+  const c = load();
+  const t = c.raCmpCell({ no: '10', title: '일비, 숙박비 및 식비의 계산', body: '일비 및 식비는 여행일수에 따라 지급한다.' },
+    { no: '10', title: '일비, 숙박비 및 식비의 계산', body: '① 일비 및 식비는 여행일수에 따라 지급한다.\n② 업무용차량을 이용하면 일비의 2분의 1을 지급한다.' }, true);
+  assert.match(t[3], /^제10조\(일비, 숙박비 및 식비의 계산\) ① \(현행 제10조와 같음\)\n② 업무용차량/);
+  assert.doesNotMatch(t[3], /목과 같음/);
+  const u = c.raCmpCell({ no: '7', title: 't', body: '① 갑은 을이다.\n② 병은 정이다.' },
+    { no: '7', title: 't', body: '① 새 항이다.\n② 갑은 을이다.\n③ 병은 정이다.' }, true);
+  assert.match(u[3], /② \(현행 제1항과 같음\)/);
+  assert.doesNotMatch(u[3], /목과 같음/);
+});
+
+test('raCatOf: ‘…세칙’은 세칙, ‘…시행세칙’은 시행세칙', () => {
+  const c = load();
+  assert.equal(c.raCatOf('업무용 드론 운영세칙'), '세칙');
+  assert.equal(c.raCatOf('인사규정 시행세칙'), '시행세칙');
+  assert.equal(c.raCatOf('여비규칙'), '규칙');
+});

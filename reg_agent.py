@@ -366,6 +366,10 @@ def _tidy_lines(text: str) -> list:
     return [x for x in (ln.strip() for ln in s.split("\n")) if x]
 
 
+# 괄호 속 개정 표기 — ‘(2015.3.27. 본항개정)’, ‘(2015.12.30, 2019.9.24. 본항개정)’, ‘(2022.12.30. 본호삭제)’
+_REV_PAREN = re.compile(r"[(（]\s*\d{4}\s*\.[^()（）\n]{0,80}?(?:개정|신설|삭제|이동)\s*[)）]")
+
+
 def strip_annot(s: str) -> str:
     s = _ANNOT_ANGLE.sub("", s)
     s = _ANNOT_SQ.sub("", s)
@@ -408,6 +412,8 @@ _PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에
 _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
+# 조 제목 자리에 개정 표기만 남은 삭제 조 — ‘제7조의5(2019.9.24. 본조삭제)’, ‘제3조(2020. 1. 1. 삭제)’
+_PT_DEL_TITLE_NOTE = re.compile(r"\s*(?:\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*,?\s*)+(?:본\s*조\s*)?삭\s*제\s*|\s*본\s*조\s*삭\s*제\s*")
 _PT_DEL_BODY = re.compile(r"^[<＜〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$")
 
 
@@ -569,7 +575,8 @@ def parse_text(text: str, clean: bool = True) -> dict:
         if clean:
             body = "\n".join(x for x in (strip_annot(l) for l in body.split("\n")) if x)
         deleted = (not body and (not a["title"] or bool(_PT_DEL_RAW.match(raw)))) \
-            or bool(_PT_DEL_TITLE.fullmatch(a["title"]) and not _ANNOT_ONLY.sub("", body).strip()) \
+            or bool((_PT_DEL_TITLE.fullmatch(a["title"]) or _PT_DEL_TITLE_NOTE.fullmatch(a["title"]))
+                    and not _ANNOT_ONLY.sub("", body).strip()) \
             or bool(_PT_DEL_BODY.match(body))
         out.append({"no": a["no"], "title": a["title"], "body": body,
                     "chapter": a["chapter"], "deleted": deleted})
@@ -1227,7 +1234,8 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
                         f"「{nm}」 → 「{full_}」", term=nm, new=full_)
             # (7-2) 공문서 표기(행정업무운영편람): 날짜·기간·시각·금액·쌍점·낫표 등 — 조문에서는 표기 제안(info)으로, 규칙당 1건
             seen_rule = set()
-            for fnd in notation.check(body, "law"):
+            # 개정 표기(‘<개정 2020. 1. 1.>’, ‘(2015.3.27. 본항개정)’)는 공시본 그대로의 이력이라 표기 제안에서 뺀다
+            for fnd in notation.check("\n".join(strip_annot(_REV_PAREN.sub("", ln_)) for ln_ in body.split("\n")), "law"):
                 if fnd["rule"] in seen_rule or len(seen_rule) >= 3:
                     continue
                 seen_rule.add(fnd["rule"])
@@ -3104,11 +3112,12 @@ def law_ready() -> bool:
 # ── 에이전트 예시 문장 — 화면에서 고른 기관(ALIO)은 그 기관 내규에서 뽑는다(저장소 내규 기관은 화면의 손본 예시 그대로) ──
 _EX_STALE = [("행정자치부", "행정안전부"), ("안전행정부", "행정안전부"), ("미래창조과학부", "과학기술정보통신부"),
              ("지식경제부", "산업통상자원부"), ("농림수산식품부", "농림축산식품부"), ("국토해양부", "국토교통부"),
-             ("교육과학기술부", "교육부"), ("기획예산처", "기획재정부"),
-             ("재정경제부", "기획재정부"), ("노동부", "고용노동부"), ("보건복지가족부", "보건복지부")]
+             ("교육과학기술부", "교육부"), ("노동부", "고용노동부"), ("보건복지가족부", "보건복지부")]
+# 재정경제부·기획예산처는 2026. 1. 정부조직 개편으로 다시 현행 부처가 되어 옛 이름 예시에서 뺀다
 _EX_GENERIC = re.compile(r"^(?:일수|금액|기간|한도|횟수|시간|비율|기준|이상|이하|미만|초과|이내|매월|매년|연간|현행|다음|해당|각|그|이|위|동|본|"
                          r"경우|때|날|후|전|부터|까지|최대|최소|연|월|기한|제출|통보|공고|시행)$")
-_EX_VAL = re.compile(r"(?<![가-힣])([가-힣]{2,8})(?:은|는|을|를|의)\s+(?:연\s*|월\s*|매년\s*|최대\s*)?(\d{1,3})\s*(일|개월|년|시간|회)")
+# 값 뒤에 다른 수가 이어지면(“근무시간은 1일 7시간”) 그 값은 단위 기간이라 예시로 쓰지 않는다
+_EX_VAL = re.compile(r"(?<![가-힣])([가-힣]{2,8})(?:은|는|을|를|의)\s+(?:연\s*|월\s*|매년\s*|최대\s*)?(\d{1,3})\s*(일|개월|년|시간|회)(?![가-힣]?\s*\d)")
 _EX_LAW = re.compile(r"「([^」]{2,40}법)」\s*제\s*(\d+)\s*조(?!의)")
 _ex_cache: dict = {}
 
