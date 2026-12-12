@@ -378,7 +378,9 @@ function raCmpCell(oldA, newA, abbr){
       else if(d!=null&&s!=null&&/^[<＜〔\[]?\s*삭\s*제\s*[>＞〕\]]?\s*$/.test(s.slice(raPrefix(s).length))){   // 입안자가 “삭제”로 고친 항·호 → “③ <삭 제>”
         const pf=raPrefix(s).trim(); L.push(`<u class="ra-d">${_e(d)}</u>`); LP.push(d); R.push(`${pf?_e(pf)+' ':''}&lt;삭 제&gt;`); RP.push(`${pf?pf+' ':''}<삭 제>`); }
       else if(abbr&&d!=null&&s!=null&&raPrefix(d)!==raPrefix(s)&&d.slice(raPrefix(d).length).trim()===s.slice(raPrefix(s).length).trim()){   // 번호만 밀린 항·호
-        const pd=raPrefix(d).trim(), ps=raPrefix(s).trim(), hi=RA_HANG.indexOf(pd[0]), ref=hi>=0?`제${hi+1}항과`:(/^\d+/.test(pd)?`제${parseInt(pd)}호와`:`${pd.replace('.','')}목과`);
+        // 조 머리(‘제10조(제목) ①’)는 떼고 항·호·목 번호로 가리킨다 — 항이 하나뿐이던 조에 ①이 붙으면 ‘(현행 제10조와 같음)’
+        const pd=raPrefix(d).trim(), ps=raPrefix(s).trim(), pn=pd.replace(HD,'').trim(), an=(pd.match(/^제\s*\d+\s*조(?:의\s*\d+)?/)||[''])[0].replace(/\s+/g,''),
+          hi=RA_HANG.indexOf(pn[0]), ref=!pn?`${an}와`:hi>=0?`제${hi+1}항과`:(/^\d+/.test(pn)?`제${parseInt(pn)}호와`:`${pn.replace('.','')}목과`);
         L.push(_e(`${pd} (생 략)`)); LP.push(`${pd} (생 략)`); R.push(`<u class="ra-i">${_e(ps)}</u> (현행 ${_e(ref)} 같음)`); RP.push(`${ps} (현행 ${ref} 같음)`); }
       else if(d!=null&&s!=null){ const [x,y]=raWordDiff(d,s); L.push(x); R.push(y); LP.push(d); RP.push(s); }
       else if(d!=null){ const pf=raPrefix(d).replace(/^제\s*\d+\s*조(?:의\s*\d+)?\s*(?:\([^)]*\))?\s*/,'').trim();   // 항·호 번호는 남긴다(“3. <삭 제>”)
@@ -3427,7 +3429,7 @@ function raAgentOut(){
 }
 function raAgentDraw(){ const o=document.getElementById('raAgOut'); if(o) o.innerHTML=raAgentOut(); }
 // 내규명 끝말 → 종류(제정 화면의 종류 목록과 같은 이름)
-function raCatOf(title){ const t=String(title||'').trim(); for(const c of ['시행세칙','정관','규정','규칙','지침','요령','기준','예규','매뉴얼']) if(t.endsWith(c)) return c; return ''; }
+function raCatOf(title){ const t=String(title||'').trim(); for(const c of ['시행세칙','세칙','정관','규정','규칙','지침','요령','기준','예규','매뉴얼']) if(t.endsWith(c)) return c; return ''; }
 function raAgProc(category){
   // 에이전트 작업마다 새 절차로 본다: 단계(level)를 이번 내규 종류로 정하고 이전 작업의 완료 표시는 지운다
   const prev=RA.proc.ans||{};

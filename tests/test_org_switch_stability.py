@@ -132,6 +132,19 @@ def test_org_examples_value_and_josa():
     ra._ex_cache.clear()
 
 
+def test_org_examples_skip_unit_periods_and_current_ministries():
+    """‘근무시간은 1일 7시간’의 1일은 값이 아니다 / 재정경제부(2026. 1. 개편 뒤 현행)를 옛 이름으로 바꾸라 하지 않는다."""
+    import reg_agent as ra
+    regs = [{"slug": "y", "title": "취업규칙", "articles": [
+        {"no": "13", "title": "연소자의 근무시간", "body": "18세 미만인 직원의 근무시간은 1일 7시간, 1주 35시간으로 한다.", "deleted": False},
+        {"no": "20", "title": "연차휴가", "body": "연차휴가는 15일로 한다. 재정경제부 지침과 기획예산처 지침을 따른다.", "deleted": False}]}]
+    ra._ex_cache.clear()
+    ex = dict((k, t) for k, t in reversed(ra.org_examples(regs)))
+    assert ex["개정"] == "취업규칙 제20조의 연차휴가를 22일로 늘려줘"
+    assert "일괄 정비" not in ex
+    ra._ex_cache.clear()
+
+
 def test_agent_screen_uses_org_examples():
     js = (ROOT / "assets" / "reg_agent.js").read_text(encoding="utf-8")
     assert "raAgEx().forEach(" in js and "RA_AG_EX.forEach(" not in js
