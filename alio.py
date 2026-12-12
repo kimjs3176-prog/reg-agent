@@ -447,6 +447,18 @@ def _kind(name: str, raw: bytes) -> str:
 
 
 _PAGE_NO = re.compile(r"^[-–—]?\s*\d{1,4}\s*[-–—]?$")
+# 분류 번호가 붙은 쪽 꼬리말(“인사0100 - 11”, “일반관리0200 - 4”, “노무0300-2”) — 줄째 남으면 본문 문장 한가운데 이어 붙는다
+_RUN_FOOT = re.compile(r"^([가-힣A-Za-z]{1,8}\s?\d{2,6})\s*[-–]\s*(\d{1,3})$")
+
+
+def _running_footers(lines: list) -> set:
+    """쪽 꼬리말 줄의 분류 번호 — 같은 번호가 두 번 이상 나오거나, ‘한글+숫자 4자리 - 쪽’ 꼴(본문에 그대로 오지 않는 꼴)이면."""
+    seen: dict = {}
+    for ln in lines:
+        m = _RUN_FOOT.match(ln)
+        if m:
+            seen.setdefault(re.sub(r"\s+", "", m.group(1)), set()).add(int(m.group(2)))
+    return {c for c, pages in seen.items() if len(pages) >= 2 or re.fullmatch(r"[가-힣]{1,8}\d{4}", c)}
 
 
 JOIN_MARK = "\u2063"      # 줄을 이어 붙인 자리 표시(보이지 않는 구분자) — 띄어쓰기 기준이 있으면 낱말 사이인지 보고 지운다
@@ -456,6 +468,9 @@ def pdf_reflow(text: str, mark: str = "") -> str:
     """PDF 에서 뽑은 글은 낱말 중간에서 줄이 끊긴다(“제1↵조(↵목적)”, “2017.↵7.↵1.”). 토막 난 번호·괄호·따옴표만 다시 잇고,
     쪽 번호 줄(“- 1 -”)은 뺀다. 다른 줄바꿈은 그대로 둔다 — 조문 머리(제N조(…))를 다시 찾을 수 있게."""
     lines = [ln.strip() for ln in (text or "").split("\n")]
+    foot = _running_footers(lines)
+    if foot:                                                         # 쪽 꼬리말 줄은 지운다 — 쪽을 넘어간 문장은 앞뒤 줄이 그대로 이어진다
+        lines = [ln for ln in lines if not ((m := _RUN_FOOT.match(ln)) and re.sub(r"\s+", "", m.group(1)) in foot)]
     keep = []
     for i, ln in enumerate(lines):                                   # 쪽 번호: “-”·“1”·“-” 로 나뉜 것까지
         if ln in ("-", "–", "—") or (_PAGE_NO.match(ln) and (i == 0 or lines[i - 1] in ("-", "–", "—", "")) and
@@ -742,6 +757,48 @@ def pdf_drop_running_heads(text: str, title: str) -> str:
     num, name = m.group(1), re.sub(r"\s+", "", m.group(2))
     t = re.sub(r"[ \t]*".join(map(re.escape, name)) + r"[ \t]*" + num + r"[ \t]*-[ \t]*\d{1,3}(?!\d)", "", text)
     return re.sub(r"(?<![\d\-.])" + num + r"-\d{1,3}(?![\d\-])", "", t)
+
+
+_FOOT_ANY = re.compile(r"([가-힣]{1,8})(\d{4})[ \t]*[-–][ \t]*(?=\d)")
+
+
+def pdf_drop_running_foot(text: str) -> str:
+    """분류 번호 쪽 꼬리말(“인사0100 - 11”)이 이어 붙은 본문에서 꼬리말을 지운다(예전에 변환해 둔 글도).
+    “…시행시인사0300-2인사담당부서장이” → “…시행시인사담당부서장이”, “인사0100 - 81. 제1항” → “1. 제1항”(8쪽).
+    같은 분류 번호가 두 번 이상 나오거나 한 줄을 다 차지할 때만 꼬리말로 본다. 쪽 번호는 앞 쪽 번호 다음 수로 가른다."""
+    if not text or not _FOOT_ANY.search(text):
+        return text
+    groups: dict = {}
+    for m in _FOOT_ANY.finditer(text):
+        groups.setdefault(m.group(2), []).append(m.group(1))
+    codes = []
+    for num, ks in groups.items():
+        suf = ks[0]
+        for k in ks[1:]:                                             # 앞 글자가 붙어 들어온 것(“1인인사0100”)까지 — 공통 꼬리
+            n = 0
+            while n < min(len(suf), len(k)) and suf[-1 - n] == k[-1 - n]:
+                n += 1
+            suf = suf[len(suf) - n:]
+        if not suf:
+            continue
+        code = suf + num
+        solo = re.search(r"(?m)^[ \t]*" + re.escape(code) + r"[ \t]*[-–][ \t]*\d{1,3}[ \t]*$", text)
+        if len(ks) >= 2 or solo:
+            codes.append(code)
+    for code in codes:
+        text = re.sub(r"(?m)^[ \t]*" + re.escape(code) + r"[ \t]*[-–][ \t]*\d{1,3}[ \t]*(?:\n|$)", "", text)   # 한 줄짜리는 줄째
+        last = [0]
+
+        def cut(m, last=last):
+            d = m.group(1)
+            ks = range(1, min(3, len(d)) + 1)
+            k = next((k for k in ks if last[0] < int(d[:k]) <= last[0] + 3), None)   # 앞 쪽 다음(3쪽 건너뜀까지)
+            if k is None:
+                k = next((k for k in ks if int(d[:k]) > last[0]), min(3, len(d)))      # 아니면 앞 쪽보다 큰 가장 짧은 수
+            last[0] = int(d[:k])
+            return d[k:]
+        text = re.sub(re.escape(code) + r"[ \t]*[-–][ \t]*(\d+)", cut, text)
+    return re.sub(r"[ \t]+\n", "\n", re.sub(r"\n{3,}", "\n\n", text))
 
 
 def _zip_name(i) -> str:

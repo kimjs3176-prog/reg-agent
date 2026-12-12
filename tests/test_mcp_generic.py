@@ -134,3 +134,17 @@ def test_amend_body_with_same_article_head_not_doubled(core):
     c = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, documents=False,
                                 changes=[{"article": "제3조", "body": "제3조(출장 대상자) 출장자는 이사장이 명한 임직원으로 한다. 다만, 파견자를 포함한다."}])
     assert "출장 대상자" in c["amendment_text"] and "제3조(출장 대상자) 제3조" not in c["amendment_text"]
+
+
+@needs_engine
+def test_amend_changes_follow_article_order(core):
+    """AI 가 준 순서(신설 제3조의2 → 삭제 제2조)가 아니라 조 번호 순으로 개정문·대비표를 만든다."""
+    chg = [{"article": "제3조의2", "type": "insert", "title": "출장 신고", "body": "출장자는 미리 신고한다."},
+           {"article": "제4조", "type": "delete"},
+           {"article": "제2조", "body": "① 일비는 1일 3만원으로 한다.\n② 제3조에 따른 출장자에게 지급한다."}]
+    r = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, changes=chg, documents=False)
+    assert not r.get("error"), r
+    t = r["amendment_text"]
+    assert t.index("제2조제1항") < t.index("제3조의2를") < t.index("제4조를 삭제")
+    heads = [row["amended"].split("(")[0].split(" ")[0] for row in r["comparison_table"]]
+    assert heads == ["제2조", "제3조의2", "제4조"], heads

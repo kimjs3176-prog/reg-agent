@@ -191,3 +191,21 @@ def test_js_parser_reads_spaced_delete_marks():
     js = fn + f"\nconst p=raParse({json.dumps(text, ensure_ascii=False)});console.log(JSON.stringify(p.articles.map(a=>[a.no,a.deleted])));"
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert json.loads(out.stdout) == [["9", False], ["10", True], ["11", True], ["12", False]], out.stderr
+
+
+def test_running_footer_with_class_code_is_dropped():
+    """‘인사0100 - 11’ 같은 분류 번호 쪽 꼬리말 — 줄째 오면 지우고(문장은 이어짐), 예전에 이어 붙은 글에서도 뗀다."""
+    import alio
+    raw = ("① 학력은 채용직무를 수행하는데 있어 반드시 필요하다고\n인사0700 - 3\n인정할 경우에 한하여 요구할 수 있다.\n"
+           "② 다음 각 호와 같다.\n인사0700 - 4\n1. 제1항의 사항\n제6조(기준) 근속년수 - 1년이상\n1100 - 2")
+    out = alio.pdf_reflow(raw)
+    assert "인사0700" not in out and "1. 제1항의 사항" in out and "근속년수 - 1년이상" in out and "1100 - 2" in out
+    glued = ("세부범위는 근무평정 시행시인사0300-2인사담당부서장이 정한다.\n다면평가자인사0300-4는 별표 10에 따라\n"
+             "인사0100 - 81. 제1항의 사항\n인사0100 - 1915.>\n위원중이사장이지명한1인인사0100 - 29\n"
+             "③ 연차휴가는 15일로 한다.\n경영1100 - 2\n④ 보상금을 지급하지 아니한다.\n100분의 50 - 3 이상")
+    fixed = alio.pdf_drop_running_foot(glued)
+    assert "시행시인사담당부서장이" in fixed and "다면평가자는" in fixed
+    assert "\n1. 제1항의 사항\n15.>\n" in fixed and "지명한1인\n" in fixed
+    assert "15일로 한다.\n④ 보상금" in fixed and "100분의 50 - 3 이상" in fixed
+    assert alio.pdf_drop_running_foot(fixed) == fixed
+    assert alio.pdf_drop_running_foot("지급액은 1100 - 2 원이다.") == "지급액은 1100 - 2 원이다."
