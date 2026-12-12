@@ -111,6 +111,7 @@
       const tt = c.title != null && String(c.title).trim() ? String(c.title) : (old ? old.title : '');      // 비우면 현행 제목
       changes.push({ type, no, title: tt, body: String(c.body).replace(/\r/g, '') });
     }
+    changes.sort((x, y) => raCmp(x.no, y.no));                            // 화면처럼 조 번호 순 — 개정문·대비표가 준 순서(제11조의2 → 제10조)를 따르지 않게
     const appx = [];
     for (const x of inp.appendix_changes || []) {
       const key = String(x.id || '').replace(/\s+/g, '');                  // “별표2”·“별표 2” 모두
