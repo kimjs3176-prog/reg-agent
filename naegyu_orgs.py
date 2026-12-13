@@ -581,13 +581,16 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
     no = re.sub(r"\D", "", str(f.get("fileNo") or ""))
     if not no:
         raise ValueError("이전 판 파일 번호가 올바르지 않습니다.")
-    path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}.txt")
+    # 이전 PDF 글은 재결합 과정에서 쪽 번호와 이어진 날짜 숫자가 이미 사라졌을 수 있다.
+    # 예전 판을 실제 비교할 때만 새 변환본을 한 번 만들고, 기존 자료·다른 형식의 캐시는 건드리지 않는다.
+    pdf_version = "-pdf2" if str(f.get("fileName") or "").lower().endswith(".pdf") else ""
+    path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}{pdf_version}.txt")
     try:
         with open(path, encoding="utf-8") as fh:
             return fh.read()
     except OSError:
         pass
-    kk = f"prev:{no}"
+    kk = f"prev:{no}{pdf_version}"
     got = _kv_get(N, oid, [kk]).get(kk) if N is not None else None
     if isinstance(got, dict) and isinstance(got.get("text"), str):
         text = got["text"]
@@ -642,9 +645,24 @@ def compare(N, oid: str, name: str, i) -> tuple:
         return {"error": "현행본 본문을 읽지 못해 비교할 수 없습니다."}, 404
     old = prev_text(N, oid, m, vers[i], deadline)
     A = _alio()
+    warning = A.src_warn(old) or A.src_warn(new)
+    if str(m.get("orig_ext") or "").lower() == ".pdf" and A.pdf_has_joined_running_head(new, title):
+        # 기존 준비본에 실제로 쪽머리 흔적이 있을 때만, 이미 보관 중인 원본에서 읽는다.
+        # 비교 요청이 기관 자료를 다시 쓰거나 현행 PDF를 ALIO에서 추가 다운로드하지 않는다.
+        try:
+            with open(os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "original.pdf"), "rb") as fh:
+                raw = fh.read(MAX_ORIG + 1)
+            if not raw or len(raw) > MAX_ORIG:
+                raise ValueError("비교용 원본을 읽지 못했습니다.")
+            new = _file_conv(N, title, f"{title}.pdf", raw, {}).get("text") or ""
+            if A.pdf_has_joined_running_head(new, title):
+                raise ValueError("쪽머리가 본문에 남아 있습니다.")
+            warning = A.src_warn(old) or A.src_warn(new)
+        except (OSError, ValueError, A.AlioError):
+            warning = "현행 PDF의 쪽머리가 본문에 섞여 안전하게 비교할 수 없습니다. ALIO 원문을 대조하세요."
     out = [{"i": k, "revision": A.version_label(v.get("fileName", "")) or f"{k + 1}번째 이전 판", "replaced_at": ""}
            for k, v in enumerate(vers)]
-    return {"success": True, "title": title, "versions": out, "source": "ALIO",
+    return {"success": True, "title": title, "versions": out, "source": "ALIO", "warning": warning,
             "old": {"i": i, "revision": out[i]["revision"], "replaced_at": "", "text": old},
             "new": {"revision": m.get("revision", ""), "text": new}}, 200
 

@@ -143,3 +143,25 @@ test('실제 데이터: 내용이 같은 판끼리는 0행이다(보직관리기
   );
   assert.equal(rows.length, 0);
 });
+
+test('ALIO 여비규정: 별표의 조문 인용은 부칙 신설에 따라 삭제·신설되지 않는다', () => {
+  // 한국농어촌공사 239323 → 240312의 구조; 부칙 내 별표 개정 지시문은 그대로 유지.
+  const body = '제13조의2(당일출장여비의 특례)\n실제 조문이다.\n부 칙\n[별표 5] 지급기준 중 금액 A를 B로 한다.';
+  const table = '[별표 5_\n당일출장여비 지급기준]\n제13조의2\n에\n따른\n파견근무\n400,000원';
+  const oldT = body + '\n' + table;
+  const newT = body + '\n부 칙\n이 규정은 2026년 8월 20일부터 시행한다.\n' + table;
+  assert.equal(split(oldT, true).filter(x => x.key.endsWith('제13조의2')).length, 1);
+  assert.match(split(oldT, true).find(x => x.label === '별표 5').text, /제13조의2/);
+  assert.match(split(oldT, true).find(x => x.label === '부칙').text, /금액 A를 B/);
+  const rows = cmp(oldT, newT, true);
+  assert.deepEqual(plain(rows.map(r => r.st + ':' + r.label)), ['add:부칙']);
+  const changed = cmp(oldT, newT.replace('400,000', '410,000'), true);
+  assert.deepEqual(plain(changed.map(r => r.st + ':' + r.label)), ['add:부칙', 'chg:별표 5']);
+});
+
+test('ALIO 조문 없는 판 또는 판독 경고는 동일·전부 신설로 표시하지 않는다', () => {
+  const old = {text: '제1조(목적) 실제 조문 본문을 확인했다.'};
+  assert.match(ctx._alioCompareWarning({old, new: {text: '[별표 3]\n읽힌 일부 표'}}), /원문을 대조/);
+  assert.equal(ctx._alioCompareWarning({old, new: old, warning: '원문 확인'}), '원문 확인');
+  assert.equal(ctx._alioCompareWarning({old, new: old}), '');
+});
