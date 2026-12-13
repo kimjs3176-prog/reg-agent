@@ -12735,16 +12735,25 @@ function closeDiff(){ document.getElementById('diffPanel').classList.remove('sho
 // ── 내규 이전 판과 비교(신구 대비) ──
 // 본문을 조문 단위로 나눈다: {key, label, text}. 부칙은 '부칙 n' 아래 조문으로 따로 센다.
 // 장·절 제목 줄과 머리(제목·연혁표)는 비교에서 뺀다(형식 차이로 생기는 잡음).
-function _regSplitArticles(t){
+function _regSplitArticles(t, separateAppendices=false){
   // 부칙은 머리(‘부 칙 <2022. 12. 15.>’)로 짝짓는다 — 판마다 부칙 개수가 달라도 같은 부칙끼리 견준다
-  const out=[], seen={}; let cur=null, sup='', supLbl='';
+  const out=[], seen={}; let cur=null, sup='', supLbl='', annex=false;
   String(t||'').split(/\n/).forEach(raw=>{
     const ln=raw.trim(); if(!ln) return;
+    // [별표 5_ 같이 제목이 다음 줄에 이어져도 표 안의 독립된 '제13조의2'는 조문이 아니다.
+    const att=separateAppendices && ln.length<=400 && ln.match(/^[\[［〔【<＜]\s*(별\s*[표지])\s*(?:제\s*)?(\d+(?:\s*의\s*\d+|-\d+)?)?\s*(?:_[^\]］〕】>＞]*|(?:호\s*서식)?(?:_[^\]］〕】>＞]*)?[\]］〕】>＞]\s*(?:삭제\s*)?(?:[〈<＜][^〉>＞]*[〉>＞]\s*)*)$/);
+    if(att){
+      const base=att[1].replace(/\s/g,'')+(att[2]?' '+att[2].replace(/\s+/g,''):'');
+      const k='annex:'+base; seen[k]=(seen[k]||0)+1;
+      cur={key:k+'#'+seen[k], label:base, text:ln}; out.push(cur); annex=true; return;
+    }
     if(/^부\s*칙(\s|<|\(|$)/.test(ln)){
+      annex=false;
       supLbl=ln.replace(/\s+/g,' ').replace(/^부 칙/,'부칙').slice(0,40);
       const k=supLbl.replace(/\s+/g,''); seen[k]=(seen[k]||0)+1; sup=k+'#'+seen[k];
       cur={key:sup, label:supLbl, text:''}; out.push(cur); return;
     }
+    if(annex){ cur.text+='\n'+ln; return; }
     if(/^제\s*\d+\s*(장|절|관)(\s|$)/.test(ln)) return;
     // 조문 머리만 — ‘제18조제4호를 다음과 같이…’ 같은 개정 지시문은 조문이 아니다.
     // 지시문은 ‘제1조 중 …’, ‘제36조 다음에 …’처럼 조 뒤에 공백+지시어가 오므로,
@@ -12760,8 +12769,8 @@ function _regSplitArticles(t){
 }
 function _regCmpNorm(s){ return String(s||'').replace(/[\s|]+/g,''); }
 // 조문 단위 신구 대비 — 바뀐·새로 생긴·없어진 조문만. [{st:'chg'|'add'|'del', label, old, new}]
-function _regCompareArticles(oldT, newT){
-  const A=_regSplitArticles(oldT), B=_regSplitArticles(newT);
+function _regCompareArticles(oldT, newT, separateAppendices=false){
+  const A=_regSplitArticles(oldT, separateAppendices), B=_regSplitArticles(newT, separateAppendices);
   // 같은 키가 두 번 나오는 문서가 있다(부칙 머리보다 앞에 나온 시행일, 부칙 안 지시문).
   // 키만으로 Map을 만들면 뒤것이 앞것을 덮어 진짜 조문이 사라지므로, 키별로 발생 순서대로 짝짓는다.
   const byKey=list=>{ const m=new Map(); list.forEach(x=>{ if(!m.has(x.key)) m.set(x.key,[]); m.get(x.key).push(x); }); return m; };
@@ -12781,6 +12790,13 @@ function _regCompareArticles(oldT, newT){
   });
   return rows;
 }
+function _alioCompareWarning(d){
+  if(d.warning) return d.warning;
+  // 어느 한쪽에서 본문 조문을 한 건도 읽지 못하면 빈 차이나 전부 신설·삭제로 단정하지 않는다.
+  if([d.old,d.new].some(v=>!_regSplitArticles(v?.text,true).some(x=>/^제\d+조/.test(x.key))))
+    return '한 판에서 조문 본문을 자동으로 확인하지 못했습니다. ALIO 원문을 대조하세요.';
+  return '';
+}
 async function openRegCompare(name, i){
   const id='regCmpModal', T=`이전 판과 비교 — ${escHtml(name)}`;
   _wpModal(id, T, '<p class="rc-note">이전 판 본문을 불러오는 중…</p>', true);
@@ -12792,13 +12808,15 @@ async function openRegCompare(name, i){
       const r2=await fetch(`/api/org/compare?${qs}`); d=await r2.json(); } }
   catch(e){ d={error:'이전 판을 불러오지 못했습니다.'}; }
   if(!d || d.error || !d.old){ _wpModal(id, T, `<p class="rc-note">${escHtml((d&&d.error)||'이전 판 본문이 없습니다.')}</p>`, true); return; }
-  const rows=_regCompareArticles(d.old.text, d.new.text);
+  const alio=d.source==='ALIO', check=alio?_alioCompareWarning(d):'';
+  const rows=check?[]:_regCompareArticles(d.old.text, d.new.text, alio);
   const sel=(d.versions||[]).length>1
     ? `<label class="rc-pick">비교할 이전 판 <select onchange="openRegCompare(${escAttr(JSON.stringify(name))}, this.value)">${d.versions.map(v=>`<option value="${v.i}"${v.i===d.old.i?' selected':''}>${escHtml(v.revision)}</option>`).join('')}</select></label>` : '';
   const stLbl={chg:'바뀜', add:'신설', del:'삭제'};
+  const scope=alio?'조문·부속서':'조문';
   const n={chg:0,add:0,del:0}; rows.forEach(r=>n[r.st]++);
   const head=`<div class="rc-head"><div><span class="rc-chip">이전</span> ${escHtml(d.old.revision||'')} <span class="rc-arrow">→</span> <span class="rc-chip rc-now">현행</span> ${escHtml(d.new.revision||'')}</div>${sel}</div>`+
-    `<p class="rc-note">${rows.length?`조문 ${rows.length}곳이 다릅니다 — 바뀜 ${n.chg} · 신설 ${n.add} · 삭제 ${n.del}. 띄어쓰기·줄바꿈만 다른 곳과 장·절 제목, 머리의 연혁표는 빼고 보여 줍니다.`:'조문 본문은 같습니다(띄어쓰기·줄바꿈·연혁표만 다를 수 있습니다).'}</p>`;
+    `<p class="rc-note">${check?escHtml(check):rows.length?`${scope} ${rows.length}곳이 다릅니다 — 바뀜 ${n.chg} · 신설 ${n.add} · 삭제 ${n.del}. 띄어쓰기·줄바꿈만 다른 곳과 장·절 제목, 머리의 연혁표는 빼고 보여 줍니다.`:alio?'자동으로 읽은 조문·부속서에서 차이를 찾지 못했습니다. 표나 깨진 글자는 ALIO 원문에서 함께 확인하세요.':'조문 본문은 같습니다(띄어쓰기·줄바꿈·연혁표만 다를 수 있습니다).'}</p>`;
   const body=rows.map(r=>`<section class="rc-row rc-${r.st}"><div class="rc-lbl"><span class="rc-st">${stLbl[r.st]}</span> ${escHtml(r.label)}</div>`+
     `<div class="rc-cols"><div class="rc-col"><div class="rc-ch">이전</div><div class="rc-txt">${r.old?renderDiff(r.old, r.new, 'old'):'<span class="rc-none">(없음)</span>'}</div></div>`+
     `<div class="rc-col"><div class="rc-ch">현행</div><div class="rc-txt">${r.new?renderDiff(r.old, r.new, 'new'):'<span class="rc-none">(삭제)</span>'}</div></div></div></section>`).join('');

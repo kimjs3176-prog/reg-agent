@@ -209,3 +209,26 @@ def test_running_footer_with_class_code_is_dropped():
     assert "15일로 한다.\n④ 보상금" in fixed and "100분의 50 - 3 이상" in fixed
     assert alio.pdf_drop_running_foot(fixed) == fixed
     assert alio.pdf_drop_running_foot("지급액은 1100 - 2 원이다.") == "지급액은 1100 - 2 원이다."
+
+
+def test_kra_split_running_head_preserves_month_and_body_numbers():
+    """한국마사회 임원보수규정(알리오 230428) — 쪽머리 뒤 '10월'을 잃지 않는다."""
+    raw = """임원보수규정
+605-1
+제1조(목적) 본문이다.
+부칙
+이 규정은 2001년9월 7일부터 시행하되, 2001년
+임원보수규정
+605-5
+10월 1일부터 적용한다.
+제2조(코드) 본문의 분류코드 605-12를 남겨 둔다.
+"""
+    cleaned = _clean(raw)
+    assert "2001년10월 1일부터 적용한다." in cleaned
+    assert "605-5" not in cleaned
+    assert "605-12" in cleaned
+    assert not alio.pdf_has_joined_running_head(cleaned, "605. 임원보수규정")
+    assert alio.pdf_has_joined_running_head(
+        "임원보수규정605-4본문.\n2001년임원보수규정605-510월", "605. 임원보수규정"
+    )
+    assert "605-5" in _clean(raw.replace("605-1", "606-1"))

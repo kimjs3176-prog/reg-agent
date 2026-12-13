@@ -117,3 +117,45 @@ def test_version_label_and_older_files():
 def test_page_calls_org_compare():
     s = (ROOT / "index.html").read_text(encoding="utf-8")
     assert "if(d && d.alio){" in s and "fetch(`/api/org/compare?${qs}`)" in s
+
+
+def test_compare_pdf_updates_only_selected_old_version_and_never_overwrites_current(ng, monkeypatch, tmp_path):  # noqa: F811
+    import alio
+    import naegyu_orgs as o
+
+    monkeypatch.setattr(o, "ORG_ROOT", str(tmp_path))
+    base = pathlib.Path(o.org_dir(OID))
+    folder = base / "regulations" / "kara"
+    (folder / "prev").mkdir(parents=True)
+    text = "제1조(목적) 본문임원보수규정605-4이다. 2001년임원보수규정605-510월 1일"
+    sample = "제1조(목적) 본문이다. 2001년10월 1일부터 적용한다."
+    (folder / "text.txt").write_text(text, encoding="utf-8")
+    (folder / "prev" / "alio-230428.txt").write_text("오래된 숫자 손실 본문", encoding="utf-8")
+
+    o._write_json(str(base / "manifest.json"), [
+        {"title": "임원보수규정", "slug": "kara", "orig_ext": ".pdf",
+         "alio_prev": [{"fileNo": "230428", "fileName": "임원보수규정(2026.2.1.).pdf"}]}
+    ])
+
+    gets = []
+
+    def download(method, path, **kwargs):
+        assert method == "GET" and path.endswith("fileNo=230428")
+        gets.append(path)
+        return None, b"old-attachment"
+
+    monkeypatch.setattr(alio, "_request", download)
+    monkeypatch.setattr(o, "_file_conv", lambda N, title, fname, raw, meta: {"text": sample})
+    # 원본을 보관하지 않은 경우 현행 판을 다시 다운로드하지 않고 끊긴 숫자를 추정하지 않는다.
+    result, status = o.compare(None, OID, "임원보수규정", 0)
+    assert status == 200 and "ALIO 원문을 대조" in result["warning"]
+    assert result["old"]["text"] == sample
+    assert len(gets) == 1
+
+    (folder / "original.pdf").write_bytes(b"existing-public-original")
+    result, status = o.compare(None, OID, "임원보수규정", 0)
+    assert status == 200 and result["warning"] == ""
+    assert result["new"]["text"] == result["old"]["text"] == sample
+    assert len(gets) == 1
+    assert (folder / "text.txt").read_text(encoding="utf-8") == text
+    assert (folder / "prev" / "alio-230428.txt").read_text(encoding="utf-8") == "오래된 숫자 손실 본문"
