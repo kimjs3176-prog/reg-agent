@@ -29,7 +29,8 @@ def test_failed_pointer_preserves_old_object(monkeypatch):
     assert not ng.pack_save(Mock(), "A123", prev={"r2": "ng/A123/old"})
     r2.delete.assert_not_called()
 
-def test_r2_gc_reports_only(monkeypatch):
+def test_r2_gc_deletes_nothing_without_kv_orgs(monkeypatch):
+    """KV 에 기관 키가 하나도 없으면(장애·초기화 의심) R2 는 세기만 한다."""
     r2 = Mock()
     r2.listing.return_value = [("ng/A123/old", 100, 1)]
     result = ng._r2_gc(Mock(), r2, [])

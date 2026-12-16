@@ -71,13 +71,74 @@ def test_without_r2_settings_uses_kv(env, monkeypatch):
     assert "r2" not in meta and not objs
 
 
-def test_r2_gc_reports_candidates_without_deleting(env):
-    N, O, store, objs = env
+def _gc_setup(O, N, objs):
     live = O._kv_put_parts(N, "C0185", "pack:aaaaaaaaaaaa", b"live", O.PACK_MAX_PARTS)
     O._kv_put(N, "C0185", O.PACK_KEY, {**live, "v": O.PACK_V, "base": "pack:aaaaaaaaaaaa"})
-    objs["ng/C0185/pack-bbbbbbbbbbbb-old.gz"] = (b"old", time.time() - 3 * 3600)     # 예전 판
-    objs["ng/C0999/pack-cccccccccccc-gone.gz"] = (b"gone", time.time() - 3 * 3600)   # KV 에서 사라진 기관
+    objs[live["r2"]] = (b"live", time.time() - 30 * 86400)                            # 오래됐어도 목차가 가리키면 남김
+    objs["ng/C0185/pack-bbbbbbbbbbbb-old.gz"] = (b"old", time.time() - 2 * 86400)     # 예전 판
+    objs["ng/C0999/pack-cccccccccccc-gone.gz"] = (b"gone", time.time() - 5 * 86400)   # KV 에서 사라진 기관
+    objs["ng/C0185/pack-dddddddddddd-hour.gz"] = (b"3h", time.time() - 3 * 3600)      # 하루 안 됨 → 후보지만 남김
     objs["ng/C0185/derived-new.gz"] = (b"new", time.time())                          # 막 올림(목차 쓰기 전)
+    return live
+
+
+def test_r2_gc_deletes_only_old_unreferenced_objects(env, monkeypatch):
+    N, O, store, objs = env
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    live = _gc_setup(O, N, objs)
     r = O.kv_gc(N)
-    assert r["r2"]["deleted"] == 0 and r["r2"]["candidates"] == 2
-    assert len(objs) == 4 and live["r2"] in objs
+    assert r["r2"]["candidates"] == 3 and r["r2"]["deleted"] == 2
+    assert set(objs) == {live["r2"], "ng/C0185/pack-dddddddddddd-hour.gz", "ng/C0185/derived-new.gz"}
+
+
+@pytest.mark.parametrize("env_name,val", [("NAEGYU_R2_GC", "0"), ("VERCEL_ENV", "preview")])
+def test_r2_gc_only_counts_when_disabled_or_preview(env, monkeypatch, env_name, val):
+    N, O, store, objs = env
+    monkeypatch.setenv(env_name, val)
+    _gc_setup(O, N, objs)
+    r = O.kv_gc(N)
+    assert r["r2"]["deleted"] == 0 and r["r2"]["candidates"] == 3 and r["r2"]["skipped"]
+    assert len(objs) == 5
+
+
+def test_r2_gc_keeps_everything_when_index_read_fails(env, monkeypatch):
+    N, O, store, objs = env
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    _gc_setup(O, N, objs)
+    real = N._redis
+
+    def flaky(cmds):
+        if any(c[0] == "GET" for c in cmds):
+            raise RuntimeError("timeout")
+        return real(cmds)
+    monkeypatch.setattr(N, "_redis", flaky)
+    r = O.kv_gc(N)
+    assert r["r2"]["deleted"] == 0 and "목차" in r["r2"]["skipped"]
+    assert len(objs) == 5
+
+
+def test_r2_gc_keeps_everything_when_kv_is_empty(env, monkeypatch):
+    N, O, store, objs = env
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    objs["ng/C0185/pack-old.gz"] = (b"old", time.time() - 9 * 86400)
+    r = O._r2_gc(N, __import__("r2_store"), [])
+    assert r["deleted"] == 0 and r["skipped"] and objs
+
+
+def test_r2_gc_rechecks_index_before_deleting(env, monkeypatch):
+    """목록을 만든 뒤 지우기 전에 그 객체를 다시 가리키게 됐으면 남긴다."""
+    N, O, store, objs = env
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    _gc_setup(O, N, objs)
+    real = O._r2_refs_strict
+    calls = []
+
+    def refs(n, oids):
+        calls.append(list(oids))
+        got = real(n, oids)
+        if len(calls) > 1 and "C0185" in got:
+            got["C0185"].add("ng/C0185/pack-bbbbbbbbbbbb-old.gz")
+        return got
+    monkeypatch.setattr(O, "_r2_refs_strict", refs)
+    O.kv_gc(N)
+    assert "ng/C0185/pack-bbbbbbbbbbbb-old.gz" in objs and "ng/C0999/pack-cccccccccccc-gone.gz" not in objs
