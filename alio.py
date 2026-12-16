@@ -622,7 +622,7 @@ _SC_ART3 = re.compile(r"^제(\d+)조(?:의(\d+))? ([^()\s]+(?: [^()\s]+)*?)\s*\(
 _SC_CH = re.compile(r"^제 장 (.+?)\s*(\d+)$")
 
 
-_SC_MID_ART = re.compile(r"[ \t]*(제 조(?:의)? [^()\n「」｢｣]{1,25}?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*(?:[·ㆍ][^()\n]{1,15})?\s*\))")
+_SC_MID_ART = re.compile(r"(?<![ \t])[ \t]*(제 조(?:의)? [^()\n「」｢｣]{1,25}?\d+(?:\s+\d+)?\s*\(\s*[·ㆍ,]?\s*(?:[·ㆍ][^()\n]{1,15})?\s*\))")
 _SC_MID_CH = re.compile(r"(?<=\S)[ \t]*(?=제 장 \S[^\n]{0,30}?\d+(?:\n|제 조))")
 
 
@@ -690,7 +690,7 @@ def pdf_drop_toc(text: str) -> str:
     """PDF 공시본 맨 앞의 목차를 뗀다 — '제1조 목적제2조 여비의종류 …', '제9조 삭제', '제2장 국내여비', '부칙'.
     본문 첫 조문(줄 머리 '제1조(')보다 앞에 괄호 없는 조 머리 줄이 둘 이상일 때만 목차로 본다.
     목차를 남기면 변환기가 목차 줄을 조문으로, 목차 끝의 '부칙'을 부칙 머리로 잡아 본문 전체가 부칙이 된다."""
-    m = re.search(r"(?m)^[ \t]*제\s*1\s*조\s*[(（]", text or "")
+    m = re.search(r"(?m)^[ \t]*제\s*1\s*조\s*[(（【〔\[]", text or "")   # 본문 제1조 — '제1조【목적】'도(부칙 '제1조(시행일)'을 본문 첫 조로 잡지 않게)
     if not m:
         return text
     head = text[:m.start()].split("\n")
@@ -706,6 +706,11 @@ _TOC_LINE = re.compile(r"^\s*(?:$|제\s*\d+\s*[장절관편](?:\s*의\s*\d+)?(?:
 _TOC_ART_ONLY = re.compile(r"^\s*제\s*\d+\s*조")
 
 
+def _toc_art_no(ln: str) -> str:
+    m = re.match(r"^\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?", ln or "")
+    return f"{m.group(1)}-{m.group(2) or ''}" if m else ""
+
+
 def drop_toc_block(text: str) -> str:
     """맨 앞 '목 차' 아래 조 머리만 늘어선 목차('제1조(목적)', '제1장 총칙', '부칙', '주무부서 : …', '☞목록으로')를 뗀다.
     한/글 공시본(운영: 우체국시설관리단 「여비지급 세칙」)은 목차 조 머리를 조문으로 잡아 화면이 목차만 보인다.
@@ -716,10 +721,18 @@ def drop_toc_block(text: str) -> str:
             break
     else:
         return text
-    j, arts = i + 1, 0
+    j, arts, seen, rep = i + 1, 0, set(), False
     while j < len(lines) and _TOC_LINE.match(lines[j]):
-        arts += bool(_TOC_ART_ONLY.match(lines[j]))
+        no = _toc_art_no(lines[j])
+        if no and no in seen:                            # 같은 조 번호가 다시 나오면 본문이 시작된 것
+            rep = True
+            break
+        if no:
+            seen.add(no)
+        arts += bool(no)
         j += 1
+    if not rep and j < len(lines) and j > i + 1 and lines[j].strip() and _TOC_ART_ONLY.match(lines[j - 1]):
+        j -= 1                                           # 다음 줄에 본문 글이 이어지는 조 머리 — 본문 첫 조다
     while j > i + 1 and re.match(r"^\s*(?:$|제\s*\d+\s*[장절관편])", lines[j - 1]):   # 본문 첫 장 머리는 남긴다
         j -= 1
     if arts < 3:
@@ -733,7 +746,7 @@ def html_drop_toc(html: str) -> str:
     if not m:
         return html
     blk = re.compile(r"(?:<p class=\"blank\"></p>|<h[234][^>]*>([^<]*)</h[234]>|<p>([^<]*)</p>)\s*")
-    j, arts, last_chap = m.end(), 0, None
+    j, arts, last_chap, seen, last_art = m.end(), 0, None, set(), None
     while True:
         b = blk.match(html, j)
         if not b:
@@ -741,8 +754,16 @@ def html_drop_toc(html: str) -> str:
         inner = b.group(1) if b.group(1) is not None else (b.group(2) or "")
         inner = re.sub(r"&[a-z]+;|&#\d+;", " ", inner)
         if not _TOC_LINE.match(inner):
+            if last_art is not None and inner.strip():   # 다음 줄에 본문 글이 이어지는 조 머리 — 본문 첫 조다
+                j = last_art
             break
-        arts += bool(_TOC_ART_ONLY.match(inner))
+        no = _toc_art_no(inner)
+        if no and no in seen:                            # 같은 조 번호가 다시 나오면 본문이 시작된 것
+            break
+        if no:
+            seen.add(no)
+        last_art = j if no else None
+        arts += bool(no)
         if re.match(r"^\s*제\s*\d+\s*[장절관편]", inner):
             last_chap = last_chap if last_chap is not None else j
         else:
@@ -809,10 +830,13 @@ def pdf_drop_running_heads(text: str, title: str) -> str:
         return text
     num, name = m.group(1), re.sub(r"\s+", "", m.group(2))
     t = re.sub(r"[ \t]*".join(map(re.escape, name)) + r"[ \t]*" + num + r"[ \t]*-[ \t]*\d{1,3}(?!\d)", "", text)
+    if len(num) < 3:                                     # '10. 인사규정' — '별표 10-1'·'제10-2호'를 지우지 않게 줄 하나를 다 차지한 쪽번호만
+        return re.sub(r"(?m)^[ \t]*" + num + r"[ \t]*-[ \t]*\d{1,3}[ \t]*$\n?", "", t)
     return re.sub(r"(?<![\d\-.])" + num + r"-\d{1,3}(?![\d\-])", "", t)
 
 
-_FOOT_ANY = re.compile(r"([가-힣]{1,8})(\d{4})[ \t]*[-–][ \t]*(?=\d)")
+# '제2023-15호'(개정 번호)는 꼬리말이 아니다 — 앞이 '제'거나 뒤가 '…호'면 빼고 본다
+_FOOT_ANY = re.compile(r"([가-힣]{1,8})(?<!제)(\d{4})[ \t]*[-–][ \t]*(?=\d)(?!\d{1,4}\s*호)")
 
 
 def pdf_drop_running_foot(text: str) -> str:
@@ -898,6 +922,8 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
         raise
     except (ValueError, zipfile.BadZipFile) as e:
         raise AlioError("PARSE", str(e) or "파일을 읽지 못했습니다.")
+    except (MemoryError, RecursionError):        # 큰 파일을 동시에 바꾸다 메모리가 모자란 것 — 다음에 다시 받는다(영구 실패로 두지 않음)
+        raise AlioError("BUSY", "규정 파일을 바꾸는 중 메모리가 모자랐습니다. 잠시 뒤 이어서 받습니다.")
     except Exception:                            # XML 파싱 오류 등 손상 파일
         raise AlioError("PARSE", "규정 파일이 손상되었거나 읽을 수 없는 형식입니다.")
     raise AlioError("PARSE", f"읽을 수 없는 형식입니다: {k or '알 수 없음'}")

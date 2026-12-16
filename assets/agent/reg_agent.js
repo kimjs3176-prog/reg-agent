@@ -270,7 +270,10 @@ function raRing(v, max, tone, center, sub){
     `<circle cx="42" cy="42" r="${r}" class="ra-ring-fg t-${tone}" stroke-dasharray="${(c*p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 42 42)"/>`+
     `<text x="42" y="${sub?44:48}" text-anchor="middle" class="ra-ring-v">${center}</text>${sub?`<text x="42" y="60" text-anchor="middle" class="ra-ring-s">${_e(sub)}</text>`:''}</svg>`;
 }
-async function raCatalog(){ if(_raCatalog) return _raCatalog; const d=await raGet('/api/regagent/catalog'); _raCatalog=(d&&d.regs)||[]; return _raCatalog; }
+// 받지 못했으면(기관 준비 중 409·서버 오류·연결 끊김) 빈 목록을 캐시하지 않는다 — 다음 호출이 다시 받는다. 동시 호출은 한 요청을 함께 기다린다
+async function raCatalog(){ if(_raCatalog) return _raCatalog;
+  if(!raCatalog._p) raCatalog._p=raGet('/api/regagent/catalog').then(d=>{ if(d&&d.success!==false&&Array.isArray(d.regs)) _raCatalog=d.regs; return d; }).finally(()=>{ raCatalog._p=null; });
+  const d=await raCatalog._p; return _raCatalog||((d&&d.regs)||[]); }
 // 다른 탭(내규 등록)에서 돌아오면 목록이 바뀌었는지 조용히 확인하고, 바뀌었으면 목록·관계·조문 캐시를 새로 받는다
 if(typeof document!=='undefined'&&document.addEventListener) document.addEventListener('visibilitychange',async()=>{
   if(document.visibilityState!=='visible'||!_raCatalog||raCatalog._chk) return; raCatalog._chk=1;
@@ -280,7 +283,9 @@ if(typeof document!=='undefined'&&document.addEventListener) document.addEventLi
       if(RA.tab==='regs') raRerender('regs'); _toast(`${RA_ORG.reg_word} 목록이 바뀌어 새로 불러왔습니다.`); }
   } finally{ raCatalog._chk=0; }
 });
-function raRegUrl(slug){ return '/regulations/'+encodeURIComponent(slug)+'/index.html'; }
+// 고른 기관이면 그 기관 원문 주소로 — 쿠키(다른 탭에서 바뀜)에 기대지 않게
+function raOrgId(){ try{ const o=typeof window!=='undefined'&&window.__ORG__; return o&&o.mode==='org'&&o.id?String(o.id):''; }catch(e){ return ''; } }
+function raRegUrl(slug){ const o=raOrgId(); return (o?'/org-regs/'+encodeURIComponent(o)+'/':'/regulations/')+encodeURIComponent(slug)+'/index.html'; }
 
 // 조문 객체 ↔ 텍스트
 function raArtText(a){
@@ -513,7 +518,9 @@ function raRestore(){
       const st=d&&d.app==='koat-regagent'&&d.state;
       const ok=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
       if(!ok(st)||!ok(st.enact)||!ok(st.amend)){ _toast('이 도구의 백업 파일이 아니거나 손상된 백업입니다.'); return; }
-      if(!confirm(`${d.saved?String(d.saved).slice(0,10)+'에 ':''}백업한 작업으로 지금 작업 내용을 바꿀까요?`)) return;
+      const cur=(RA_ORG||{}).org_name||'', other=d.org&&cur&&String(d.org)!==cur;   // 다른 기관에서 만든 백업 — 내규 이름·조문이 이 기관과 다르다
+      if(!confirm((other?`이 백업은 「${String(d.org)}」에서 만든 작업입니다. 지금 기관(${cur})의 내규와 맞지 않을 수 있습니다.\n`:'')+
+        `${d.saved?String(d.saved).slice(0,10)+'에 ':''}백업한 작업으로 지금 작업 내용을 바꿀까요?`)) return;
       try{ localStorage.setItem(RA_KEY, JSON.stringify(_raNormalize(st))); }catch(e){ _toast('브라우저 저장 공간이 부족합니다.'); return; }
       location.reload(); };
     rd.readAsText(f); };
@@ -3364,9 +3371,11 @@ function raHelpOpen(sec){
     `<button class="svc-btn sm ghost" onclick="raBackup()" title="제정·개정·절차 작업 내용을 파일로 저장(이 브라우저에만 저장되어 있음)">작업 백업</button><button class="svc-btn sm ghost" onclick="raRestore()">복원</button></div>`+
     (raRules()?`<p class="ra-hint">절차·심의기준의 근거: 「${_e(raRules())}」</p>`:'')+`</div>`;
   bg.classList.add('show'); document.addEventListener('keydown',raHelpKey);
+  if(typeof _modalFocusIn==='function') _modalFocusIn('raHelpBg');   // Tab 이 뒤 화면으로 새지 않게, 닫으면 원래 자리로
   setTimeout(()=>{ const t=document.getElementById(sec==='terms'?'raHelpTerms':'raHelpT'); if(t){ t.focus(); if(sec==='terms') t.scrollIntoView({block:'start'}); } },30);
 }
-function raHelpClose(){ const bg=document.getElementById('raHelpBg'); if(bg) bg.classList.remove('show'); document.removeEventListener('keydown',raHelpKey); }
+function raHelpClose(){ const bg=document.getElementById('raHelpBg'); if(bg) bg.classList.remove('show'); document.removeEventListener('keydown',raHelpKey);
+  if(typeof _modalFocusOut==='function') _modalFocusOut('raHelpBg'); }
 function raHelpKey(e){ if(e.key==='Escape') raHelpClose(); }
 // 둘러보기: 화면의 주요 부분을 차례로 밝혀 짚는다(없는 부분은 건너뜀). ←·→·Esc
 const RA_TOUR=[
@@ -4355,7 +4364,7 @@ function raTermsView(){
   const st=d.stats||{};
   const fb=(k,l,n)=>`<button class="ra-chip btn${T.f===k?' on':''}" aria-pressed="${T.f===k}" onclick="raTermsSet('f','${k}')">${l}${n!=null?` <b>${n}</b>`:''}</button>`;
   const bar=`<div class="ra-regs-bar"><input class="ra-in" id="raTermsQ" type="search" aria-label="용어 찾기" placeholder="용어·동의어로 찾기 (예: 임직원, 보수, 출장비)" value="${_e(T.q)}" oninput="raTermsQ(this.value)">`+
-    `<a class="svc-btn ghost sm" href="/api/regagent/ontology" download="reg_glossary.jsonld" title="SKOS 개념(JSON-LD)으로 내보내기">${raIc('doc')}내보내기(JSON-LD)</a></div>`+
+    `<a class="svc-btn ghost sm" href="/api/regagent/ontology${raOrgId()?'?org='+encodeURIComponent(raOrgId()):''}" download="reg_glossary.jsonld" title="SKOS 개념(JSON-LD)으로 내보내기">${raIc('doc')}내보내기(JSON-LD)</a></div>`+
     `<div class="ra-regs-cats">${fb('all','전체',st.terms)}${fb('conflict','정의 불일치',st.conflict)}${fb('def','정의 조문')}${fb('abbr','약칭만')}</div>`;
   const list=raArr(d.items).length?`<div class="ra-meta" aria-live="polite">${d.count}개${d.count>raArr(d.items).length?` 중 ${d.items.length}개 표시`:''}</div><ul class="ra-terms">`+d.items.map(x=>{ const open=T.open===x.term;
     return `<li class="${open?'on':''}"><div class="ra-terms-r"><button class="ra-link ra-terms-t" aria-expanded="${open}" onclick="raTermsOpen('${_a(x.term)}')"><b>${_e(x.term)}</b></button>`+

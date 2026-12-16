@@ -190,9 +190,11 @@ def _run_quickjs(inp: dict, fetch=local_fetch, deadline=None, script=None, timeo
         ticks = 0
         while True:
             n = 0
+            # JS 계산 한 번의 제한을 남은 시간보다 길게 두지 않는다(함수 제한 60초를 넘지 않게)
+            ctx.set_time_limit(max(1, min(EVAL_LIMIT, int(deadline - time.monotonic()) + 1)))
             while ctx.execute_pending_job():
                 n += 1
-                if n % 2000 == 0 and time.monotonic() > deadline:
+                if n % 200 == 0 and time.monotonic() > deadline:
                     raise TimeoutError
             out = ctx.eval("__out")
             if out is not None:

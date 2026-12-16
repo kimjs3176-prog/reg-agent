@@ -245,7 +245,8 @@ def evict(keep: str = "") -> list:
     except OSError:
         return []
     now = time.time()
-    ids.sort(key=_last_used)
+    # 목록(list.json)이 없는 폴더(없는 기관 코드·받다 만 것)를 먼저 지운다 — 새로 생겼다고 실제 기관 변환본을 밀어내지 않게
+    ids.sort(key=lambda d: (os.path.isfile(os.path.join(org_dir(d), "list.json")), _last_used(d)))
     over = max(0, len(ids) + (1 if keep else 0) - MAX_ORGS)
     gone = []
     for i, oid in enumerate(ids):
@@ -1804,14 +1805,23 @@ def agent_org(environ) -> str:
     h = _header_org(environ.get("HTTP_X_ORG"))
     if h is not None:                                    # 그 화면의 기관(다른 탭에서 쿠키를 바꿔도 이 화면 기관으로)
         return "" if not h or h == bundled_id() else h
-    oid = ""
-    try:
-        ck = SimpleCookie(environ.get("HTTP_COOKIE") or "")
-        oid = ck[COOKIE].value if COOKIE in ck else ""
-    except Exception:
-        oid = ""
-    oid = valid_id(oid or (parse_qs(environ.get("QUERY_STRING") or "").get("org") or [""])[0])
+    # 주소에 적은 기관(?org=, /mcp/기관코드)이 쿠키(다른 탭에서 바꿀 수 있음)보다 앞선다
+    oid = valid_id((parse_qs(environ.get("QUERY_STRING") or "").get("org") or [""])[0])
+    if not oid:
+        try:
+            ck = SimpleCookie(environ.get("HTTP_COOKIE") or "")
+            oid = valid_id(ck[COOKIE].value if COOKIE in ck else "")
+        except Exception:
+            oid = ""
     return "" if not oid or oid == bundled_id() else oid
+
+
+def agent_call_bundled(fn):
+    """저장소 내규로 에이전트를 부른다 — 다른 요청이 기관 데이터로 바꿔 끼운 동안 읽지 않게 같은 잠금을 잡는다."""
+    if not _agent["mods"]:
+        return fn()
+    with _swap_lock:
+        return fn()
 
 
 def agent_call(oid: str, fn):
@@ -1909,6 +1919,8 @@ def _mcp_prepare(oid: str, t0: float) -> str | None:
             pass
     before = status(oid)
     if ready(oid) and not (before["total"] and before["pending"]):
+        if before.get("stale"):                          # 오래 켜진 서버 — MCP 만 쓰는 기관도 알리오 목록을 뒤에서 다시 받는다(개정본은 다음 호출이 이어 받음)
+            _refresh_list_bg(oid)
         return None
     name = _org_name(oid) or oid
     again = "같은 도구를 같은 인자로 다시 부르세요"
@@ -1970,6 +1982,10 @@ def _before():
                 return _mcp_tool_reply(body, "어느 기관 내규를 찾을지 정해야 합니다. 도구의 agency 인자에 기관명(예: 한국마사회)이나 "
                                              "ALIO 기관코드(예: C0046)를 넣으세요. 기관명이 헷갈리면 find_org 로 먼저 찾으세요.")
             return jsonify({"success": False, "need_org": True, "error": "먼저 기관을 고르세요."}), 409
+        # 저장소 내규 요청도 잠금을 잡는다 — 다른 요청이 기관 데이터로 바꿔 끼운 동안 그 기관 글을 읽거나
+        # 저장소 내규를 그 기관 캐시에 넣지 않게(한 서버가 요청을 동시에 받을 때)
+        _swap_lock.acquire()
+        g._ng_bundled = True
         return None
     if mcp:
         msg = _mcp_prepare(oid, t0)
@@ -2000,6 +2016,9 @@ def _before():
 
 
 def _teardown(_exc=None):
+    if getattr(g, "_ng_bundled", False):
+        g._ng_bundled = False
+        _swap_lock.release()
     st = getattr(g, "_ng_org", None)
     if not st:
         return
@@ -2045,7 +2064,14 @@ def register(app, N) -> None:
         X-Upload-Token 또는 X-Test-Token(NAEGYU_TEST_TOKEN). ?dry=1 이면 세기만."""
         tt = os.environ.get("NAEGYU_TEST_TOKEN", "").strip()
         given = (request.headers.get("X-Test-Token") or "").strip()
-        ok = bool(tt and given and hmac.compare_digest(given.encode(), tt.encode())) if given else N._upload_authorized()[0]
+        if given:                                        # 시험 토큰도 관리자 토큰처럼 IP 별로 틀린 횟수를 막는다(대입 방지)
+            if N._auth_fail_blocked():
+                return jsonify({"success": False, "error": "인증 실패가 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+            ok = bool(tt and hmac.compare_digest(given.encode(), tt.encode()))
+            if not ok:
+                N._auth_fail_note()
+        else:
+            ok = N._upload_authorized()[0]
         if not ok:
             return jsonify({"success": False, "error": "권한이 없습니다."}), 403
         oid = valid_id(request.args.get("org"))

@@ -28,7 +28,7 @@ import threading
 import time
 import zipfile
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, has_request_context, jsonify, request
 
 import alio
 import notation
@@ -94,6 +94,8 @@ def _api_error(e):
                400: "요청 형식이 올바르지 않습니다.", 404: "요청한 기능을 찾지 못했습니다.",
                405: "허용되지 않는 요청 방식입니다.", 429: "요청이 너무 잦습니다. 잠시 후 다시 시도하세요."}.get(e.code)
         return jsonify({"success": False, "error": msg or e.description or e.name}), e.code
+    if isinstance(e, ValueError) and "integer string conversion" in str(e):   # 수천 자리 조 번호 같은 꾸민 입력 — 서버 오류가 아니다
+        return jsonify({"success": False, "error": "조·항 번호가 너무 깁니다. 입력 형식을 확인하세요."}), 400
     import traceback
     traceback.print_exc()
     return jsonify({"success": False, "error": "요청을 처리하지 못했습니다. 입력 형식을 확인하세요."}), 500
@@ -103,7 +105,19 @@ def register(app, **ctx):
     """api_server 에서 호출. ctx: ai_generate, default_model_for, semantic_search,
     user_gemini_key, vec_ready, hwpx_base_bytes, hwpx_full_border."""
     _CTX.update(ctx)
+    gen = _CTX.get("ai_generate")
+    if gen and not getattr(gen, "_capped", False):
+        def capped(provider, key, mdl, system, user, *a, **kw):
+            # 화면에서 받은 글(목적·의도·요청 등)이 길이 상한 없이 프롬프트에 들어간다 — 한 번에 보낼 글을 자른다(서버 키 비용·제한 시간)
+            if isinstance(user, str) and len(user) > _AI_USER_MAX:
+                user = user[:_AI_USER_MAX] + "\n…(길어서 잘랐습니다)"
+            return gen(provider, key, mdl, system, user, *a, **kw)
+        capped._capped = True
+        _CTX["ai_generate"] = capped
     app.register_blueprint(bp)
+
+
+_AI_USER_MAX = 60000
 
 
 @bp.before_request
@@ -292,7 +306,8 @@ _CHAP_LINE = re.compile(r"^제\s*(\d+)\s*(장|절|관|편)\s*(.{0,40})$")
 _ART_LINE = re.compile(
     r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜〔\[【［]\s*)?(?:삭\s*제|종전))|\s*$)")
 _ANNOT_ONLY = re.compile(r"[<＜〈〔\[【［(（][^\n]{0,60}?[>＞〉〕\]】］)）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?")   # “제3조(삭제) <2020. 1. 1.>”의 개정 표기
-_ADDENDA_LINE = re.compile(r"^[<＜【〔\[［]?\s*부\s*칙(?![가-힣])")          # 부칙 · 부 칙2023. 3. 15. · <부칙> · 【부칙】
+_ADDENDA_LINE = re.compile(r"^[<＜【〔\[［]?\s*부\s*칙(?![가-힣])"
+                           r"(?!\s*제\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제\s*\d+\s*[항호])*\s*(?:에|의|를|을|와|과|및|에서|부터)(?![가-힣]{2}))")   # '부칙 제2조에 따른 위원'(줄로 갈린 본문)은 부칙 머리가 아니다          # 부칙 · 부 칙2023. 3. 15. · <부칙> · 【부칙】
 _APPX_LINE = re.compile(r"^[\[［〔【<＜]\s*(별표|별지)")
 # “[별표 1]을 참조한다”처럼 닫는 괄호 뒤에 조사가 붙으면 별표 머리가 아니라 본문 속 인용이다
 _APPX_CITE = re.compile(r"^[\[［〔【<＜]\s*(?:별표|별지)[^\]］〕】>＞\n]{0,30}[\]］〕】>＞]\s*"
@@ -336,9 +351,10 @@ _TIDY_OPEN = re.compile(r"([「『“‘(\[［〔])\s+")
 _TIDY_CLOSE = re.compile(r"\s+([」』”’)\]］〕])")
 _TIDY_DOT = re.compile(r"\s*·\s*")
 _TIDY_OPEN_T = re.compile(r"([「『“‘(\[［〔])[^\S\n]+")
-_TIDY_CLOSE_T = re.compile(r"[^\S\n]+([」』”’)\]］〕])")
-_TIDY_DOT_T = re.compile(r"[^\S\n]*·[^\S\n]*")
-_TIDY_SP = re.compile(r"[ \t]+")
+# 빈칸 묶음의 첫 자리에서만 맞춰 본다(?<!…) — 긴 빈칸 줄에서 자리마다 다시 훑어 오래 걸리지 않게
+_TIDY_CLOSE_T = re.compile(r"(?<![^\S\n])[^\S\n]+([」』”’)\]］〕])")
+_TIDY_DOT_T = re.compile(r"(?<![^\S\n])[^\S\n]*·[^\S\n]*")
+_TIDY_SP = re.compile(r"[^\S\n]+")          # 빈칸 묶음(전각 빈칸 U+3000·NBSP 포함)을 한 칸으로 — 남겨 두면 뒤 정규식들이 긴 빈칸에서 느려진다
 
 
 def _tidy_chars(s: str) -> str:
@@ -411,11 +427,11 @@ _PT_WS = re.compile(r"\s+")
 # 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
 _PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|(?:을|를|은|는|와|과|및)(?![가-힣]))")
 _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
-_PT_DEL_RAW = re.compile(r"^[<＜〔\[(（]?\s*삭\s*제")
+_PT_DEL_RAW = re.compile(r"^[<＜〈〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
 # 조 제목 자리에 개정 표기만 남은 삭제 조 — ‘제7조의5(2019.9.24. 본조삭제)’, ‘제3조(2020. 1. 1. 삭제)’
 _PT_DEL_TITLE_NOTE = re.compile(r"\s*(?:\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*,?\s*)+(?:본\s*조\s*)?삭\s*제\s*|\s*본\s*조\s*삭\s*제\s*")
-_PT_DEL_BODY = re.compile(r"^[<＜〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］]?\s*(?:[<＜〔\[(（][^\n]{0,40}[>＞〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$")
+_PT_DEL_BODY = re.compile(r"^[<＜〈〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］〉>＞]?\s*(?:[<＜〈〔\[(（][^\n]{0,40}[>＞〉〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$")
 
 
 def _cite_continues(lines: list, i: int, rest: str) -> bool:
@@ -474,6 +490,11 @@ def _drop_toc(lines: list) -> list:
             return lines[:i] + lines[j:]
         i = j if j > i else i + 1
     return lines
+
+
+def _addenda_head_later(lines: list, i: int) -> bool:
+    """i 줄 뒤에 '부칙' 머리 줄이 따로 있는가 — 있으면 '제N조(적용례)'처럼 부칙 같은 제목의 마지막 조도 본문이다."""
+    return any(_ADDENDA_LINE.match(x) for x in lines[i + 1:])
 
 
 def parse_text(text: str, clean: bool = True) -> dict:
@@ -546,7 +567,8 @@ def parse_text(text: str, clean: bool = True) -> dict:
                     arts, cur = [], None
                 if arts and (art_key(no) == (1, 0) and art_key(arts[-1]["no"]) >= (2, 0)
                              or ttl in ("시행일", "경과조치", "다른 내규의 개정", "적용례")
-                             and (art_key(no) <= art_key(arts[-1]["no"]) or not _later_main_art(split_lines, li, no))):
+                             and (art_key(no) <= art_key(arts[-1]["no"])
+                                  or not _later_main_art(split_lines, li, no) and not _addenda_head_later(split_lines, li))):
                     zone = "addenda"
                     add.append(ln)
                     continue
@@ -781,10 +803,15 @@ _REF = re.compile(
     r"(?:\s*(부터|내지|및|또는|ㆍ|·|･|‧|,|와|과)\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*(까지)?))?")
 _QUOTED_NAME = re.compile(r"「\s*([^「」]{2,60}?)\s*」")
 _EXT_BEFORE = re.compile(
-    r"(?:「[^「」]{1,90}」|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
+    r"(?:「[^「」]{1,90}」(?:\s*부\s*칙)?|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
     r"\(\s*이하[^)]{0,30}\)[”\"’']?|"          # “… 규칙(이하 “규칙”이라 한다)” 제44조
     r"(?:(?<![방불편문용])법|(?<![명수발지])령|시행령|시행규칙|(?<![운경반수])영|규칙|규정|정관|지침|세칙|요령|기준|매뉴얼|훈령|고시|예규|조례|협약)[”\"’']?\s*)\s*$")
 # ↑ “방법·운영·명령” 같은 일반 낱말 뒤의 “제N조”는 외부 인용으로 보지 않는다
+# 외부 인용 나열 사이 — 항·호·목(“제60조제1항 및 제2항, 제61조”)과 범위(“부터 … 까지”)도 같은 법 인용으로 이어 본다
+# 한 토막씩 겹치지 않게 늘어놓는다(빈칸은 한 글자씩) — 겹치는 반복이면 긴 나열에서 되짚기가 폭발한다
+_EXT_GAP_TOK = (r"(?:[\s,및또는ㆍ·･‧와과]|제\s*\d+\s*[항호](?:\s*[가-하]\s*목)?|(?:부터|까지|내지|같은\s*조)(?![가-힣]))*")
+_EXT_GAP_RE = re.compile(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:의\s*[가-힣]{1,12})?" + _EXT_GAP_TOK)
+_EXT_GAP_RE2 = re.compile(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:\s*의\s*[가-힣]{1,12}?\s*(?:,|및|또는|ㆍ|·|와|과))?" + _EXT_GAP_TOK)
 _SELF_BEFORE = re.compile(
     r"(?:이|본)\s*(?:규정|규칙|지침|정관|요령|기준|세칙|매뉴얼|강령)\s*$")
 
@@ -805,7 +832,7 @@ def internal_refs(text: str):
     prev_ext_end = -1
     for m in _REF.finditer(text or ""):
         ext = _ref_is_external(text, m.start())
-        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:의\s*[가-힣]{1,12})?[\s,및또는ㆍ·･‧와과]*", text[prev_ext_end:m.start()]):
+        if not ext and prev_ext_end >= 0 and _EXT_GAP_RE.fullmatch(text[prev_ext_end:m.start()]):
             ext = True
         if ext:
             prev_ext_end = m.end()
@@ -836,7 +863,7 @@ def retarget_refs(text: str, moves: dict):
     prev_ext_end = -1
     for m in _REF.finditer(text):
         ext = _ref_is_external(text, m.start())
-        if not ext and prev_ext_end >= 0 and re.fullmatch(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:\s*의\s*[가-힣]{1,12}?\s*(?:,|및|또는|ㆍ|·|와|과))?[\s,및또는ㆍ·･‧와과]*", text[prev_ext_end:m.start()]):
+        if not ext and prev_ext_end >= 0 and _EXT_GAP_RE2.fullmatch(text[prev_ext_end:m.start()]):
             ext = True
         if ext:
             prev_ext_end = m.end()
@@ -1419,6 +1446,8 @@ def similar_search(query: str, exclude: str = "", limit: int = 8) -> dict:
     sem_used = False
     try:
         key = _CTX["user_gemini_key"]() if _CTX.get("user_gemini_key") else ""
+        if key and has_request_context() and not (request.headers.get("X-Gemini-Key") or "").strip() and _server_ai_limited("embed"):
+            key = ""                                     # 서버 키 임베딩도 다른 서버 키 AI 호출과 같은 IP별 분당 상한(넘으면 낱말 검색만)
         if key and _CTX.get("vec_ready") and _CTX["vec_ready"]():
             sem = _CTX["semantic_search"](query, key, top_k=40)
             sem_used = True
@@ -1581,10 +1610,10 @@ def _server_key_used(b: dict, key: str) -> bool:
     return bool(key) and not (b.get("api_key") or "").strip()
 
 
-def _server_ai_limited() -> bool:
-    """이번 1분 동안 이 주소의 서버 키 AI 호출이 상한을 넘었는가(세면서 판단)."""
+def _server_ai_limited(kind: str = "ai") -> bool:
+    """이번 1분 동안 이 주소의 서버 키 AI 호출이 상한을 넘었는가(세면서 판단). kind 마다 따로 센다(임베딩은 'embed')."""
     now = int(time.time() // 60)
-    k = (_server_ai_client_ip(), now)
+    k = (_server_ai_client_ip(), now) if kind == "ai" else (_server_ai_client_ip(), now, kind)
     with _SERVER_AI_RATE_LOCK:
         n = _SERVER_AI_RATE.get(k, 0) + 1
         _SERVER_AI_RATE[k] = n
@@ -2097,23 +2126,32 @@ def _table_cells(t: str) -> list:
 
 
 def table_grid(rows: list):
-    """병합을 반영해 칸의 열 위치를 매긴다 → (열 위치 [[col]], 열 수) · 행마다 열 수가 다르면 (None, 0)."""
-    occ, cols, width = set(), [], []
+    """병합을 반영해 칸의 열 위치를 매긴다 → (열 위치 [[col]], 열 수) · 행마다 열 수가 다르면 (None, 0).
+    표 아래로 넘치는 병합·너무 넓은 표는 바로 (None, 0) — 큰 병합을 많이 넣은 요청이 오래 걸리지 않게."""
+    n = len(rows)
+    occ, cols, right = set(), [], {}                      # right[행] = 그 행에서 칸이 차지한 가장 오른쪽 열 + 1
     for r, row in enumerate(rows):
         c, rc = 0, []
         for cell in row:
             while (r, c) in occ:
                 c += 1
+            rs, cs = int(cell.get("rs") or 1), int(cell.get("cs") or 1)
+            if r + rs > n or c + cs > _GRID_MAX_COLS:
+                return None, 0
             rc.append(c)
-            for dr in range(int(cell.get("rs") or 1)):
-                for dc in range(int(cell.get("cs") or 1)):
+            for dr in range(rs):
+                for dc in range(cs):
                     occ.add((r + dr, c + dc))
-            c += int(cell.get("cs") or 1)
+                right[r + dr] = max(right.get(r + dr, 0), c + cs)
+            c += cs
         cols.append(rc)
-        width.append(max([cc + 1 for (rr, cc) in occ if rr == r] or [0]))
-    if not rows or len(set(width)) != 1 or any(rr >= len(rows) for (rr, _) in occ):
+    width = {right.get(r, 0) for r in range(n)}
+    if not rows or len(width) != 1:
         return None, 0
-    return cols, width[0]
+    return cols, width.pop()
+
+
+_GRID_MAX_COLS = 60
 
 
 def _norm_line(s: str) -> str:
@@ -2280,7 +2318,8 @@ def ra_impact():
         cites = []
         for mm in re.finditer(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(\s*부터\s*제\s*(\d+)\s*조\s*까지)?", seg):
             if mm.group(3) and not mm.group(2):
-                cites += [str(k) for k in range(int(mm.group(1)), int(mm.group(4)) + 1)]
+                a_, b_ = int(mm.group(1)), int(mm.group(4))
+                cites += [str(k) for k in range(a_, min(b_, a_ + 60) + 1)]   # 다른 인용 풀이와 같이 60조까지만(꾸민 큰 범위로 멈추지 않게)
             else:
                 cites.append(mm.group(1) + (("의" + mm.group(2)) if mm.group(2) else ""))
         for no in dict.fromkeys(cites):
@@ -3388,6 +3427,17 @@ _BULK_SKIP_LINE = re.compile(r"다른\s*내규의\s*개정|해당\s*조항\s*중
 _BULK_SKIP_HEAD = re.compile(r"삭\s*제|생\s*략|(?:으로|로)\s*한다")
 
 
+def _bulk_appx_sentence(x: dict, old: str, new: str) -> str:
+    """별표 한 블록의 개정문 — 조사만 바뀌는 곳(“부원장은”→“총괄이사는”)은 그 표기째 따로 쓴다(조문 _bulk_sentence 와 같은 규칙)."""
+    groups: dict = {}
+    for o_, n_ in x.get("forms") or [(old, new)] * max(1, x.get("count", 1)):
+        key = (old, new) if o_[len(old):] == n_[len(new):] else (o_, n_)
+        groups[key] = groups.get(key, 0) + 1
+    order = sorted(groups.items(), key=lambda kv: kv[0] == (old, new))   # 조사째 바꾸는 표기를 먼저(뒤의 일반 바꿈이 그 표기를 먼저 먹지 않게)
+    parts = [f"“{o_}”{_josa(o_, ('을', '를'))} {'각각 ' if c > 1 else ''}“{n_}”{_ro(n_)} " for (o_, n_), c in order]
+    return f"{x['id']} 중 " + "하고, ".join(parts) + "한다."
+
+
 def _bulk_appx(r: dict, old: str, new: str, whole: bool) -> list:
     """별표·서식에서도 명칭을 바꾼다(정원표·분장업무·회계책임자 표·결재란). 별표 자리에 섞인 부칙 줄과 “(구 ○○)” 표기는 그대로 둔다."""
     out = []
@@ -3399,7 +3449,7 @@ def _bulk_appx(r: dict, old: str, new: str, whole: bool) -> list:
             continue
         if x["id"] in dup or _BULK_SKIP_HEAD.search(x["head"]):
             continue                           # 부칙이 별표로 잘못 나뉜 조각·삭제된 서식 — 개정문이 엉뚱한 별표를 가리키게 된다
-        pairs, n, in_addenda = [], 0, False
+        pairs, n, in_addenda, forms = [], 0, False, []
         for ln in x["body"].split("\n"):
             if re.match(r"\s*부\s*칙", ln):
                 in_addenda = True              # 별표 자리에 섞인 부칙 — 그 뒤 줄은 모두 옛 개정 지시문
@@ -3409,10 +3459,12 @@ def _bulk_appx(r: dict, old: str, new: str, whole: bool) -> list:
             if hits:
                 pairs.append([ln, nl])
                 n += len(hits)
+                forms += [(h[1], h[2]) for h in hits]
         nh, hh = replace_term(x["head"], old, new, whole)
         n += len(hh)
+        forms += [(h[1], h[2]) for h in hh]
         if n:                                  # 바뀐 줄만 보낸다(큰 서식 전체를 화면·대비표·저장본에 싣지 않게)
-            out.append({"id": x["id"], "head": x["head"], "new_head": nh, "lines": pairs, "count": n})
+            out.append({"id": x["id"], "head": x["head"], "new_head": nh, "lines": pairs, "count": n, "forms": forms})
     return out
 
 
@@ -3464,8 +3516,7 @@ def ra_bulk():
                                                    f"더 구체적인 명칭(예: 부서명·직위명 전체)으로 찾으세요."}), 400
     for g in regs_out:
         sen = [_bulk_sentence([pr for a in g["articles"] for pr in a.pop("pairs")], old, new)] if g["articles"] else []
-        sen += [f"{x['id']} 중 “{old}”{_josa(old, ('을', '를'))} {'각각 ' if x['count'] > 1 else ''}“{new}”{_ro(new)} 한다."
-                for x in g["appx"]]                    # 별표·서식: “별표 9 중 “기획조정실”을 각각 “경영기획실”로 한다.”
+        sen += [_bulk_appx_sentence(x, old, new) for x in g["appx"]]                    # 별표·서식: “별표 9 중 “기획조정실”을 각각 “경영기획실”로 한다.”
         g["amend_text"] = f"{g['reg']} 일부를 다음과 같이 개정한다.\n" + "\n".join(sen)
     return jsonify({"success": True, "old": old, "new": new, "total": total,
                     "reg_count": len(regs_out), "regs": regs_out})
@@ -5243,7 +5294,7 @@ def _CORPUS_LAWS():
 
 
 def heuristic_plan(req: str) -> dict:
-    t = (req or "").strip()
+    t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
     if ((_ASK_RE.search(t) and not _EDIT_RE.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
