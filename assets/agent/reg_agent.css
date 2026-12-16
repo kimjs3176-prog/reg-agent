@@ -1513,3 +1513,5 @@ body.dark .ra-scope{--ln-k0:#338ced;--ln-k1:#e76624;--ln-k2:#00a888;}
 .ra-scope .ra-cp-h{display:flex;align-items:center;gap:var(--space-xs);flex-wrap:wrap;}
 .ra-scope .ra-cp-l ul{margin:var(--space-2xs) 0 0;padding-left:var(--space-md);color:var(--color-ink-2);line-height:1.6;}
 .ra-scope .ra-cp-fix{color:var(--color-ink);}
+.ra-scope .ra-cp-n{margin-top:var(--space-2xs);font-size:12.5px;line-height:1.9;}
+.ra-scope .ra-cp-l .ra-det{padding:var(--space-2xs) 0 0;border-top:none;}

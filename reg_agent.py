@@ -2060,7 +2060,7 @@ def compat_report() -> dict:
         slug = m.get("slug")
         if not slug:
             continue
-        a = reg_compat.assess(reg_compat.entry_ext(m), _reg_raw_text(slug))
+        a = reg_compat.assess(reg_compat.entry_ext(m), _reg_raw_text(slug), source="alio" if m.get("source") == "ALIO" else "")
         rows.append({"slug": slug, "title": m.get("title") or slug.replace("_", " "), "category": m.get("category", ""), **a})
     order = {"low": 0, "mid": 1, "high": 2}
     rows.sort(key=lambda r: (order[r["grade"]], r["title"]))
@@ -7295,6 +7295,16 @@ def ra_duties():
 # 법령 조문 연결(규정 온톨로지 4단계) — 내규 조문이 인용한 법령의 “조” 단위 연결.
 # 「○○법」 제N조(의M)·제K항, 약칭 정의(이하 “법”·“영”이라 한다) 뒤의 “법 제N조”·“영 제N조”, “같은 법·동법 제N조”.
 # ══════════════════════════════════════════════════════════════════════════
+_NOT_LAW_BASE = {"동법", "같은법", "이법", "법", "동", "같은"}
+
+
+def _not_law(nm: str, own: dict) -> bool:
+    """법령처럼 보이지만 법령이 아닌 이름 — 기관 자체 내규(「인사규정 시행규칙」처럼 ‘시행규칙’으로 끝나는 내규와 그 모규정)나 “동법 시행령”."""
+    k = _nk(nm)
+    b = _nk(re.sub(r"\s*(시행령|시행규칙)$", "", nm))
+    return k in own or (b != k and b in own) or b in _NOT_LAW_BASE
+
+
 _LL = {"key": None, "v": None}
 _ART_ONE = r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*제\s*(\d+)\s*항)?(?:\s*제\s*(\d+)\s*호)?"
 _ART_LIST = re.compile(r"\s*(?:\([^)]{0,30}\)\s*)?(" + _ART_ONE + r"(?:\s*(?:\([^)]{0,30}\)\s*)?(?:,|및|또는|·|ㆍ|와|과|부터|내지|~)\s*(?:"
@@ -7382,8 +7392,11 @@ def law_links() -> dict:
     for n, c in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])):
         canon.setdefault(_nk(n), n)
     seen, uniq = set(), []
+    own = _reg_names()
     for x in rows:
         x["law"] = canon[_nk(x["law"])]
+        if _not_law(x["law"], own):                      # 자체 내규(○○규정 시행규칙)·“동법 시행령”은 법령 조문 지도에 넣지 않는다
+            continue
         k = (x["law"], x["art"], x["slug"], x["no"])
         if k not in seen:
             seen.add(k)
@@ -7413,6 +7426,7 @@ def law_network() -> dict:
     spell = law_spelling()
     L = law_links()
     names = {_nk(n): n for n in L["laws"]}             # 조문 지도와 같은 표기를 쓴다
+    own = _reg_names()
     cnt: dict = {}                                     # (법령 키, 내규 번호) → 인용 횟수
     disp: dict = {}                                    # 법령 키 → {표기: 횟수}
     for i, r in enumerate(regs):
@@ -7425,6 +7439,8 @@ def law_network() -> dict:
                     continue
                 nm = law_official(nm)
                 nm = _LN_TIDY(_law_unbreak(spell.get(_nk(nm), nm)))
+                if _not_law(nm, own):
+                    continue
                 k = _nk(nm)
                 cnt[(k, i)] = cnt.get((k, i), 0) + 1
                 d = disp.setdefault(k, {})
