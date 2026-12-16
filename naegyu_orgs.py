@@ -1301,7 +1301,7 @@ def forget(N, oid: str, dry: bool = False) -> dict:
 
 
 def kv_gc(N, usage: bool = False) -> dict:
-    """검증된 중복 KV 키의 TTL만 줄이고, R2는 정리 후보 수만 보고한다."""
+    """검증된 중복 KV 키의 TTL만 줄이고, 어떤 목차도 가리키지 않는 오래된 R2 객체를 지운다(_r2_gc)."""
     keys = _kv_scan(N)
     by: dict = {}
     for k in keys:
@@ -1338,19 +1338,81 @@ def kv_gc(N, usage: bool = False) -> dict:
     return out
 
 
-R2_GC_AGE = 2 * 3600                    # 막 올려 목차를 쓰기 전인 객체는 지우지 않는다
+R2_GC_AGE = 2 * 3600                    # 막 올려 목차를 쓰기 전인 객체는 후보로도 세지 않는다
+R2_DEL_AGE = 24 * 3600                  # 실제로 지우는 것은 하루 넘게 아무 목차도 가리키지 않은 객체만(읽던 서버가 옛 목차를 쥐고 있을 틈)
+R2_GC_MAX = 2000                        # 한 번에 지우는 개수 상한
+R2_GC_BUDGET = 30.0                     # 한 번에 지우는 데 쓰는 시간(초) — 관리자 요청 60초 안에 끝나게
+
+
+def _r2_refs_strict(N, oids: list) -> dict:
+    """기관별로 KV 목차가 가리키는 R2 키 → {기관: set(키)}. 읽기·풀기에 하나라도 실패하면 예외(그때는 아무것도 지우지 않는다)."""
+    cmds = [["GET", f"ng:{oid}:{k}"] for oid in oids for k in (PACK_KEY, DERIVED_KEY)]   # R2 를 가리키는 목차는 이 둘뿐
+    res = []
+    for i in range(0, len(cmds), 200):
+        part = N._redis(cmds[i:i + 200])
+        if not isinstance(part, list) or len(part) != len(cmds[i:i + 200]):
+            raise RuntimeError("KV 목차 응답이 맞지 않습니다")
+        res += part
+    out: dict = {oid: set() for oid in oids}
+    for (_, key), v in zip(cmds, res):
+        if not v:
+            continue
+        meta = json.loads(zlib.decompress(base64.b64decode(v)).decode("utf-8"))   # 못 풀면 예외 → 지우지 않음
+        if isinstance(meta, dict) and isinstance(meta.get("r2"), str):
+            out[key.split(":", 2)[1]].add(meta["r2"])
+    return out
+
+
+def _r2_oid(key: str) -> str | None:
+    parts = key.split("/")
+    return parts[1] if len(parts) >= 3 and parts[0] == "ng" and valid_id(parts[1]) == parts[1] else None
 
 
 def _r2_gc(N, R2, oids: list) -> dict:
-    """KV 목차가 가리키지 않는 오래된 R2 객체를 집계만 한다."""
-    live = set()
-    for oid in oids:
-        for v in _kv_get(N, oid, [PACK_KEY, DERIVED_KEY]).values():
-            if isinstance(v, dict) and isinstance(v.get("r2"), str):
-                live.add(v["r2"])
+    """KV 목차가 가리키지 않는 오래된 R2 객체를 지운다(R2 수명 규칙 없이도 용량이 늘기만 하지 않게).
+    안전장치: ① 목차를 하나라도 못 읽으면 지우지 않음 ② KV 에 기관 키가 하나도 없으면(장애·초기화 의심) 지우지 않음
+    ③ 하루 넘은 객체만 ④ 지우기 직전 그 기관 목차를 다시 읽어 확인 ⑤ 미리보기 배포·NAEGYU_R2_GC=0 에서는 세기만."""
+    now = time.time()
     objs = R2.listing("ng/")
-    old = [k for k, _, t in objs if k not in live and time.time() - t > R2_GC_AGE]
-    return {"objects": len(objs), "mb": round(sum(sz for _, sz, _ in objs) / 1e6, 2), "deleted": 0, "candidates": len(old)}
+    out = {"objects": len(objs), "mb": round(sum(sz for _, sz, _ in objs) / 1e6, 2), "deleted": 0, "candidates": 0}
+    try:
+        refs = _r2_refs_strict(N, list(oids)) if oids else {}
+    except Exception as e:                               # noqa: BLE001
+        out["skipped"] = f"목차 읽기 실패: {type(e).__name__}"
+        return out
+    live = set().union(*refs.values()) if refs else set()
+    old = [(k, t) for k, _, t in objs if k not in live and now - t > R2_GC_AGE and _r2_oid(k)]
+    out["candidates"] = len(old)
+    why = ("KV 기관 키 없음" if not oids
+           else "끔(NAEGYU_R2_GC=0)" if os.environ.get("NAEGYU_R2_GC", "1") == "0"
+           else "미리보기 배포" if os.environ.get("VERCEL_ENV", "production") not in ("production", "")
+           else None)
+    if why:
+        out["skipped"] = why
+        return out
+    by: dict = {}
+    for k, t in old:
+        if now - t > R2_DEL_AGE:
+            by.setdefault(_r2_oid(k), []).append(k)
+    start, failed = time.time(), 0
+    for oid, keys in by.items():
+        if out["deleted"] >= R2_GC_MAX or time.time() - start > R2_GC_BUDGET:
+            break
+        try:
+            again = _r2_refs_strict(N, [oid])[oid]       # 그새 다시 가리키게 됐으면 남긴다
+        except Exception:                                # noqa: BLE001
+            continue
+        for k in keys:
+            if k in again or out["deleted"] >= R2_GC_MAX:
+                continue
+            try:
+                R2.delete(k)
+                out["deleted"] += 1
+            except Exception:                            # noqa: BLE001
+                failed += 1
+    if failed:
+        out["failed"] = failed
+    return out
 
 
 def _gc_maybe(N) -> None:
@@ -1368,7 +1430,9 @@ def _gc_maybe(N) -> None:
                 got = None
             if got:
                 r = kv_gc(N)
-                print(f"[org] KV 정리: 키 {r['keys']} · 기관 {r['orgs']} · TTL 단축 {r['shortened']}", flush=True)
+                r2 = r.get("r2") or {}
+                print(f"[org] KV 정리: 키 {r['keys']} · 기관 {r['orgs']} · TTL 단축 {r['shortened']}"
+                      f" · R2 지움 {r2.get('deleted', 0)}/{r2.get('candidates', 0)}", flush=True)
         except Exception as e:                           # noqa: BLE001
             print(f"[org] KV 정리 실패: {type(e).__name__}")
         finally:
