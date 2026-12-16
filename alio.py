@@ -461,6 +461,37 @@ def _running_footers(lines: list) -> set:
     return {c for c, pages in seen.items() if len(pages) >= 2 or re.fullmatch(r"[가-힣]{1,8}\d{4}", c)}
 
 
+_CODE_PAGE = re.compile(r"^(\d{2,5})[ \t]*[-–][ \t]*(\d{1,3})$")
+
+
+def _drop_split_running_heads(lines: list) -> list:
+    """제목 다음 독립된 '605-5' 쪽머리를 문장 재결합 전에 제거한다.
+    첫 제목과 같은 줄 뒤에 같은 분류 번호가 여러 쪽에서 확인될 때만 쪽머리로 본다.
+    붙이고 나면 '605-510월'에서 쪽과 날짜를 안전하게 구분할 수 없다."""
+    first = next((i for i, ln in enumerate(lines) if ln), None)
+    if first is None:
+        return lines
+    title = re.sub(r"\s+", "", lines[first])
+    if not re.fullmatch(r"[가-힣A-Za-z0-9·ㆍ()（）]{2,48}", title):
+        return lines
+    pairs, pages = {}, {}
+    for i in range(first, len(lines) - 1):
+        if re.sub(r"\s+", "", lines[i]) != title:
+            continue
+        m = _CODE_PAGE.fullmatch(lines[i + 1])
+        if m:
+            code, page = m.groups()
+            pairs[i] = code
+            pages.setdefault(code, set()).add(page)
+    skip = set()
+    for i, code in pairs.items():
+        if len(pages[code]) >= 2 and pairs.get(first) == code:
+            if i != first:
+                skip.add(i)
+            skip.add(i + 1)
+    return [line for i, line in enumerate(lines) if i not in skip]
+
+
 JOIN_MARK = "\u2063"      # 줄을 이어 붙인 자리 표시(보이지 않는 구분자) — 띄어쓰기 기준이 있으면 낱말 사이인지 보고 지운다
 
 
@@ -468,6 +499,7 @@ def pdf_reflow(text: str, mark: str = "") -> str:
     """PDF 에서 뽑은 글은 낱말 중간에서 줄이 끊긴다(“제1↵조(↵목적)”, “2017.↵7.↵1.”). 토막 난 번호·괄호·따옴표만 다시 잇고,
     쪽 번호 줄(“- 1 -”)은 뺀다. 다른 줄바꿈은 그대로 둔다 — 조문 머리(제N조(…))를 다시 찾을 수 있게."""
     lines = [ln.strip() for ln in (text or "").split("\n")]
+    lines = _drop_split_running_heads(lines)                        # 날짜·표의 숫자와 붙기 전에 제목+분류 페이지 줄 제거
     foot = _running_footers(lines)
     if foot:                                                         # 쪽 꼬리말 줄은 지운다 — 쪽을 넘어간 문장은 앞뒤 줄이 그대로 이어진다
         lines = [ln for ln in lines if not ((m := _RUN_FOOT.match(ln)) and re.sub(r"\s+", "", m.group(1)) in foot)]
@@ -752,6 +784,21 @@ def src_warn(text: str) -> str:
 
 
 _NUMLESS_REF = re.compile(r"제 조(?:의\s*\d*)?\s")      # 번호가 빠진 “제 조” — 숫자를 줄 끝으로 따로 뽑는 PDF(한국산업은행 인사세칙)
+
+
+def pdf_has_joined_running_head(text: str, title: str) -> bool:
+    """과거 추출 글에 반복된 '제목605-쪽' 흔적이 있는지 확인한다. 숫자는 추정하여 제거하지 않는다."""
+    name = re.sub(r"^\s*\d{2,5}\s*\.\s*", "", title or "")
+    name = re.sub(r"\s+", "", name)
+    if len(name) < 3 or not text:
+        return False
+    pat = r"[ \t]*".join(map(re.escape, name)) + r"[ \t]*(\d{2,5})[ \t]*[-–][ \t]*\d"
+    codes = set()
+    for m in re.finditer(pat, text):
+        if m.group(1) in codes:
+            return True
+        codes.add(m.group(1))
+    return False
 
 
 def pdf_drop_running_heads(text: str, title: str) -> str:
