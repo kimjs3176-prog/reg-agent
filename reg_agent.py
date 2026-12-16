@@ -408,7 +408,8 @@ _PT_SPLIT_HEAD = re.compile(r"(?:^|\s)(제\s*\d+\s*조(?:\s*의\s*\d+)?)$")
 _PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))")
 _PT_END_DOT = re.compile(r"[.。]$")
 _PT_WS = re.compile(r"\s+")
-_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|을|를|은|는|와|과|및)")
+# 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
+_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|(?:을|를|은|는|와|과|및)(?![가-힣]))")
 _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
@@ -528,6 +529,8 @@ def parse_text(text: str, clean: bool = True) -> dict:
             ma = _ART_LINE.match(ln)
             if ma and _PT_CITE_HEAD.match(ln[ma.end():]):
                 ma = None                 # 줄 머리에 온 인용(“제2조(…)에 따라 …”)
+            if ma and re.search(r"제\s+조", ma.group(3) or ""):
+                ma = None                 # 숫자가 빠진 “제 조”가 든 제목 — 뒤섞인 PDF 본문에서 줄 머리로 밀려온 인용(“제5조(공가 제 조 특별휴가 …”)
             if ma and ma.group(3) is None and not _PT_DEL_HEAD.match(ln[ma.end():]) \
                     and _cite_continues(split_lines, li, ln[ma.end():]):
                 ma = None                 # 줄로 갈린 법령 인용(“「국가계약법 시행령」↵제85조의2↵제1항에 따라”)

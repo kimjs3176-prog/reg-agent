@@ -745,7 +745,13 @@ def src_warn(text: str) -> str:
     body = re.sub(r"\s+", "", t)
     if len(body) >= 300 and len(re.findall(r"[가-힣]", body)) < len(body) * 0.2:
         return "원본 파일의 글자가 깨져 일부가 제대로 보이지 않을 수 있습니다. 원본 파일로 확인하세요."
+    nless = len(_NUMLESS_REF.findall(t))
+    if nless >= 3 and nless * 1000 >= len(t) * 0.5:
+        return "원본 PDF의 조·항 번호와 숫자가 제자리에서 빠져 일부 문장이 뒤섞여 보입니다. 원본 파일로 확인하세요."
     return ""
+
+
+_NUMLESS_REF = re.compile(r"제 조(?:의\s*\d*)?\s")      # 번호가 빠진 “제 조” — 숫자를 줄 끝으로 따로 뽑는 PDF(한국산업은행 인사세칙)
 
 
 def pdf_drop_running_heads(text: str, title: str) -> str:

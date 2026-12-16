@@ -1023,6 +1023,16 @@ def register(app, A):
                 return bool(m and re.search(r"관리|제정|운영|심의|개폐", m.group(1))) and not re.search(r"기록물|문서|자료", t)
             hits = [m["title"] for m in man if m.get("title") and _rules_reg(m["title"])][:5]
             done = _org_procedure(ro, hits, regulation, minor, public) if hits else ("none", [])
+            lost = []                                    # 원본이 스캔본이라 불러오지 못한 규정 관리 규정(한국산업은행 내규관리세칙)
+            if not hits:
+                try:
+                    import naegyu_orgs
+                    lost = [f for f in (naegyu_orgs.status(ro.get("id") or naegyu_orgs.selected()).get("failed") or [])
+                            if f.get("title") and _rules_reg(f["title"])][:3]
+                except Exception:                        # noqa: BLE001 — 안내 덤
+                    lost = []
+                if lost:
+                    done = ("unreadable", [])
             if isinstance(done, str):
                 return done
             why, read = done
@@ -1035,7 +1045,10 @@ def register(app, A):
                    f"사유: {reason}",
                    "이 기관의 제·개정 절차는 이 도구가 정리해 드릴 수 없습니다. 사용자에게 이 사실을 먼저 알리고, 아래 방법으로 원문을 직접 확인해 답하세요. "
                    "다른 기관(기본 기관)의 절차를 대신 안내하지 마세요 — 기관마다 사전예고·일상감사·심의 절차가 다릅니다."]
-            if hits:
+            if lost:
+                out.append("\n절차를 정한 것으로 보이는 규정(원본 파일에서 글자를 읽지 못함 — 알리오 원본으로 확인):")
+                out += [f"- 「{f['title']}」 {f.get('url') or ''} ({f.get('error') or '읽기 실패'})".rstrip() for f in lost]
+            elif hits:
                 out.append("\n이 기관 내규 중 절차를 정한 것으로 보이는 규정:")
                 out += [f"- 「{t}」 {_link(t)}" for t in hits]
                 out.append("\nget_regulation_outline 으로 목차를 보고 get_article 로 입안·의견수렴·심의·공포 조문을 읽어 단계·기간·담당을 정리하세요.")
