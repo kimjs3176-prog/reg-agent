@@ -196,6 +196,16 @@ body.dark .banner.ok{border-color:var(--color-ok-line);}
 .progress-text{font-size:12px;color:var(--mu);margin-top:4px;}
 
 /* batch summary */
+.cp-chip{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--bd);margin-top:3px;white-space:nowrap;}
+.cp-chip.high{background:var(--done-bg);color:var(--done-tx);border-color:var(--color-ok-line);}
+.cp-chip.mid{background:var(--warn-bg);color:var(--warn-tx);border-color:var(--warn-bd);}
+.cp-chip.low{background:var(--err-bg);color:var(--err-tx);border-color:var(--err-bd);}
+.cp-guide{margin:10px 0 0;padding:0;list-style:none;font-size:12px;color:var(--ht);line-height:1.7;}
+.cp-guide b{color:var(--tx);font-weight:600;}
+.cp-list{margin:10px 0 0;padding:0;list-style:none;font-size:12.5px;}
+.cp-list>li{padding:8px 0;border-top:1px dashed var(--bd);}
+.cp-list ul{margin:4px 0 0;padding-left:18px;}
+.cp-list .cp-fix{color:var(--tx);}
 .batch-summary{margin-top:14px;padding:14px 16px;border-radius:var(--rs);font-size:13px;display:none;}
 .batch-summary.show{display:block;}
 .batch-summary.ok{background:var(--done-bg);border:1px solid var(--color-ok-line);}
@@ -403,6 +413,11 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
       </div>
       <input type="file" id="fileInput" aria-label="올릴 규정 파일 선택" style="display:none" multiple
              accept=".hwpx,.hwp,.docx,.pdf,.html,.htm,.txt,.md" onchange="onPickFiles(this.files)">
+      <ul class="cp-guide" aria-label="파일 형식별 호환성">
+        <li><span class="cp-chip high">호환 높음</span> <b>HWPX · DOCX</b> — 조문·표·별표가 그대로 들어갑니다(권장).</li>
+        <li><span class="cp-chip mid">호환 보통</span> <b>HWP(구버전) · 글자가 선택되는 PDF · HTML · TXT</b> — 본문 글자만 뽑습니다. 표·줄바꿈이 어긋날 수 있어 개정 결과를 원본과 대조해야 합니다.</li>
+        <li><span class="cp-chip low">호환 낮음</span> <b>스캔 PDF · 암호·배포용 HWP</b> — 원본 열람만 됩니다. 한/글에서 HWPX로 저장해 올리면 검색·개정까지 됩니다.</li>
+      </ul>
     </div>
 
     <!-- Shared fields -->
@@ -785,6 +800,26 @@ function onPickFiles(fileList){
   renderQueue();
 }
 
+/* 형식 호환성 — 올리기 전에는 확장자로 미리 알리고, 올린 뒤에는 서버 판정(reg_compat)을 보인다 */
+var CP_EXPECT={'.hwp':'mid','.pdf':'mid','.html':'mid','.htm':'mid','.txt':'mid','.md':'mid'};
+var CP_LABEL={high:'호환 높음',mid:'호환 보통',low:'호환 낮음'};
+function cpChip(q){
+  if(q.compat) return '<div><span class="cp-chip '+esc(q.compat.grade)+'" title="'+esc((q.compat.why||[]).join(' '))+'">'+esc(q.compat.label||CP_LABEL[q.compat.grade]||'')+'</span></div>';
+  if(q.status!=='pending') return '';
+  var m=/\.[^.]+$/.exec(q.file.name||''), g=m&&CP_EXPECT[m[0].toLowerCase()];
+  return g?'<div><span class="cp-chip '+g+'" title="올린 뒤 본문을 읽어 다시 판정합니다. HWPX·DOCX로 올리면 조문·표가 그대로 들어갑니다.">'+CP_LABEL[g]+' 예상</span></div>':'';
+}
+function cpSummary(){
+  var rows=_queue.filter(function(q){return q.compat&&q.compat.grade!=='high';});
+  if(!rows.length) return '';
+  rows.sort(function(a,b){return (a.compat.grade==='low'?0:1)-(b.compat.grade==='low'?0:1);});
+  return '<p style="margin:10px 0 0;font-size:12.5px;"><b>형식 확인이 필요한 파일 '+rows.length+'건</b> — 등록은 됐지만 아래 조치를 하면 더 정확해집니다.</p><ul class="cp-list">'
+    +rows.map(function(q){var c=q.compat;
+      return '<li><span class="cp-chip '+esc(c.grade)+'">'+esc(c.label)+'</span> <b>'+esc(q.title||q.file.name)+'</b> <span style="color:var(--ht);">'+esc(c.format||'')+'</span>'
+        +'<ul>'+(c.why||[]).map(function(w){return '<li>'+esc(w)+'</li>';}).join('')
+        +(c.fix||[]).map(function(w){return '<li class="cp-fix">조치: '+esc(w)+'</li>';}).join('')+'</ul></li>';}).join('')+'</ul>';
+}
+
 function renderQueue(){
   var show=_queue.length>0;
   $('sharedFieldsCard').style.display=show?'':'none';
@@ -815,6 +850,7 @@ function renderQueue(){
       (q.status==='uploading'?'<span class="spin" style="border-color:rgba(0,0,0,.2);border-top-color:var(--gd);width:10px;height:10px;margin-right:3px;"></span>':'')+
       esc(statusLabel)+'</span>'
       +(q.status==='error'&&q.result?'<div style="font-size:10px;color:var(--err-tx);margin-top:2px;">'+esc(q.result)+'</div>':'')
+      +cpChip(q)
       +'</td>'
       +'<td data-label=""><button class="q-remove" onclick="removeQueueItem('+i+')" title="제거" aria-label="'+esc(q.file.name)+' 제거"'
       +(_uploading||q.status==='uploading'?' disabled':'')+'>&#x2715;</button></td>'
@@ -926,6 +962,7 @@ async function doBatchUpload(){
         }else{
           q.status='done';
           q.result=data.committed?'커밋 완료':'등록 완료';
+          q.compat=data.compat||null;
           successes++;
         }
       }
@@ -946,11 +983,11 @@ async function doBatchUpload(){
   if(failures===0){
     sm.className='batch-summary show ok';
     sm.innerHTML='<h4>전체 '+successes+'건 업로드 완료</h4>'
-      +'<p style="margin:0;font-size:12.5px;">배포 반영까지 1~2분 걸립니다.</p>';
+      +'<p style="margin:0;font-size:12.5px;">배포 반영까지 1~2분 걸립니다.</p>'+cpSummary();
   }else{
     sm.className='batch-summary show mixed';
     sm.innerHTML='<h4>\u26A0\uFE0F '+successes+'건 성공, '+failures+'건 실패</h4>'
-      +'<p style="margin:0;font-size:12.5px;">실패한 항목은 대기열에서 상태를 확인해주세요.</p>';
+      +'<p style="margin:0;font-size:12.5px;">실패한 항목은 대기열에서 상태를 확인해주세요.</p>'+cpSummary();
   }
   }finally{
     /* 도중에 예외가 나도 단추가 영영 잠기지 않게 */

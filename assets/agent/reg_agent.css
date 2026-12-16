@@ -1505,3 +1505,11 @@ body.dark .ra-scope{--ln-k0:#338ced;--ln-k1:#e76624;--ln-k2:#00a888;}
 .ra-scope .ra-stat b small{font-size:.6em;font-weight:500;color:var(--color-muted);}
 @media (max-width:900px){.ra-scope .ln-grid{grid-template-columns:1fr;}
 .ra-scope .ln-svg{min-height:300px;}}
+/* ── 원본 형식 호환성 안내 ── */
+.ra-scope .ra-cp{margin:var(--space-xs) 0 var(--space-sm);}
+.ra-scope .ra-cp>summary{display:flex;align-items:center;gap:var(--space-2xs);flex-wrap:wrap;cursor:pointer;}
+.ra-scope .ra-cp-l{list-style:none;margin:var(--space-xs) 0;padding:0;max-height:360px;overflow:auto;font-size:13px;}
+.ra-scope .ra-cp-l>li{padding:var(--space-xs) 0;border-top:1px dashed var(--bd);}
+.ra-scope .ra-cp-h{display:flex;align-items:center;gap:var(--space-xs);flex-wrap:wrap;}
+.ra-scope .ra-cp-l ul{margin:var(--space-2xs) 0 0;padding-left:var(--space-md);color:var(--color-ink-2);line-height:1.6;}
+.ra-scope .ra-cp-fix{color:var(--color-ink);}
