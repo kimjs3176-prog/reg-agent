@@ -50,7 +50,7 @@ const RA_TABS=[
   ['amend','개정','수정안 · 신구조문대비표 · 인용 정정'],
   ['bulk','일괄 정비','바뀐 용어·명칭을 모든 내규에 반영'],
   ['upper','상위법 영향','상위법 개정 → 개정 후보 조문'],
-  ['graph','인용 관계','내규 사이 인용 관계·파급 범위'],
+  ['graph','인용 관계','내규 사이·법령과 내규의 인용 관계망'],
   ['proc','절차 안내','기관 제·개정 절차와 할 일'],
   ['ledger','작업 실적','저장한 산출물 · AI 활용 · 사람 검토'],
 ];
@@ -98,7 +98,7 @@ const RA_PAGE={
   bulk:['용어·명칭 일괄 정비',[['search','용어 검색'],['bulk','조사까지 교정'],['doc','개정문·부칙']]],
   upper:['상위법 개정 영향 분석',[['upper','법령 개정'],['search','인용 조문'],['alert','개정 후보'],['amend','개정 착수'],['graph','법령 조문 지도']]],
   check:['내규 점검',[['search','없는 조문 인용'],['doc','내규명'],['alert','옛 명칭·직위'],['check','조 번호']]],
-  graph:['내규 인용 관계',[['graph','영향 범위'],['bulk','간접 영향'],['alert','옛 명칭 인용'],['amend','정비 착수']]],
+  graph:['내규 인용 관계',[['graph','영향 범위'],['bulk','간접 영향'],['upper','법령 관계망'],['alert','옛 명칭 인용'],['amend','정비 착수']]],
   proc:['제·개정 절차 안내',[['proc','해당 여부'],['check','단계 체크'],['doc','문서 준비']]],
   ledger:['작업 실적',[['spark','AI 결과'],['check','사람 검토'],['doc','업무 문서'],['ledger','실적 대장']]],
 };
@@ -4789,7 +4789,10 @@ function raGraphBulk(oldName, newName){
   Object.assign(RA.bulk,{old:oldName,neu:newName,whole:true,res:null,sel:{},only:from.length?from:null,reason:`「${oldName}」의 명칭이 「${newName}」${raRo(newName)} 바뀜에 따라 이를 인용하는 ${RA_ORG.reg_word}를 일괄 정비하려는 것임.`});
   RA.tab='bulk'; _raSave(); openRegAgent(); setTimeout(raBulkRun,50);
 }
+function raGraphSeg(){ const m=(RA.graph||{}).mode==='law';
+  return `<div class="ra-row ln-mode"><div class="ra-seg" role="group" aria-label="관계 보기"><button class="${m?'':'on'}" aria-pressed="${!m}" onclick="raGraphMode('')">${_e(RA_ORG.reg_word)} ↔ ${_e(RA_ORG.reg_word)}</button><button class="${m?'on':''}" aria-pressed="${m}" onclick="raGraphMode('law')">법령 ↔ ${_e(RA_ORG.reg_word)}</button></div></div>`; }
 function raGraphView(){
+  if((RA.graph||{}).mode==='law') return `<div class="ra-wide" id="raGraph">${raGraphSeg()}${raLawNetView()}</div>`;
   if(!_raGraph){ setTimeout(raGraphLoad,0); return `<div class="ra-wide" id="raGraph">${raSpin('인용 관계 준비 중…')}</div>`; }
   const d=_raGraph, G=RA.graph||{sel:''}, st=d.stats;
   const hubs=[...d.nodes].sort((a,b)=>b.in-a.in).filter(n=>n.in).slice(0,10);
@@ -4797,7 +4800,7 @@ function raGraphView(){
   // 명칭 오류: 같은 이름끼리 묶어 일괄 정비로 넘긴다
   const grp={}; d.broken.forEach(b=>{ const g=grp[b.name]=grp[b.name]||{name:b.name,near:b.near,kind:b.kind,regs:0,count:0}; g.regs++; g.count+=b.count; });
   const bl=Object.values(grp).sort((a,b)=>b.regs-a.regs||b.count-a.count);
-  return `<div class="ra-wide" id="raGraph">`+
+  return `<div class="ra-wide" id="raGraph">`+raGraphSeg()+
     raStats([{v:st.regs,l:`개 ${RA_ORG.reg_word}`,ic:'doc',tone:'acc'},{v:st.edges,l:'인용 관계',ic:'graph',tone:'acc'},{v:top?top.in:0,l:top?`최다 인용 「${top.title}」`:'최다 인용',ic:'bulk',tone:'warn',tip:'인용이 많을수록 개정 시 함께 검토할 내규가 많습니다'},{v:st.isolated,l:'다른 내규와 연결 없음',ic:'info',tone:'n'},{v:st.broken,l:'옛 명칭·없는 내규명 인용',ic:'alert',tone:st.broken?'bad':'ok'}])+
     raSec(1,'개정 영향 범위',raTip('고른 '+RA_ORG.reg_word+'를 가운데에 두고, 왼쪽은 이 '+RA_ORG.reg_word+'를 「명칭」으로 인용하는 '+RA_ORG.reg_word+'(개정·폐지·명칭 변경 때 함께 검토), 오른쪽은 이 '+RA_ORG.reg_word+'가 인용하는 '+RA_ORG.reg_word+'입니다.'),raGraphFocus(d,G.sel))+
     raPair(raSec(2,'많이 인용되는 내규 Top 10',raTip('개정·폐지·명칭 변경 때 파급이 큰 내규입니다. 막대를 누르면 위에서 영향 범위를 봅니다.'),
@@ -4807,6 +4810,157 @@ function raGraphView(){
           `<span class="ra-chip ${g.kind==='stale'?'warn':'hi'}">${g.kind==='stale'?'옛 명칭':'목록에 없음'}</span>${g.near?`<button class="svc-btn sm" onclick="raGraphBulk('${_a(g.name)}','${_a(g.near)}')">${raIc('bulk')}일괄 정비 검토</button>`:''}</li>`).join('')+`</ul>`+(bl.length>12?`<div class="ra-meta">외 ${bl.length-12}건</div>`:'')
           :`<div class="ra-ok">${raIc('check')}명칭 오류 인용 없음</div>`))+
     `<div class="ra-foot"><button class="svc-btn ghost sm" onclick="_raGraph=null;raGraphLoad()">다시 분석</button></div></div>`;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 법령–내규 관계망 — 내규가 인용·준용하는 법령(법률·시행령·시행규칙)을 그물로. 법령이 바뀌면 함께 볼 내규, 한 내규가 기대는 법령을 한눈에
+// ══════════════════════════════════════════════════════════════════════════
+const RA_LN_W=1000, RA_LN_H=720, RA_LN_KIND=['법률','시행령','시행규칙'];
+let _raLawNet=null, _raLnLay={}, _raLnVB=null, _raLnDrag=null;
+function raLn(){ const G=RA.graph=RA.graph||{sel:''}; if(!G.ln||typeof G.ln!=='object') G.ln={min:2,t:'',k:''}; return G.ln; }
+function raGraphMode(m){ RA.graph=RA.graph||{sel:''}; RA.graph.mode=m==='law'?'law':''; _raSave(); raKeepFocus(()=>raRerender('graph')); }
+async function raLawNetLoad(){
+  if(_raBusy.lawnet) return; _raBusy.lawnet=true;
+  try{ const d=await raGet('/api/regagent/lawnet');
+    if(d&&d.success&&Array.isArray(d.laws)){ d.laws.forEach((x,i)=>{ x.i=i; x.e=[]; }); d.regs.forEach((x,i)=>{ x.i=i; x.e=[]; });
+      d.edges.forEach(e=>{ d.laws[e.l].e.push(e); d.regs[e.r].e.push(e); }); _raLawNet=d; }
+    else _raLawNet={err:(d&&d.error)||'분석 실패'};
+    _raLnLay={}; _raLnVB=null;
+  } finally{ _raBusy.lawnet=false; }
+  raRerender('graph');
+}
+// 보이는 법령 기준: 내규 min 개 이상이 인용한 법령. 그런 법령이 몇 안 되는 기관은 전체를 보인다
+function raLnMin(d){ const m=[1,2,3].includes(raLn().min)?raLn().min:2; return d.laws.filter(x=>x.regs>=m).length<6?1:m; }
+function raLnSelObj(d){ const L=raLn(); if(L.t==='l') { const o=d.laws.find(x=>x.name===L.k); return o?{t:'l',o}:null; }
+  if(L.t==='r'){ const o=d.regs.find(x=>x.slug===L.k); return o?{t:'r',o}:null; } return null; }
+// 힘 배치(결정적): 법령은 안쪽 원, 내규는 인용하는 법령 방향의 바깥 원에서 시작해 서로 밀고 인용선이 당긴다
+function raLnLayout(d, min){
+  if(_raLnLay[min]) return _raLnLay[min];
+  const laws=d.laws.filter(x=>x.regs>=min), ls=new Set(laws.map(x=>x.i));
+  const regs=d.regs.filter(r=>r.e.some(e=>ls.has(e.l))), rs=new Set(regs.map(r=>r.i));
+  const N=[], id={};
+  [...laws].sort((a,b)=>a.base.localeCompare(b.base,'ko')||a.i-b.i).forEach((x,j,arr)=>{ const a=2*Math.PI*j/arr.length; id['l'+x.i]=N.length; N.push({l:1,x:Math.cos(a)*200,y:Math.sin(a)*200}); });
+  regs.forEach((r,j)=>{ let sx=0, sy=0; r.e.forEach(e=>{ const n=N[id['l'+e.l]]; if(n){ sx+=n.x; sy+=n.y; } });
+    const a=Math.atan2(sy,sx)+(j%7-3)*0.06, R=330+(j%5)*14; id['r'+r.i]=N.length; N.push({l:0,x:Math.cos(a)*R,y:Math.sin(a)*R}); });
+  const links=[];
+  d.edges.forEach(e=>{ if(ls.has(e.l)&&rs.has(e.r)) links.push([id['l'+e.l],id['r'+e.r],92,0.06]); });
+  d.family.forEach(([a,b])=>{ if(ls.has(a)&&ls.has(b)) links.push([id['l'+a],id['l'+b],56,0.1]); });
+  const n=N.length, K2=64*64, IT=300, dx=new Float64Array(n), dy=new Float64Array(n);
+  for(let it=0;it<IT;it++){ const T=38*(1-it/IT)+0.5; dx.fill(0); dy.fill(0);
+    for(let a=0;a<n;a++) for(let b=a+1;b<n;b++){ let x=N[a].x-N[b].x, y=N[a].y-N[b].y, d2=x*x+y*y;
+      if(d2<0.01){ x=((a*7+b)%5-2)||1; y=((a+b*3)%5-2)||1; d2=x*x+y*y; }
+      const f=K2*(N[a].l&&N[b].l?2.4:1)/d2; dx[a]+=x*f; dy[a]+=y*f; dx[b]-=x*f; dy[b]-=y*f; }
+    links.forEach(([a,b,len,s])=>{ const x=N[a].x-N[b].x, y=N[a].y-N[b].y, dd=Math.hypot(x,y)||1, f=(dd-len)*s/dd; dx[a]-=x*f; dy[a]-=y*f; dx[b]+=x*f; dy[b]+=y*f; });
+    for(let a=0;a<n;a++){ dx[a]-=N[a].x*0.035; dy[a]-=N[a].y*0.035; const m=Math.hypot(dx[a],dy[a])||1, st=Math.min(m,T); N[a].x+=dx[a]/m*st; N[a].y+=dy[a]/m*st; } }
+  let x0=Infinity, x1=-Infinity, y0=Infinity, y1=-Infinity; N.forEach(p=>{ x0=Math.min(x0,p.x); x1=Math.max(x1,p.x); y0=Math.min(y0,p.y); y1=Math.max(y1,p.y); });
+  const px=110, py=56, fx=(RA_LN_W-2*px)/((x1-x0)||1), fy=(RA_LN_H-2*py)/((y1-y0)||1);
+  const P={}; Object.keys(id).forEach(k=>{ const p=N[id[k]]; P[k]=[+(px+(p.x-x0)*fx).toFixed(1), +(py+(p.y-y0)*fy).toFixed(1)]; });
+  return _raLnLay[min]={laws,regs,ls,rs,P};
+}
+function raLnR(x){ return +(6+3*Math.sqrt(x.regs)).toFixed(1); }
+function raLnShort(s,n){ s=String(s||''); return s.length>n?s.slice(0,n-1)+'…':s; }
+function raLnSvg(d, min, sel){
+  const lay=raLnLayout(d,min), P=lay.P, onL=new Set(), onR=new Set();
+  if(sel){ if(sel.t==='l'){ onL.add(sel.o.i); sel.o.e.forEach(e=>onR.add(e.r)); d.family.forEach(([a,b])=>{ if(a===sel.o.i) onL.add(b); if(b===sel.o.i) onL.add(a); }); }
+    else{ onR.add(sel.o.i); sel.o.e.forEach(e=>onL.add(e.l)); } }
+  const eOn=e=>!!sel&&(sel.t==='l'?e.l===sel.o.i:e.r===sel.o.i);
+  const top=new Set([...lay.laws].sort((a,b)=>b.regs-a.regs||a.i-b.i).slice(0,24).map(x=>x.i));
+  const isSel=(t,i)=>!!sel&&sel.t===t&&sel.o.i===i;
+  // 이름표는 겹치지 않는 것만(고른 것 → 인용 많은 순). 빠진 이름은 마우스를 올리거나 오른쪽 목록에서 본다
+  const boxes=[], lab={}, fit=(k,x,y,w)=>{ const b=[x,y-15,x+w,y+4]; if(b[0]<4||b[2]>RA_LN_W-4||boxes.some(c=>b[0]<c[2]&&c[0]<b[2]&&b[1]<c[3]&&c[1]<b[3])) return; boxes.push(b); lab[k]=1; };
+  const tw=t=>[...t].reduce((n,c)=>n+(c.charCodeAt(0)>255?15.5:8.5),0);
+  if(sel&&sel.t==='r'){ const p=P['r'+sel.o.i]; fit('r'+sel.o.i,p[0]+11,p[1]+5,tw(raLnShort(sel.o.title,18))); }
+  [...lay.laws].filter(x=>sel?onL.has(x.i):top.has(x.i)).sort((a,b)=>isSel('l',b.i)-isSel('l',a.i)||b.regs-a.regs).forEach(x=>{ const p=P['l'+x.i], t=raLnShort(x.name,20), w=tw(t); fit('l'+x.i,p[0]-w/2,p[1]-raLnR(x)-6,w); });
+  if(sel) lay.regs.filter(r=>onR.has(r.i)&&!isSel('r',r.i)).forEach(r=>{ const p=P['r'+r.i], t=raLnShort(r.title,18); fit('r'+r.i,p[0]+11,p[1]+5,tw(t)); });
+  const key=`onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.dispatchEvent(new MouseEvent('click',{bubbles:true}))}"`;
+  const fam=d.family.filter(([a,b])=>lay.ls.has(a)&&lay.ls.has(b)).map(([a,b])=>{ const p=P['l'+a], q=P['l'+b];
+    return `<line class="ln-f${sel&&(isSel('l',a)||isSel('l',b))?' on':''}" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}"/>`; }).join('');
+  const es=d.edges.filter(e=>lay.ls.has(e.l)&&lay.rs.has(e.r)).sort((a,b)=>eOn(a)-eOn(b)).map(e=>{ const p=P['l'+e.l], q=P['r'+e.r];
+    return `<line class="ln-e${e.jun?' jun':''}${eOn(e)?' on':''}" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke-width="${(1+Math.min(e.n,8)*0.35).toFixed(2)}"/>`; }).join('');
+  const rn=lay.regs.map(r=>{ const p=P['r'+r.i], on=onR.has(r.i), s=isSel('r',r.i);
+    return [on,`<g class="ln-n reg${on?' on':''}${s?' sel':''}" data-t="r" data-i="${r.i}" tabindex="0" role="button" aria-pressed="${s}" aria-label="${_e(RA_ORG.reg_word)} ${_e(r.title)}, 인용 법령 ${r.laws}개" transform="translate(${p[0]} ${p[1]})" onclick="raLnSelI('r',${r.i})" ${key}>`+
+      `<circle class="ln-hit" r="14"/><rect class="ln-m" x="-6" y="-6" width="12" height="12" rx="2.5"/>${lab['r'+r.i]?`<text x="11" y="5">${_e(raLnShort(r.title,18))}</text>`:''}</g>`]; });
+  const lw=[...lay.laws].sort((a,b)=>b.regs-a.regs).map(x=>{ const p=P['l'+x.i], on=onL.has(x.i), s=isSel('l',x.i), r=raLnR(x), k=Math.max(0,RA_LN_KIND.indexOf(x.kind));
+    return [on,`<g class="ln-n law k${k}${on?' on':''}${s?' sel':''}" data-t="l" data-i="${x.i}" tabindex="0" role="button" aria-pressed="${s}" aria-label="${_e(x.kind)} ${_e(x.name)}, 인용 ${_e(RA_ORG.reg_word)} ${x.regs}개" transform="translate(${p[0]} ${p[1]})" onclick="raLnSelI('l',${x.i})" ${key}>`+
+      `<circle class="ln-hit" r="${r+7}"/><circle class="ln-m" r="${r}"/>${lab['l'+x.i]?`<text y="${-r-6}" text-anchor="middle">${_e(raLnShort(x.name,20))}</text>`:''}</g>`]; });
+  const front=a=>a.sort((x,y)=>x[0]-y[0]).map(x=>x[1]).join('');   // 고른 것과 이웃을 위에 그린다
+  const vb=_raLnVB||{x:0,y:0,w:RA_LN_W,h:RA_LN_H};
+  return `<svg id="raLnSvg" class="ln-svg${sel?' has-sel':''}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" role="group" aria-label="법령과 ${_e(RA_ORG.reg_word)}의 인용 관계망 — 법령 ${lay.laws.length}개, ${_e(RA_ORG.reg_word)} ${lay.regs.length}개"`+
+    ` onpointerdown="raLnPan(event)" onpointermove="raLnPan(event)" onpointerup="raLnPan(event)" onpointercancel="raLnPan(event)" onpointerleave="raLnTip(null)">${fam}${es}${front(rn)}${front(lw)}</svg>`;
+}
+function raLnSelI(t,i){ const d=_raLawNet; if(!d||d.err) return; const o=(t==='l'?d.laws:d.regs)[i]; if(!o) return;
+  const L=raLn(), k=t==='l'?o.name:o.slug, same=L.t===t&&L.k===k; L.t=same?'':t; L.k=same?'':k;
+  if(!same&&!raLnLayout(d,raLnMin(d))[t==='l'?'ls':'rs'].has(i)) L.min=1;          // 지금 기준에서 안 보이는 것을 골랐으면 전체로
+  _raSave(); const y=window.scrollY; raKeepFocus(()=>raRerender('graph')); window.scrollTo(0,y); }
+function raLnClear(){ const L=raLn(); L.t=''; L.k=''; _raSave(); raKeepFocus(()=>raRerender('graph')); }
+function raLnSetMin(m){ raLn().min=m; _raLnVB=null; _raSave(); raKeepFocus(()=>raRerender('graph')); }
+function raLnPick(v){ const d=_raLawNet; if(!d||d.err) return; const k=x=>String(x).replace(/[「」\s]/g,''); if(!k(v)) return;
+  const l=d.laws.find(x=>k(x.name)===k(v)); if(l) return raLnSelI('l',l.i);
+  const r=d.regs.find(x=>k(x.title)===k(v)); if(r) return raLnSelI('r',r.i);
+  _toast(`「${v}」${raEul(v)} 관계망에서 찾지 못했습니다(법령을 인용하지 않는 ${RA_ORG.reg_word}는 나오지 않습니다).`); }
+function raLnZoom(f){ const s=document.getElementById('raLnSvg'); if(!s) return; const v=_raLnVB||{x:0,y:0,w:RA_LN_W,h:RA_LN_H};
+  if(!f){ _raLnVB=null; s.setAttribute('viewBox',`0 0 ${RA_LN_W} ${RA_LN_H}`); return; }
+  const w=Math.max(RA_LN_W/6,Math.min(RA_LN_W*1.5,v.w*f)), h=w*RA_LN_H/RA_LN_W;
+  _raLnVB={x:v.x+(v.w-w)/2,y:v.y+(v.h-h)/2,w,h}; s.setAttribute('viewBox',`${_raLnVB.x} ${_raLnVB.y} ${w} ${h}`); }
+// 빈 곳을 끌면 화면을 옮기고, 표식 위에서는 이름·개수를 띄운다
+function raLnPan(e){ const s=e.currentTarget, v=_raLnVB||{x:0,y:0,w:RA_LN_W,h:RA_LN_H};
+  if(e.type==='pointerdown'){ if(e.target.closest&&e.target.closest('.ln-n')) return; _raLnDrag={x:e.clientX,y:e.clientY,v:{...v}}; try{ s.setPointerCapture(e.pointerId); }catch(_){} return; }
+  if(e.type==='pointermove'){ if(!_raLnDrag){ raLnTip(e); return; } const k=_raLnDrag.v.w/(s.clientWidth||RA_LN_W);
+    _raLnVB={..._raLnDrag.v,x:_raLnDrag.v.x-(e.clientX-_raLnDrag.x)*k,y:_raLnDrag.v.y-(e.clientY-_raLnDrag.y)*k}; s.setAttribute('viewBox',`${_raLnVB.x} ${_raLnVB.y} ${_raLnVB.w} ${_raLnVB.h}`); return; }
+  _raLnDrag=null; }
+function raLnTip(e){ const tip=document.getElementById('raLnTip'); if(!tip) return; const g=e&&e.target.closest&&e.target.closest('.ln-n'), d=_raLawNet;
+  if(!g||!d||d.err){ tip.hidden=true; return; }
+  const o=(g.dataset.t==='l'?d.laws:d.regs)[+g.dataset.i]; if(!o){ tip.hidden=true; return; }
+  tip.innerHTML=g.dataset.t==='l'?`<b>「${_e(o.name)}」</b><span>${_e(o.kind)} · ${_e(RA_ORG.reg_word)} ${o.regs}개가 인용 · ${o.refs}곳</span>`:`<b>「${_e(o.title)}」</b><span>${_e(o.category||RA_ORG.reg_word)} · 법령 ${o.laws}개 인용</span>`;
+  const box=tip.parentElement.getBoundingClientRect(); tip.hidden=false;
+  const x=Math.min(e.clientX-box.left+14, box.width-tip.offsetWidth-6), y=e.clientY-box.top+14;
+  tip.style.left=Math.max(6,x)+'px'; tip.style.top=(y+tip.offsetHeight>box.height?y-tip.offsetHeight-22:y)+'px'; }
+function raLnUpper(law){ Object.assign(RA.upper,{law,arts:'',old:'',neu:''}); _raSave(); raTab('upper'); setTimeout(raUpperRun,50); }
+function raLnToMap(law){ RA.upper.map=RA.upper.map||{q:'',open:''}; RA.upper.map.q=''; RA.upper.map.open=law; _raSave(); raTab('upper'); setTimeout(()=>{ const el=document.getElementById('raLawMap'); if(el&&el.scrollIntoView) el.scrollIntoView({block:'start'}); },200); }
+function raLnRegGraph(slug){ RA.graph.mode=''; RA.graph.sel=slug; _raSave(); raRerender('graph'); }
+function raLnDot(kind){ return `<i class="ln-dot k${Math.max(0,RA_LN_KIND.indexOf(kind))}" aria-hidden="true"></i>`; }
+function raLnSide(d, sel){
+  const arts=e=>e.arts.length?`<div class="ra-sub">${_e(e.arts.join(', '))}${e.more?` 외 ${e.more}개 조`:''}</div>`:'';
+  const chips=e=>(e.n>1?`<span class="ra-chip">${e.n}회</span>`:'')+(e.jun?`<span class="ra-chip warn" title="이 법령의 규정을 준용합니다">준용</span>`:'');
+  if(!sel){ const hubs=d.laws.slice(0,8);
+    return `<div class="ln-side"><div class="ra-ih">법령이나 ${_e(RA_ORG.reg_word)}를 고르세요</div><p class="ra-sub">그림의 표식을 누르거나 위 입력 칸에서 이름으로 찾습니다. 법령을 고르면 그 법령을 인용하는 ${_e(RA_ORG.reg_word)}가, ${_e(RA_ORG.reg_word)}를 고르면 그 ${_e(RA_ORG.reg_word)}가 기대는 법령이 나옵니다.</p>`+
+      `<div class="ra-ih">많이 인용되는 법령</div><ul class="ra-gf-l">${hubs.map(x=>`<li>${raLnDot(x.kind)}<button class="ra-link" onclick="raLnSelI('l',${x.i})">${_e(x.name)}</button><span class="ra-chip">${x.regs}개</span></li>`).join('')}</ul></div>`; }
+  if(sel.t==='l'){ const x=sel.o, es=[...x.e].sort((a,b)=>b.jun-a.jun||b.n-a.n);
+    const fam=d.family.filter(f=>f.includes(x.i)).map(f=>d.laws[f[0]===x.i?f[1]:f[0]]);
+    return `<div class="ln-side"><div class="ln-h">${raLnDot(x.kind)}<b>「${_e(x.name)}」</b></div><div class="ra-sub">${_e(x.kind)}${RA_VR}${_e(RA_ORG.reg_word)} ${x.regs}개가 인용${RA_VR}${x.refs}곳</div>`+
+      `<div class="ra-row">${raTabOk('upper')?`<button class="svc-btn sm yes" onclick="raLnUpper('${_a(x.name)}')">${raIc('upper')}이 법령이 바뀌면</button><button class="ra-chip btn" onclick="raLnToMap('${_a(x.name)}')">조문 지도</button>`:''}<a class="ra-link" href="${raLawUrl(x.name)}" target="_blank" rel="noopener">법령 원문↗</a><button class="ra-link" onclick="raLnClear()">선택 해제</button></div>`+
+      (fam.length?`<div class="ra-ih">같은 법령 체계</div><div class="ra-regs-cats">${fam.map(f=>`<button class="ra-chip btn" onclick="raLnSelI('l',${f.i})">${raLnDot(f.kind)}${_e(f.kind)} <b>${f.regs}</b></button>`).join('')}</div>`:'')+
+      `<div class="ra-ih">이 법령을 인용하는 ${_e(RA_ORG.reg_word)} <b>${es.length}</b></div><ul class="ra-gf-l ln-l">${es.map(e=>{ const r=d.regs[e.r];
+        return `<li><div><button class="ra-link" onclick="raLnSelI('r',${r.i})">${_e(r.title)}</button>${arts(e)}</div>${chips(e)}</li>`; }).join('')}</ul></div>`; }
+  const r=sel.o, es=[...r.e].sort((a,b)=>b.jun-a.jun||b.n-a.n);
+  return `<div class="ln-side"><div class="ln-h"><i class="ln-dot reg" aria-hidden="true"></i><b>「${_e(r.title)}」</b></div><div class="ra-sub">${_e(r.category||RA_ORG.reg_word)}${RA_VR}법령 ${r.laws}개 인용</div>`+
+    `<div class="ra-row"><button class="svc-btn sm yes" onclick="raCheckToAmend('${_a(r.slug)}','${_a(r.title)}')">${raIc('amend')}개정 작업</button><button class="ra-chip btn" onclick="raLnRegGraph('${_a(r.slug)}')">${_e(RA_ORG.reg_word)} 사이 인용</button><a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">원문↗</a><button class="ra-link" onclick="raLnClear()">선택 해제</button></div>`+
+    `<div class="ra-ih">이 ${_e(RA_ORG.reg_word)}가 인용하는 법령 <b>${es.length}</b></div><ul class="ra-gf-l ln-l">${es.map(e=>{ const x=d.laws[e.l];
+      return `<li><div>${raLnDot(x.kind)}<button class="ra-link" onclick="raLnSelI('l',${x.i})">${_e(x.name)}</button>${arts(e)}</div>${chips(e)}</li>`; }).join('')}</ul></div>`;
+}
+function raLawNetView(){
+  if(!_raLawNet){ setTimeout(raLawNetLoad,0); return raSpin('법령과 내규의 인용 관계를 분석하는 중…'); }
+  const d=_raLawNet, again=`<div class="ra-foot"><button class="svc-btn ghost sm" onclick="_raLawNet=null;raRerender('graph')">다시 분석</button></div>`;
+  if(d.err) return raErr(d.err)+again;
+  if(!d.laws.length) return `<div class="ra-empty sm">${raIc('info')}법령(「…법」·시행령·시행규칙)을 인용한 ${_e(RA_ORG.reg_word)}가 없습니다.</div>`;
+  const L=raLn(), min=raLnMin(d), sel=raLnSelObj(d), st=d.stats, lay=raLnLayout(d,min), hid=d.laws.length-lay.laws.length;
+  const seg=[[3,'3개 이상'],[2,'2개 이상'],[1,'전체']].map(([m,l])=>`<button class="${min===m?'on':''}" aria-pressed="${min===m}" onclick="raLnSetMin(${m})">${l}</button>`).join('');
+  const ctl=`<div class="ra-row ln-ctl"><label class="ra-f" style="margin:0;min-width:240px;flex:1"><span>법령·${_e(RA_ORG.reg_word)} 찾기</span>`+
+    `<input class="ra-in" list="raLnList" placeholder="법령명 또는 ${_e(RA_ORG.reg_word)}명" value="${sel?_e(sel.t==='l'?sel.o.name:sel.o.title):''}" onchange="raLnPick(this.value)"></label>`+
+    `<datalist id="raLnList">${d.laws.map(x=>`<option value="${_e(x.name)}">`).join('')}${d.regs.map(x=>`<option value="${_e(x.title)}">`).join('')}</datalist>`+
+    `<div class="ra-f" style="margin:0"><span>보이는 법령 — 인용한 ${_e(RA_ORG.reg_word)} 수</span><div class="ra-seg sm" role="group" aria-label="보이는 법령 기준">${seg}</div></div>`+
+    `<div class="ra-seg sm ln-zoom" role="group" aria-label="확대·축소"><button onclick="raLnZoom(0.8)" aria-label="확대">＋</button><button onclick="raLnZoom(1.25)" aria-label="축소">－</button><button onclick="raLnZoom(0)">맞춤</button></div></div>`;
+  const leg=`<div class="ln-leg" aria-label="범례">${RA_LN_KIND.map(k=>`<span>${raLnDot(k)}${k}</span>`).join('')}<span><i class="ln-dot reg" aria-hidden="true"></i>${_e(RA_ORG.reg_word)}</span>`+
+    `<span><i class="ln-line" aria-hidden="true"></i>인용(굵을수록 여러 번)</span><span><i class="ln-line jun" aria-hidden="true"></i>준용</span><span><i class="ln-line fam" aria-hidden="true"></i>같은 법령 체계</span><span class="ra-sub">원이 클수록 인용한 ${_e(RA_ORG.reg_word)}가 많습니다</span></div>`;
+  const regsTop=[...d.regs].sort((a,b)=>b.laws-a.laws).slice(0,10);
+  return raStats([{v:st.laws,l:'인용된 법령',ic:'upper',tone:'acc'},{v:`${st.regs}<small>/${st.all_regs}</small>`,l:`법령을 인용한 ${RA_ORG.reg_word}`,ic:'doc',tone:'acc'},{v:st.edges,l:'법령–내규 인용 관계',ic:'graph',tone:'acc'},{v:st.jun,l:'준용 관계',ic:'bulk',tone:st.jun?'warn':'n',tip:'법령의 규정을 그대로 따르는(준용) 관계입니다. 그 법령이 바뀌면 영향이 큽니다'},{v:st.solo,l:`${RA_ORG.reg_word} 한 곳만 인용한 법령`,ic:'info',tone:'n'}])+
+    raSec(1,'법령–내규 관계망',raTip('둥근 표식은 법령, 네모는 '+RA_ORG.reg_word+'입니다. 선은 '+RA_ORG.reg_word+'가 그 법령을 「명칭」으로 인용한다는 뜻입니다. 표식을 누르면 이어진 것만 또렷해지고 오른쪽에 목록이 나옵니다. 빈 곳을 끌면 화면이 움직입니다.'),
+      ctl+`<div class="ln-grid"><div class="ln-wrap">${raLnSvg(d,min,sel)}<div class="ln-tip" id="raLnTip" hidden></div>${leg}`+
+      (hid?`<div class="ra-meta">인용한 ${_e(RA_ORG.reg_word)}가 ${min}개 미만인 법령 ${hid}개는 숨겼습니다 — ‘전체’를 누르면 모두 보입니다.</div>`:'')+`</div>${raLnSide(d,sel)}</div>`)+
+    raPair(raSec(2,'많이 인용되는 법령 Top 10',raTip('이 법령이 개정되면 여러 '+RA_ORG.reg_word+'를 함께 검토해야 합니다. 막대를 누르면 관계망에서 고릅니다.'),
+        raBars(d.laws.slice(0,10).map(x=>({l:x.name,n:x.regs,tone:'acc',go:`raLnSelI('l',${x.i})`})),'개','많이 인용되는 법령')),
+      raSec(3,`법령을 많이 인용하는 ${_e(RA_ORG.reg_word)} Top 10`,raTip('여러 법령에 기대는 '+RA_ORG.reg_word+'입니다. 상위법 개정 때 먼저 살펴볼 대상입니다.'),
+        raBars(regsTop.map(x=>({l:x.title,n:x.laws,tone:'acc',go:`raLnSelI('r',${x.i})`})),'개','법령을 많이 인용하는 내규')))+again;
 }
 
 // ══════════════════════════════════════════════════════════════════════════

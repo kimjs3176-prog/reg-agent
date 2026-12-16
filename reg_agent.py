@@ -7361,6 +7361,94 @@ def law_links() -> dict:
     return v
 
 
+_LN = {"key": None, "v": None}
+_LN_TIDY = lambda n: re.sub(r"(\S)\s(\S법)$", r"\1\2", re.sub(r"\s*([·ㆍ･])\s*", "·", re.sub(r"\s*\([^)]*\)\s*", " ", n)).strip())
+
+
+def law_network() -> dict:
+    """법령–내규 관계망. 노드=법령(법률·시행령·시행규칙)과 내규, 간선=내규가 그 법령을 인용(횟수·인용한 법령 조·준용 여부).
+    {laws:[{name, kind, base, regs, refs}], regs:[{slug, title, category, laws}], edges:[{l, r, n, arts, jun}], family:[[l, l]], stats}"""
+    regs = all_regs()
+    rk = _regs_key(regs)
+    hit, v = _cache_get(_LN, rk)
+    if hit:
+        return v
+    spell = law_spelling()
+    L = law_links()
+    names = {_nk(n): n for n in L["laws"]}             # 조문 지도와 같은 표기를 쓴다
+    cnt: dict = {}                                     # (법령 키, 내규 번호) → 인용 횟수
+    disp: dict = {}                                    # 법령 키 → {표기: 횟수}
+    for i, r in enumerate(regs):
+        for a in r["articles"]:
+            if a["deleted"]:
+                continue
+            for m in _QUOTED_NAME.finditer(a["body"]):
+                nm = re.sub(r"\s+", " ", m.group(1)).strip()
+                if not _LAW_NAME_OK.search(nm) or len(nm) > 60 or len(_nk(nm)) < 3:
+                    continue
+                nm = law_official(nm)
+                nm = _LN_TIDY(_law_unbreak(spell.get(_nk(nm), nm)))
+                k = _nk(nm)
+                cnt[(k, i)] = cnt.get((k, i), 0) + 1
+                d = disp.setdefault(k, {})
+                d[nm] = d.get(nm, 0) + 1
+    slug_i = {r["slug"]: i for i, r in enumerate(regs)}
+    arts: dict = {}                                    # (법령 키, 내규 번호) → 인용한 법령 조
+    for x in L["rows"]:
+        k, i = _nk(x["law"]), slug_i.get(x["slug"])
+        if i is None:
+            continue
+        s = arts.setdefault((k, i), [])
+        if x["art"] not in s:
+            s.append(x["art"])
+    ji = jun_index()
+    jun = {(_nk(t["name"]), slug_i[sl]) for sl, rel in ji["by"].items() if sl in slug_i
+           for j in rel for t in j["targets"] if t.get("kind") != "self"}
+    keys = sorted({k for k, _ in cnt} | {k for k, _ in arts})
+    name_of = {k: names.get(k) or max(disp[k].items(), key=lambda kv: (kv[1], kv[0]))[0] for k in keys}
+    pairs = sorted(set(cnt) | set(arts))
+    per_law: dict = {}
+    for k, i in pairs:
+        per_law.setdefault(k, []).append(i)
+    order = sorted(keys, key=lambda k: (-len(per_law[k]), name_of[k]))
+    li = {k: n for n, k in enumerate(order)}
+    used = sorted({i for _, i in pairs})
+    ri = {i: n for n, i in enumerate(used)}
+    kind = lambda n: "시행규칙" if n.endswith("시행규칙") else "시행령" if n.endswith("시행령") else "법률"
+    base = lambda n: re.sub(r"\s*(시행령|시행규칙)$", "", n)
+    edges = []
+    for k, i in pairs:
+        al = sorted(arts.get((k, i), []), key=art_key)
+        edges.append({"l": li[k], "r": ri[i], "n": max(cnt.get((k, i), 0), len(al)),
+                      "arts": [art_label(a) for a in al[:12]], "more": max(0, len(al) - 12), "jun": (k, i) in jun})
+    laws = [{"name": name_of[k], "kind": kind(name_of[k]), "base": base(name_of[k]), "regs": len(per_law[k]),
+             "refs": sum(e["n"] for e in edges if e["l"] == li[k])} for k in order]
+    nlaw: dict = {}
+    for e in edges:
+        nlaw[e["r"]] = nlaw.get(e["r"], 0) + 1
+    rnodes = [{"slug": regs[i]["slug"], "title": regs[i]["title"], "category": regs[i]["category"], "laws": nlaw.get(ri[i], 0)} for i in used]
+    by_base: dict = {}
+    for n, x in enumerate(laws):
+        by_base.setdefault(_nk(x["base"]), []).append(n)
+    family = []                                        # 법률–시행령–시행규칙(같은 법령 체계)
+    for grp in by_base.values():
+        root = next((n for n in grp if laws[n]["kind"] == "법률"), None)
+        if root is None:
+            root = next((n for n in grp if laws[n]["kind"] == "시행령"), grp[0])
+        family += [[root, n] for n in grp if n != root]
+    v = {"laws": laws, "regs": rnodes, "edges": edges, "family": family,
+         "stats": {"laws": len(laws), "regs": len(rnodes), "all_regs": len(regs), "edges": len(edges),
+                   "jun": sum(1 for e in edges if e["jun"]), "solo": sum(1 for x in laws if x["regs"] == 1)}}
+    _cache_put(_LN, rk, v=v)
+    return v
+
+
+@bp.route("/api/regagent/lawnet")
+def ra_lawnet():
+    """법령–내규 관계망(법령·내규 노드와 인용 간선)."""
+    return jsonify({"success": True, **law_network()})
+
+
 @bp.route("/api/regagent/lawlinks", methods=["GET", "POST"])
 def ra_lawlinks():
     """법령 조문 지도. GET → 법령별 요약, POST {law} → 그 법령의 조별 인용 조문, POST {slug} → 한 내규가 인용한 법령 조문."""
