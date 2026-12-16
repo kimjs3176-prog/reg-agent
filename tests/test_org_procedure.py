@@ -173,3 +173,23 @@ def test_numbered_rules_regulation_title_is_found(ng, fake_alio):
         json.dump(man, open(mp, "w", encoding="utf-8"), ensure_ascii=False)
         shutil.rmtree(os.path.join(d, "regulations", "203_제규정관리규정"), ignore_errors=True)
         naegyu_orgs._ctx.pop(OID, None)
+
+
+def test_scanned_rules_regulation_is_reported(ng, fake_alio, monkeypatch):
+    """내규 관리 규정이 스캔본이라 불러오지 못했으면 '찾지 못함' 대신 읽지 못한 그 규정과 원본 링크를 알린다(운영 점검: 한국산업은행 내규관리세칙)."""
+    c = ng.app.test_client()
+    _prep(c)
+    import naegyu_orgs
+    real = naegyu_orgs.status
+
+    def fake_status(oid):
+        st = real(oid)
+        st["failed"] = [{"title": "내규관리세칙", "error": "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).",
+                         "url": "https://www.alio.go.kr/x", "kind": "perm"},
+                        {"title": "직제규정", "error": "스캔", "url": "", "kind": "perm"}]
+        return st
+    monkeypatch.setattr(naegyu_orgs, "status", fake_status)
+    r = _rpc(c, f"/mcp?org={OID}", "tools/call", {"name": "get_procedure", "arguments": {}})
+    txt = r["result"]["content"][0]["text"]
+    assert "원문 조문을 읽지 못했습니다" in txt and "「내규관리세칙」 https://www.alio.go.kr/x" in txt
+    assert "직제규정" not in txt
