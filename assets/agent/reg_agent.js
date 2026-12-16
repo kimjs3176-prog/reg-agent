@@ -3874,11 +3874,17 @@ function raCompatBox(){
   if(!_raCompat){ raCompatLoad(); return ''; }
   const rows=raArr(_raCompat.rows), c=_raCompat.counts||{}; if(!rows.length) return '';
   const open=(RA.regs||{}).cp?' open':'';
+  // 같은 등급·형식·이유끼리 묶는다(알리오 공시본은 구버전 HWP가 대부분이라 한 줄씩 늘어놓지 않는다)
+  const G=new Map(); rows.forEach(r=>{ const k=r.grade+'|'+(r.format||'')+'|'+(raArr(r.why)[0]||''); if(!G.has(k)) G.set(k,{r,list:[]}); G.get(k).list.push(r); });
+  const link=r=>`<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">${_e(r.title)}</a>`;
+  const body=[...G.values()].map(g=>{ const r=g.r, n=g.list.length;
+    return `<li><div class="ra-cp-h">${raCompatChip(r.grade)}<b>${_e(r.format||'')}</b><span class="ra-sub">${n}건</span></div>`+
+      `<ul>${raArr(r.why).map(w=>`<li>${_e(w)}</li>`).join('')}${raArr(r.fix).map(w=>`<li class="ra-cp-fix"><b>조치</b> ${_e(w)}</li>`).join('')}</ul>`+
+      (n<=6?`<div class="ra-cp-n">${g.list.map(link).join(RA_VR)}</div>`:`<details class="ra-det"><summary>해당 ${_e(RA_ORG.reg_word)} ${n}건 보기</summary><div class="ra-cp-n">${g.list.map(link).join(RA_VR)}</div></details>`)+`</li>`; }).join('');
   return `<details class="ra-det ra-cp"${open} ontoggle="RA.regs.cp=this.open;_raSave()"><summary>${raIc('info')}원본 형식 확인 <b>${rows.length}</b>건 <span class="ra-sub">${c.low?`호환 낮음 ${c.low}`:''}${c.low&&c.mid?RA_VR:''}${c.mid?`호환 보통 ${c.mid}`:''}${RA_VR}이유와 조치 방법 보기</span></summary>`+
-    `<p class="ra-sub">올린 파일 형식에 따라 본문을 읽어 들이는 정확도가 다릅니다. ‘낮음’은 검색·개정에 쓰이지 못하고, ‘보통’은 쓸 수 있지만 개정문·대비표를 원본과 대조해야 합니다.</p>`+
-    `<ul class="ra-cp-l">${rows.map(r=>`<li><div class="ra-cp-h">${raCompatChip(r.grade)}<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener"><b>${_e(r.title)}</b></a><span class="ra-sub">${_e(r.format||'')}</span></div>`+
-      `<ul>${raArr(r.why).map(w=>`<li>${_e(w)}</li>`).join('')}${raArr(r.fix).map(w=>`<li class="ra-cp-fix"><b>조치</b> ${_e(w)}</li>`).join('')}</ul></li>`).join('')}</ul>`+
-    `<div class="ra-row"><a class="svc-btn ghost sm" href="/upload" target="_blank" rel="noopener">${raIc('enact')}다시 올리기</a></div></details>`;
+    `<p class="ra-sub">원본 파일 형식에 따라 본문을 읽어 들이는 정확도가 다릅니다. ‘낮음’은 검색·개정에 쓰이지 못하고, ‘보통’은 쓸 수 있지만 개정문·대비표를 원본과 대조해야 합니다.</p>`+
+    `<ul class="ra-cp-l">${body}</ul>`+
+    (raOrgId()?'':`<div class="ra-row"><a class="svc-btn ghost sm" href="/upload" target="_blank" rel="noopener">${raIc('enact')}다시 올리기</a></div>`)+`</details>`;
 }
 // 개정 화면: 고른 내규가 ‘보통·낮음’이면 결과를 원본과 대조하라고 알린다
 function raAmendCompat(){ const A=RA.amend; if(!A||A.src==='paste'||!A.slug) return '';
@@ -3911,7 +3917,7 @@ function raRegsListView(){
   return `<div class="ra-meta" aria-live="polite">${list.length}건${pend}</div><ul class="ra-regs">`+list.map(r=>{ const h=H[r.slug], x=hits[r.slug], open=S.open===r.slug;
     return `<li class="${open?'on':''}"><div class="ra-regs-r"><span class="ra-regs-cat">${_e(r.category||'기타')}</span>`+
       `<div class="ra-regs-t"><a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener"><b>${_e(r.title)}</b></a>`+
-      `<div class="ra-sub">${_e(r.revision||'')}${RA_VR}<span class="ra-nw">${r.live}개 조${h?`${RA_VR}<span class="ra-gr g-${RA_GRADE[h.grade][1]}" title="건강 점수 ${raScoreTxt(h)}점">${h.grade}</span>`:''}</span>${r.compat&&r.compat!=='high'?' '+raCompatChip(r.compat):''}</div>`+
+      `<div class="ra-sub">${_e(r.revision||'')}${RA_VR}<span class="ra-nw">${r.live}개 조${h?`${RA_VR}<span class="ra-gr g-${RA_GRADE[h.grade][1]}" title="건강 점수 ${raScoreTxt(h)}점">${h.grade}</span>`:''}</span>${r.compat==='low'?' '+raCompatChip(r.compat):''}</div>`+
       (x&&x.first?`<ul class="ra-regs-hits">${raArr(x.arts||[x.first]).slice(0,3).map(t=>`<li><button class="ra-link" onclick="raRegsShowArt('${_a(r.slug)}','${_a(t.no)}')">${_e(raLbl(t.no))}${t.title?`(${_e(t.title)})`:''}</button> ${raMark(t.snip,S.q)}</li>`).join('')}</ul><div class="ra-hint">${x.hits}곳${(x.n_arts||0)>3?`${RA_VR}맞는 조문 ${x.n_arts}개 중 3개`:''}</div>`:'')+`</div>`+
       `<div class="ra-regs-a"><button class="ra-link" aria-expanded="${open&&S.view!=='rel'}" onclick="raRegsOpen('${_a(r.slug)}','arts')">조문 ${open&&S.view!=='rel'?'접기':'보기'}</button>`+
       `<button class="ra-link" aria-expanded="${open&&S.view==='rel'}" onclick="raRegsOpen('${_a(r.slug)}','rel')">관계·법령</button>`+

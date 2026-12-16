@@ -72,3 +72,13 @@ def test_screen_is_wired():
     assert ".ln-svg" in css and ".ln-n.k2 .ln-m" in css
     # 색만으로 구분하지 않는다: 범례 + 내규는 네모(모양), 표식마다 읽어 주는 이름
     assert "ln-leg" in src and re.search(r'<rect class="ln-m"', src) and src.count('aria-label="${_e(x.kind)}') == 1
+
+
+def test_own_regs_and_dongbeop_are_not_laws():
+    """기관 내규 ‘○○규정 시행규칙’과 ‘동법 시행령’은 법령이 아니다."""
+    import reg_agent
+    own = {reg_agent._nk("인사규정"): 1, reg_agent._nk("인사규정 시행규칙"): 1}
+    assert reg_agent._not_law("인사규정 시행규칙", own)
+    assert reg_agent._not_law("동법 시행령", {})
+    assert reg_agent._not_law("같은 법 시행규칙", {})
+    assert not reg_agent._not_law("근로기준법 시행령", own)

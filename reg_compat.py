@@ -11,13 +11,14 @@ import re
 
 LABEL = {"high": "호환 높음", "mid": "호환 보통", "low": "호환 낮음"}
 FORMAT = {".hwpx": "HWPX", ".docx": "DOCX", ".hwp": "HWP(구버전)", ".pdf": "PDF", ".html": "HTML", ".htm": "HTML",
-          ".txt": "텍스트", ".md": "텍스트"}
+          ".txt": "텍스트", ".md": "텍스트", ".zip": "압축 파일(ZIP)"}
 _STRUCTURED = (".hwpx", ".docx")                     # 문단·표 구조가 그대로 남는 형식
 _ART = re.compile(r"(?m)^\s*제\s*\d+\s*조")
 
 FIX_HWPX = "한/글에서 원본을 열어 ‘파일 → 다른 이름으로 저장 → HWPX’로 저장해 다시 올리세요."
 FIX_OCR = "원본 한글 파일이 없으면 스캔본에 글자 인식(OCR)을 해 글자가 선택되는 PDF로 만든 뒤 다시 올리세요."
 FIX_CHECK = "그대로 쓸 때는 개정문·신구조문대비표를 원본과 한 번 대조하세요."
+FIX_ALIO = "알리오 공시 원본을 그대로 불러온 것이라 다시 올릴 수 없습니다. 표·별표와 개정 결과는 원문 화면의 원본 파일로 확인하세요."
 FIX_NUM = "조 번호를 자동 번호(1조, 2조…)로 넣은 문서라면 번호를 글자(“제1조”)로 바꿔 저장해 다시 올리세요."
 
 
@@ -43,9 +44,10 @@ def _src_problem(text: str) -> str:
         return ""
 
 
-def assess(ext: str, text: str, failed: bool = False) -> dict:
+def assess(ext: str, text: str, failed: bool = False, source: str = "") -> dict:
     """→ {grade, label, ext, format, why:[…], fix:[…], can:{view, search, amend}}
-    grade: high=조문·표 구조까지 온전 / mid=쓸 수 있지만 원본 대조 필요 / low=본문을 못 읽었거나 조문으로 못 나눔."""
+    grade: high=조문·표 구조까지 온전 / mid=쓸 수 있지만 원본 대조 필요 / low=본문을 못 읽었거나 조문으로 못 나눔.
+    source="alio" 면 알리오 공시본 — 사용자가 다시 올릴 수 없으므로 조치는 ‘원본 파일로 확인’ 하나로 바꾼다."""
     ext = (ext or "").lower()
     t = (text or "").strip()
     fmt = FORMAT.get(ext, "알 수 없는 형식")
@@ -94,9 +96,13 @@ def assess(ext: str, text: str, failed: bool = False) -> dict:
                 why.append("HTML은 작성 방식에 따라 표·번호 서식이 일부 빠질 수 있습니다.")
             elif ext in (".txt", ".md"):
                 why.append("텍스트 파일에는 표·별표 서식이 없어 별표·서식은 글자로만 보입니다.")
+            elif ext == ".zip":
+                why.append("압축 파일 안의 문서에서 본문 글자만 뽑았습니다. 표·별표의 배치가 원본과 다를 수 있습니다.")
             else:
                 why.append("원본 형식을 알 수 없어 본문 글자만 사용합니다.")
             fix += [FIX_HWPX, FIX_CHECK]
+    if source == "alio" and fix:
+        fix = [FIX_ALIO]
     return {"grade": grade, "label": LABEL[grade], "ext": ext, "format": fmt, "why": why, "fix": fix, "can": can}
 
 

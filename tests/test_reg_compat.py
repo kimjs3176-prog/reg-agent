@@ -71,3 +71,18 @@ def test_upload_and_screens_are_wired():
     for f in ("assets/reg_agent.js", "assets/agent/reg_agent.js"):
         js = (ROOT / f).read_text(encoding="utf-8")
         assert "/api/regagent/compat" in js and "function raCompatBox()" in js and 'id="raAmendCompat"' in js
+
+
+def test_alio_source_gets_no_reupload_advice():
+    """알리오 공시본은 사용자가 다시 올릴 수 없다 — 원본 확인 안내만 준다."""
+    import reg_compat
+    a = reg_compat.assess(".hwp", "제1조(목적) 이 규정은 …\n제2조(정의) …", source="alio")
+    assert a["grade"] == "mid" and a["fix"] == [reg_compat.FIX_ALIO]
+    b = reg_compat.assess(".hwp", "제1조(목적) 이 규정은 …\n제2조(정의) …")
+    assert b["fix"] and reg_compat.FIX_ALIO not in b["fix"]
+
+
+def test_zip_is_named_and_mid():
+    import reg_compat
+    a = reg_compat.assess(".zip", "제1조(목적) 이 규정은 …\n제2조(정의) …")
+    assert a["format"] == "압축 파일(ZIP)" and a["grade"] == "mid"
