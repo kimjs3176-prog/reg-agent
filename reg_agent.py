@@ -2032,11 +2032,48 @@ def ai_amend(b: dict):
 @bp.route("/api/regagent/catalog")
 def ra_catalog():
     regs = all_regs()
+    cp = {x["slug"]: x["grade"] for x in compat_report()["rows"]}
     return jsonify({"success": True, "count": len(regs),
                     "regs": [{"slug": r["slug"], "title": r["title"], "category": r["category"],
                               "revision": r["revision"], "n": len(r["articles"]),
                               "live": sum(1 for a in r["articles"] if not a["deleted"]),
-                              "rev_date": rev_date(r.get("revision", ""))} for r in regs]})
+                              "rev_date": rev_date(r.get("revision", "")), "compat": cp.get(r["slug"], "high")} for r in regs]})
+
+
+_CP = {"key": None, "v": None}
+
+
+def compat_report() -> dict:
+    """등록된 내규 전부(본문을 못 읽어 목록에서 빠진 것 포함)의 원본 형식 호환성. {rows:[{slug,title,category,…assess}], counts}"""
+    if MCP_ONLY or req_external():
+        return {"rows": [], "counts": {"high": 0, "mid": 0, "low": 0}}
+    try:
+        key = os.path.getmtime(reg_chunks.MANIFEST)
+    except OSError:
+        key = 0
+    hit, v = _cache_get(_CP, key)
+    if hit:
+        return v
+    import reg_compat
+    rows = []
+    for m in _manifest():
+        slug = m.get("slug")
+        if not slug:
+            continue
+        a = reg_compat.assess(reg_compat.entry_ext(m), _reg_raw_text(slug))
+        rows.append({"slug": slug, "title": m.get("title") or slug.replace("_", " "), "category": m.get("category", ""), **a})
+    order = {"low": 0, "mid": 1, "high": 2}
+    rows.sort(key=lambda r: (order[r["grade"]], r["title"]))
+    v = {"rows": rows, "counts": reg_compat.summarize(rows)}
+    _cache_put(_CP, key, v=v)
+    return v
+
+
+@bp.route("/api/regagent/compat")
+def ra_compat():
+    """원본 형식 호환성 — 낮음·보통인 내규와 그 이유·조치 방법(높음은 개수만)."""
+    v = compat_report()
+    return jsonify({"success": True, "counts": v["counts"], "rows": [r for r in v["rows"] if r["grade"] != "high"]})
 
 
 @bp.route("/api/regagent/regs/search")

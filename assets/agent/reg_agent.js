@@ -279,7 +279,7 @@ if(typeof document!=='undefined'&&document.addEventListener) document.addEventLi
   if(document.visibilityState!=='visible'||!_raCatalog||raCatalog._chk) return; raCatalog._chk=1;
   try{ const d=await raGet('/api/regagent/catalog'); const regs=(d&&d.regs)||null;
     const sig=x=>x.map(r=>r.slug+'|'+(r.rev_date||'')+'|'+r.live).join(',');
-    if(regs&&_raCatalog&&sig(regs)!==sig(_raCatalog)){ _raCatalog=regs; _raRel={}; _raRegArts={}; _raRegHits=null; _raHealth=null; raRegsView._h=0;
+    if(regs&&_raCatalog&&sig(regs)!==sig(_raCatalog)){ _raCatalog=regs; _raCompat=null; _raRel={}; _raRegArts={}; _raRegHits=null; _raHealth=null; raRegsView._h=0;
       if(RA.tab==='regs') raRerender('regs'); _toast(`${RA_ORG.reg_word} 목록이 바뀌어 새로 불러왔습니다.`); }
   } finally{ raCatalog._chk=0; }
 });
@@ -992,7 +992,7 @@ function raAmendView(){
       `<label class="ra-f"><span>현행 원문 ${raTip(`“제1조(목적) …” 형식 그대로 붙여 넣으세요. 등록되지 않은 ${RA_ORG.reg_word}나 다른 기관 규정도 됩니다.`)}</span><textarea class="ra-ta mono" id="raPasteText" rows="8" oninput="raSet('amend.pasteText',this.value)">${_e(A.pasteText)}</textarea></label>`+
       `<div class="ra-row"><button class="svc-btn" onclick="raPasteLoad()">조문 읽기</button></div><div id="raArts">${A.pasted?raArtsView():''}</div>`
     :`<div class="ra-row"><input id="raRegIn" class="ra-in" list="raRegList" aria-label="개정할 ${_e(RA_ORG.reg_word)}명" style="max-width:340px" placeholder="${_e(RA_ORG.reg_word)}명 (예: ${_e(raExReg())})" value="${_e(A.title)}" onkeydown="if(event.key==='Enter')raPickReg()"><datalist id="raRegList"></datalist>`+
-      `<button class="svc-btn" onclick="raPickReg()">불러오기</button>${A.slug?`<a class="ra-link" href="${raRegUrl(A.slug)}" target="_blank" rel="noopener">원문</a>`:''}</div><div id="raArts">${raArtsView()}</div>`);
+      `<button class="svc-btn" onclick="raPickReg()">불러오기</button>${A.slug?`<a class="ra-link" href="${raRegUrl(A.slug)}" target="_blank" rel="noopener">원문</a>`:''}</div><div id="raAmendCompat">${raAmendCompat()}</div><div id="raArts">${raArtsView()}</div>`);
   const vn=A.valNote?`<div class="ra-note ra-note-i">${raIc('check')}<span>${_e(A.valNote)}</span><button class="ra-x" aria-label="닫기" onclick="RA.amend.valNote='';_raSave();raRerender('amend')">${raIc('x')}</button></div>`:'';
   const has=A.changes.length||raArr(A.appx).length, fold=has&&!A.toolsOpen;
   const sideF=`<label class="ra-f"><span>시행일</span>${raIn('amend.effective',A.effective,'비우면 “발령한 날”')}</label>`+
@@ -3864,6 +3864,28 @@ function raHealthTbody(rows){
 // 내규 목록 — 등록된 내규를 구분별로 찾아보고 원문·조문 보기·개정·점검으로 바로 간다
 // ══════════════════════════════════════════════════════════════════════════
 let _raRegHits=null, _raRegArts={};
+// 원본 형식 호환성(서버 reg_compat) — 낮음·보통인 내규와 이유·조치. 목록 위에 접어 두고, 개정 화면에서는 고른 내규만 알린다
+let _raCompat=null;
+function raCompatLoad(){ if(_raCompat||_raBusy.compat) return; _raBusy.compat=true;
+  raGet('/api/regagent/compat').then(d=>{ _raCompat=d&&d.success?d:{rows:[],counts:{high:0,mid:0,low:0}}; }).catch(()=>{ _raCompat={rows:[],counts:{high:0,mid:0,low:0}}; })
+    .finally(()=>{ _raBusy.compat=false; if(RA.tab==='regs') raRegsRedraw(); const el=document.getElementById('raAmendCompat'); if(el) el.innerHTML=raAmendCompat(); }); }
+function raCompatChip(g){ return g==='low'?`<span class="ra-chip hi">호환 낮음</span>`:g==='mid'?`<span class="ra-chip warn">호환 보통</span>`:''; }
+function raCompatBox(){
+  if(!_raCompat){ raCompatLoad(); return ''; }
+  const rows=raArr(_raCompat.rows), c=_raCompat.counts||{}; if(!rows.length) return '';
+  const open=(RA.regs||{}).cp?' open':'';
+  return `<details class="ra-det ra-cp"${open} ontoggle="RA.regs.cp=this.open;_raSave()"><summary>${raIc('info')}원본 형식 확인 <b>${rows.length}</b>건 <span class="ra-sub">${c.low?`호환 낮음 ${c.low}`:''}${c.low&&c.mid?RA_VR:''}${c.mid?`호환 보통 ${c.mid}`:''}${RA_VR}이유와 조치 방법 보기</span></summary>`+
+    `<p class="ra-sub">올린 파일 형식에 따라 본문을 읽어 들이는 정확도가 다릅니다. ‘낮음’은 검색·개정에 쓰이지 못하고, ‘보통’은 쓸 수 있지만 개정문·대비표를 원본과 대조해야 합니다.</p>`+
+    `<ul class="ra-cp-l">${rows.map(r=>`<li><div class="ra-cp-h">${raCompatChip(r.grade)}<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener"><b>${_e(r.title)}</b></a><span class="ra-sub">${_e(r.format||'')}</span></div>`+
+      `<ul>${raArr(r.why).map(w=>`<li>${_e(w)}</li>`).join('')}${raArr(r.fix).map(w=>`<li class="ra-cp-fix"><b>조치</b> ${_e(w)}</li>`).join('')}</ul></li>`).join('')}</ul>`+
+    `<div class="ra-row"><a class="svc-btn ghost sm" href="/upload" target="_blank" rel="noopener">${raIc('enact')}다시 올리기</a></div></details>`;
+}
+// 개정 화면: 고른 내규가 ‘보통·낮음’이면 결과를 원본과 대조하라고 알린다
+function raAmendCompat(){ const A=RA.amend; if(!A||A.src==='paste'||!A.slug) return '';
+  const c=(_raCatalog||[]).find(r=>r.slug===A.slug); if(!c||!c.compat||c.compat==='high') return '';
+  if(!_raCompat){ raCompatLoad(); }
+  const r=_raCompat&&raArr(_raCompat.rows).find(x=>x.slug===A.slug);
+  return `<div class="ra-note ra-note-i" role="note">${raIc('info')}<span>${raCompatChip(c.compat)} ${_e(r&&r.why&&r.why[0]?r.why[0]:'이 내규는 원본 형식 때문에 본문이 원본과 다를 수 있습니다.')} ${r&&r.can&&!r.can.amend?'조문을 고르는 개정은 되지 않습니다 — ‘원문 붙여넣기’로 현행 조문을 넣어 개정하세요.':'개정문·신구조문대비표를 원본과 대조하세요.'}${r&&r.fix&&r.fix[0]?` <span class="ra-sub">${_e(r.fix[0])}</span>`:''}</span></div>`; }
 function raRegsView(){
   if(!_raCatalog){ raCatalog().then(()=>{ if(RA.tab==='regs') raRerender('regs'); }); return `<div class="ra-wide">${raSpin(`${RA_ORG.reg_word} 목록을 불러오는 중…`)}</div>`; }
   const S=RA.regs=Object.assign({q:'',cat:'',sort:'name',open:'',view:'arts',art:''},RA.regs||{});
@@ -3875,7 +3897,7 @@ function raRegsView(){
     `<select class="ra-in sm" aria-label="정렬" onchange="raRegsSet('sort',this.value)">${[['name','이름순'],['new','최근 개정순'],['old','오래된 개정순'],['size','조문 많은 순']].map(([v,l])=>`<option value="${v}" ${S.sort===v?'selected':''}>${l}</option>`).join('')}</select>`+
     `<a class="svc-btn ghost sm" href="/upload" target="_blank" rel="noopener">${raIc('enact')}${_e(RA_ORG.reg_word)} 등록</a></div>`+
     `<div class="ra-regs-cats">${catBtn('',_raCatalog.length)}${[...RA_CAT_ORDER,'기타'].filter(c=>cats[c]).map(c=>catBtn(c,cats[c])).join('')}</div>`;
-  return `<div class="ra-wide">${raSec(1,`등록된 ${_e(RA_ORG.reg_word)}`,raTip('이름으로 바로 거르고, 두 글자 이상이면 조 제목·본문에 그 낱말이 나오는 내규도 함께 찾습니다.'),bar+`<div id="raRegsList">${raRegsListView()}</div>`)}</div>`;
+  return `<div class="ra-wide">${raSec(1,`등록된 ${_e(RA_ORG.reg_word)}`,raTip('이름으로 바로 거르고, 두 글자 이상이면 조 제목·본문에 그 낱말이 나오는 내규도 함께 찾습니다.'),bar+`<div id="raRegsCp">${raCompatBox()}</div><div id="raRegsList">${raRegsListView()}</div>`)}</div>`;
 }
 function raRegsListView(){
   const S=RA.regs, q=S.q.replace(/\s+/g,''); const H=_raHealth&&_raHealth.rows?Object.fromEntries(_raHealth.rows.map(r=>[r.slug,r])):{};
@@ -3889,7 +3911,7 @@ function raRegsListView(){
   return `<div class="ra-meta" aria-live="polite">${list.length}건${pend}</div><ul class="ra-regs">`+list.map(r=>{ const h=H[r.slug], x=hits[r.slug], open=S.open===r.slug;
     return `<li class="${open?'on':''}"><div class="ra-regs-r"><span class="ra-regs-cat">${_e(r.category||'기타')}</span>`+
       `<div class="ra-regs-t"><a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener"><b>${_e(r.title)}</b></a>`+
-      `<div class="ra-sub">${_e(r.revision||'')}${RA_VR}<span class="ra-nw">${r.live}개 조${h?`${RA_VR}<span class="ra-gr g-${RA_GRADE[h.grade][1]}" title="건강 점수 ${raScoreTxt(h)}점">${h.grade}</span>`:''}</span></div>`+
+      `<div class="ra-sub">${_e(r.revision||'')}${RA_VR}<span class="ra-nw">${r.live}개 조${h?`${RA_VR}<span class="ra-gr g-${RA_GRADE[h.grade][1]}" title="건강 점수 ${raScoreTxt(h)}점">${h.grade}</span>`:''}</span>${r.compat&&r.compat!=='high'?' '+raCompatChip(r.compat):''}</div>`+
       (x&&x.first?`<ul class="ra-regs-hits">${raArr(x.arts||[x.first]).slice(0,3).map(t=>`<li><button class="ra-link" onclick="raRegsShowArt('${_a(r.slug)}','${_a(t.no)}')">${_e(raLbl(t.no))}${t.title?`(${_e(t.title)})`:''}</button> ${raMark(t.snip,S.q)}</li>`).join('')}</ul><div class="ra-hint">${x.hits}곳${(x.n_arts||0)>3?`${RA_VR}맞는 조문 ${x.n_arts}개 중 3개`:''}</div>`:'')+`</div>`+
       `<div class="ra-regs-a"><button class="ra-link" aria-expanded="${open&&S.view!=='rel'}" onclick="raRegsOpen('${_a(r.slug)}','arts')">조문 ${open&&S.view!=='rel'?'접기':'보기'}</button>`+
       `<button class="ra-link" aria-expanded="${open&&S.view==='rel'}" onclick="raRegsOpen('${_a(r.slug)}','rel')">관계·법령</button>`+
@@ -3924,7 +3946,7 @@ function raKeepFocus(draw, fallback){
   const b=[...document.querySelectorAll('[onclick]')].find(x=>x.getAttribute('onclick')===k)||(fallback&&document.querySelector(fallback));
   if(b) b.focus({preventScroll:true});
 }
-function raRegsRedraw(){ const el=document.getElementById('raRegsList'); raKeepFocus(()=>{ if(el) el.innerHTML=raRegsListView(); else raRerender('regs'); });
+function raRegsRedraw(){ const el=document.getElementById('raRegsList'), cp=document.getElementById('raRegsCp'); if(cp&&!cp.firstChild) cp.innerHTML=raCompatBox(); raKeepFocus(()=>{ if(el) el.innerHTML=raRegsListView(); else raRerender('regs'); });
   document.querySelectorAll('.ra-regs-cats .ra-chip').forEach(b=>{ const c=(b.getAttribute('onclick')||'').match(/'([^']*)'\)$/); const on=!!c&&c[1]===RA.regs.cat; b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); }); }
 function raRegsQ(v){
   RA.regs.q=v; _raSave(); raRegsFetch(); raRegsRedraw();           // 이름 거르기는 바로(입력란은 그대로 둔다)

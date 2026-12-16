@@ -4289,6 +4289,8 @@ def reg_upload():
         conv = _convert_upload(filename, raw, title, meta)
         if hwp_warn and not conv.get("warning"):
             conv["warning"] = hwp_warn
+        import reg_compat                                # 형식 호환성(높음·보통·낮음)과 조치 방법 — 결과 화면에 함께 보인다
+        conv["compat"] = reg_compat.assess(ext, conv.get("text") or "", failed=bool(conv.get("failed")))
     except zipfile.BadZipFile:
         return jsonify({"error": "파일을 열 수 없습니다. HWPX/DOCX 파일이 손상되었을 수 있습니다."}), 400
     except Exception as e:
@@ -4393,7 +4395,7 @@ def reg_upload():
                   + (f" (삭제 {len(deletes)}건)" if deletes else ""))
             return jsonify({
                 "success": True, "entry": entry, "replaced": replaced,
-                "searchable": bool(conv["text"]), "warning": conv["warning"],
+                "searchable": bool(conv["text"]), "warning": conv["warning"], "compat": conv["compat"],
                 "committed": True, "commit_sha": sha[:7],
                 "commit_url": f"https://github.com/{GITHUB_REPO}/commit/{sha}",
                 "message": "리포지토리에 커밋했습니다. 배포 반영까지 1~2분 걸립니다.",
@@ -4452,7 +4454,7 @@ def reg_upload():
 
     print(f"[reg-upload] 등록 완료: {title} ({revision}) → {slug}")
     return jsonify({"success": True, "entry": entry,
-                    "warning": conv["warning"],
+                    "warning": conv["warning"], "compat": conv["compat"],
                     "searchable": bool(conv["text"]),
                     "view_url": entry["html"],
                     "replaced": bool(entry.get("history"))})
