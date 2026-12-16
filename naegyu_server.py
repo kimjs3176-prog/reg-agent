@@ -199,6 +199,7 @@ def _make_session(verify: bool = True) -> req_lib.Session:
         raise_on_status=False,
         # ConnectionReset/ProtocolError 재시도 허용
         respect_retry_after_header=False,
+        read=0,                               # 응답 대기 시간 초과는 다시 보내지 않는다 — 함수 제한(60초) 안에 끝나게(연결 실패만 다시)
     )
     adapter = HTTPAdapter(
         max_retries=retry,
@@ -251,6 +252,13 @@ def _decode(raw: bytes) -> str:
             continue
     return raw.decode("utf-8", errors="replace")
 
+def _read_timed_out(e) -> bool:
+    """urllib3 가 응답 대기 초과(ReadTimeoutError)를 ConnectionError 로 감싸 올린 것인가."""
+    from urllib3.exceptions import ReadTimeoutError
+    inner = e.args[0] if getattr(e, "args", None) else None
+    return isinstance(getattr(inner, "reason", None), ReadTimeoutError) or "Read timed out" in str(e)
+
+
 def _law_get_json(params: dict, timeout=None) -> dict:
     timeout = timeout or _T_JSON
     last_err = None
@@ -265,6 +273,8 @@ def _law_get_json(params: dict, timeout=None) -> dict:
             return json.loads(_decode(r.content))
         except (req_lib.exceptions.ConnectionError,
                 req_lib.exceptions.ChunkedEncodingError) as e:
+            if _read_timed_out(e):            # 이미 제한 시간만큼 기다렸다 — 또 기다리면 함수 제한(60초)을 넘는다
+                raise
             last_err = e
             # 공유 세션을 close() 하면 동시 실행 중인 다른 워커 스레드의 연결이
             # 끊긴다. 재시도는 풀에서 새 연결을 자동으로 받으므로 sleep만 한다.
@@ -290,6 +300,8 @@ def _law_get_xml(endpoint: str, params: dict, timeout=None) -> ET.Element:
             return _xml_fromstring(text)
         except (req_lib.exceptions.ConnectionError,
                 req_lib.exceptions.ChunkedEncodingError) as e:
+            if _read_timed_out(e):            # 이미 제한 시간만큼 기다렸다 — 또 기다리면 함수 제한(60초)을 넘는다
+                raise
             last_err = e
             time.sleep(0.6 * (attempt + 1))
             continue
@@ -2599,10 +2611,12 @@ def _search_root_items(data: dict, item_keys) -> list:
 def get_law_related():
     """법령명 기준 관련 판례·자치법규(조례) 연계 제안.
     법제처 통합검색 API의 판례(target=prec)·자치법규(target=ordin)를 병렬 조회한다."""
-    law_name = request.args.get("name", "").strip()
+    law_name = request.args.get("name", "").strip()[:120]
     if not law_name:
         return jsonify({"error": "name 파라미터가 필요합니다"}), 400
-    display = request.args.get("display", "12")
+    if _fanout_limited():                                # 법제처를 두 번 부른다 — 서버 OC 할당량을 지킨다
+        return _too_many()
+    display = str(_int_arg("display", 12, 1, 50))
 
     def _do_prec():
         try:
@@ -6293,7 +6307,7 @@ def debug_law_xml():
                 return Response(text, mimetype="text/xml; charset=utf-8")
         return Response(text, mimetype="text/xml; charset=utf-8")
     except Exception as e:
-        return str(e), 500
+        return _safe_err(e), 500                         # 예외 글에 OC 키가 든 주소가 담긴다
 
 
 # ── 내규 질의응답 — 찾은 조문 안에서만 답하고, 인용이 실제 조문에 있는지 서버가 확인한다 ────────────

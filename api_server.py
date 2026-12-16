@@ -91,6 +91,7 @@ def _make_session(verify: bool = True, retries: int = 4) -> req_lib.Session:
         raise_on_status=False,
         # ConnectionReset/ProtocolError 재시도 허용
         respect_retry_after_header=False,
+        read=0,                               # 응답 대기 시간 초과는 다시 보내지 않는다 — 함수 제한(60초) 안에 끝나게(연결 실패만 다시)
     )
     adapter = HTTPAdapter(
         max_retries=retry,

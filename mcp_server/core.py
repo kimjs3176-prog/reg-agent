@@ -972,6 +972,15 @@ def _doc_file(op, inp, fmt):
     return data, re.sub(r'[\\/:*?"<>|]', "_", doc["filename"]) + "." + fmt, err
 
 
+def _req_org_id() -> str:
+    """이 요청을 바꿔 끼운 기관 코드(naegyu_bridge 가 environ 에 남김) — 없으면 ''."""
+    try:
+        from flask import has_request_context, request
+        return str(request.environ.get("naegyu.org") or "") if has_request_context() else ""
+    except Exception:                                    # noqa: BLE001
+        return ""
+
+
 def _with_docs(op, inp, out_dir, fmt, documents):
     """엔진 실행 + 문서: stdio 는 output_dir 에 파일로, http 는 내려받기 링크로."""
     fmt = _fmt(fmt)
@@ -990,6 +999,9 @@ def _with_docs(op, inp, out_dir, fmt, documents):
             tok = make_token(op, _compact(link_inp))
             if len(tok) <= MAX_LINK and _base_url():
                 hw = f"{_base_url()}/api/mcp/doc/hwpx/{tok}"           # 서류 세트는 한글(hwpx)로만 준다
+                org = _req_org_id()
+                if org:                                                # 기관 주소(/mcp/기관코드)로 고친 것 — 링크도 그 기관 내규로 만든다
+                    hw += f"?org={org}"
                 res["download"] = {"hwpx": hw,
                                    # 주소가 길어(요청을 링크에 담는다) 그대로 보이면 화면을 덮는다 — 이름 붙은 링크로 보여 준다
                                    "markdown": f"[한글(hwpx) 문서 세트 내려받기]({hw})",
@@ -1239,11 +1251,13 @@ def _call(name, args):
         return {"content": [{"type": "text", "text": f"처리 중 오류: {type(e).__name__}: {e}"}], "isError": True}
     err = isinstance(res, dict) and bool(res.get("error")) and len(res) <= 3
     text = json.dumps(res, ensure_ascii=False, indent=1)
-    if len(text) > MAX_TEXT:
+    cut = len(text) > MAX_TEXT
+    if cut:
         text = text[:MAX_TEXT] + "\n…(길어서 잘랐습니다)"
     out = {"content": [{"type": "text", "text": text}], "isError": err}
-    if isinstance(res, dict):
-        out["structuredContent"] = res
+    if isinstance(res, dict):                            # 잘랐으면 같은 내용을 통째로 한 번 더 싣지 않는다(응답 크기 상한) — 링크·검증만 남긴다
+        out["structuredContent"] = res if not cut else {
+            "truncated": True, **{k: res[k] for k in ("download", "verification", "error", "warnings", "next_offset") if k in res}}
     return out
 
 

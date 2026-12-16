@@ -105,6 +105,33 @@ def _no_constant(c):
     raise ValueError(f"JSON 이 아닌 값: {c}")
 
 
+def _read_body(environ) -> bytes:
+    stream = environ.get("wsgi.input")
+    try:
+        n = int(environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        n = 0
+    return stream.read(n) if stream is not None and 0 < n <= _MCP_MAX else b""
+
+
+def _mcp_not_ready(body, start_response, oid: str):
+    """기관 내규가 이 서버에 아직 없을 때 MCP 요청마다 '먼저 불러오라'는 도구 결과(isError)를 돌려준다."""
+    text = (f"이 서버에 {oid} 내규가 아직 준비되지 않았습니다. 먼저 list_regulations(agency=\"{oid}\") 로 내규를 불러온 뒤 "
+            "같은 도구를 같은 인자로 다시 부르세요.")
+    out = []
+    for m in (body if isinstance(body, list) else [body]):
+        if not isinstance(m, dict) or "id" not in m:
+            continue
+        if m.get("method") == "tools/call":
+            out.append({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": text}], "isError": True}})
+        else:
+            out.append({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32002, "message": text}})
+    if not out:
+        start_response("202 Accepted", [("Content-Length", "0"), ("Cache-Control", "no-store")])
+        return [b""]
+    return _json(start_response, "200 OK", json.dumps(out if isinstance(body, list) else out[0], ensure_ascii=False))
+
+
 def _jload(data: bytes):
     try:
         return json.loads(data.decode("utf-8"), parse_constant=_no_constant) if data else None
@@ -233,6 +260,8 @@ class AgentMount:
                 start_response(f"{code} ERROR", [(k, v) for k, v in hdrs if k.lower() != "content-length"]
                                + [("Content-Length", str(len(data)))])
                 return [data]
+            if isinstance(m, dict) and "id" not in m:     # 알림에는 답하지 않는다(오류가 나도)
+                continue
             obj = _jload(data)
             if isinstance(obj, dict) and "error" in obj and isinstance(m, dict) and "id" in m and obj.get("id") is None:
                 obj["id"] = m["id"]                      # 상태 오류(429 등)는 id 가 비어 온다 — 묶음 안에서 어느 요청인지 알게
@@ -278,16 +307,34 @@ class AgentMount:
         oid = _o.agent_org(environ)
         # 기관 내규가 필요 없는 요청(살아 있나 확인·연결 안내 화면·CORS 사전 확인)은 새 서버가 기관 내규를 채우는 것을 기다리지 않는다
         method = (environ.get("REQUEST_METHOD") or "GET").upper()
-        if oid and (path == PREFIX + "/api/ping" or (method in ("GET", "HEAD", "OPTIONS") and not path.startswith(PREFIX + "/api/"))):
+        doc = path.startswith("/api/mcp/doc/")
+        if doc:                                          # 문서 내려받기 링크 — 링크에 적힌 기관(?org=)으로만 만든다(쿠키·다른 탭 기관이 아니라)
+            from urllib.parse import parse_qs
+            oid = _o.valid_id((parse_qs(environ.get("QUERY_STRING") or "").get("org") or [""])[0])
+            oid = "" if not oid or oid == _o.bundled_id() else oid
+        elif oid and (path == PREFIX + "/api/ping" or (method in ("GET", "HEAD", "OPTIONS") and not path.startswith(PREFIX + "/api/"))):
             oid = ""
         if oid:
             if not _o.ready(oid) and not _o.warm(oid):         # 다른 서버가 KV 에 남긴 것이 있으면 그 자리에서 불러온다
                 if path.startswith(PREFIX + "/api/"):
                     return _json(start_response, "409 CONFLICT",
                                  '{"success":false,"org_not_ready":true,"error":"기관 내규를 준비하는 중입니다. 잠시 뒤 다시 시도하세요."}')
+                if method == "POST":                     # MCP 제·개정 도구 호출 — 저장소 내규로 대신 답하지 않는다(연결·목록은 그대로)
+                    raw = _read_body(env)
+                    env = dict(env, **{"wsgi.input": io.BytesIO(raw), "CONTENT_LENGTH": str(len(raw))})
+                    msgs = _jload(raw)
+                    if any(isinstance(m, dict) and m.get("method") == "tools/call"
+                           for m in (msgs if isinstance(msgs, list) else [msgs])):
+                        return _mcp_not_ready(msgs, start_response, oid)
+                if doc:
+                    data = "이 서버에 기관 내규가 아직 준비되지 않았습니다. 잠시 뒤 링크를 다시 여세요.".encode("utf-8")
+                    start_response("503 SERVICE UNAVAILABLE", [("Content-Type", "text/plain; charset=utf-8"),
+                                                               ("Content-Length", str(len(data))), ("Retry-After", "20")])
+                    return [data]
             else:
+                env = dict(env, **{"naegyu.org": oid})   # 문서 링크에 기관을 적도록(mcp_server.core)
                 return _o.agent_call(oid, lambda: list(app.wsgi_app(env, start_response)))
-        return app.wsgi_app(env, start_response)
+        return _o.agent_call_bundled(lambda: list(app.wsgi_app(env, start_response)))
 
 
 def install(app) -> None:
