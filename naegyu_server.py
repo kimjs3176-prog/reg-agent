@@ -2344,7 +2344,7 @@ def get_law_amendments():
             prev_law = same_laws[1]
             prev_no  = prev_law.get("법령일련번호", "")
             if prev_no:
-                for param in ("ID", "MST"):
+                for param in ("MST",):                # 법령일련번호는 MST 다 — ID 에 넣으면 다른 법령이 올 수 있다
                     try:
                         pr = _law_get_xml("lawService.do", {"target": "law", param: prev_no})
                         if _is_valid_law_xml(pr):
@@ -2449,7 +2449,8 @@ def get_prev_article():
         prev_no = prev.get("법령일련번호","")
         if not prev_no:
             return jsonify({"content": "(이전 버전 없음)"})
-        for param in ("ID","MST"):
+        failed = False
+        for param in ("MST",):
             try:
                 root = _law_get_xml("lawService.do", {"target":"law", param: prev_no})
                 _, _, arts = _parse_articles(root)
@@ -2459,7 +2460,10 @@ def get_prev_article():
                                     "date": re.sub(r"(\d{4})(\d{2})(\d{2})",r"\1.\2.\3",
                                                    prev.get("공포일자",""))})
             except Exception:
+                failed = True
                 continue
+        if failed:                                   # 조회 실패를 '없음'으로 CDN 에 굳히지 않는다
+            return jsonify({"content": "(이전 버전을 불러오지 못했습니다. 잠시 후 다시 시도하세요.)", "degraded": True})
         return jsonify({"content": "(이전 버전 조문 없음)"})
     except Exception as e:
         return jsonify({"error": _safe_err(e)}), _err_status(e)
@@ -2502,7 +2506,7 @@ def get_art_history():
         same.sort(key=lambda x: x.get("공포일자",""))
 
         def _load(lsi):
-            for param in ("ID", "MST"):
+            for param in ("MST",):                # 법령일련번호는 MST 다 — ID 에 넣으면 다른 법령이 올 수 있다
                 try:
                     r = _law_get_xml("lawService.do", {"target": "law", param: lsi})
                     if _is_valid_law_xml(r):
@@ -2526,6 +2530,8 @@ def get_art_history():
             except _cf.TimeoutError:
                 truncated = True
                 print(f"[art-history] 시간 초과 — {len(versions)}/{len(futs)}개 판만 비교")
+        if any(v is None for v in versions.values()) or len(versions) < len(futs):
+            truncated = True                             # 못 받은 판이 있으면 '일부만'으로 알린다(CDN 에 굳히지 않음)
 
         history = []
         prev_content = None
@@ -2617,6 +2623,7 @@ def get_law_related():
     if _fanout_limited():                                # 법제처를 두 번 부른다 — 서버 OC 할당량을 지킨다
         return _too_many()
     display = str(_int_arg("display", 12, 1, 50))
+    failed = []                                          # 조회 실패를 '0건'으로 CDN 에 굳히지 않는다(degraded 는 캐시하지 않음)
 
     def _do_prec():
         try:
@@ -2640,6 +2647,7 @@ def get_law_related():
             return [o for o in out if o["title"]]
         except Exception as e:
             print(f"[related] prec 오류: {e}")
+            failed.append("prec")
             return []
 
     def _do_ordin():
@@ -2664,6 +2672,7 @@ def get_law_related():
             return [o for o in out if o["name"]]
         except Exception as e:
             print(f"[related] ordin 오류: {e}")
+            failed.append("ordin")
             return []
 
     try:
@@ -2674,6 +2683,7 @@ def get_law_related():
             ordinances = f_ord.result()
         print(f"[related] '{law_name}' 판례={len(precedents)} 자치법규={len(ordinances)}")
         return jsonify({
+            **({"degraded": True} if failed else {}),
             "success":     True,
             "law_name":    law_name,
             "precedents":  precedents,
@@ -2812,6 +2822,13 @@ def _save_reg_manifest(man: list) -> None:
         f.write("\n")
     os.replace(tmp, REG_MANIFEST_PATH)
     _REG_BODY_CACHE.clear()              # 규정 파일이 바뀌었을 수 있다 — 본문 캐시(검색 발췌)를 비운다
+    global _ASK_CHUNKS                   # 질의응답 조각·별표·건수 캐시도 옛 판을 붙들지 않게(글자 수가 같은 개정은 키가 안 바뀐다)
+    _ASK_CHUNKS = None
+    _ASK_DF.clear()
+    _ANNEX_CACHE.clear()
+    _INT_COMPACT_CNT.clear()
+    _QUERY_CORPUS.clear()
+    _QUERY_CORPUS["tokens"] = None
 
 
 _REG_QUOTE_RE = re.compile(r"[「」『』《》〈〉\"'“”‘’`]")
@@ -2994,6 +3011,11 @@ from datetime import datetime, timezone, timedelta
 REG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "regulations")
 REG_MANIFEST_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "regulations_manifest.json")
+def _is_bundled() -> bool:
+    """지금 요청이 저장소(번들) 기관 것인가 — 기관 선택(naegyu_orgs)이면 주소 머리가 바뀐다."""
+    return REG_URL_PREFIX == "/regulations"
+
+
 REG_URL_PREFIX = "/regulations"      # 원문 페이지 주소 머리 — 기관 선택(naegyu_orgs)이면 /org-regs/<기관코드>
 # 업로드 토큰(설정 시 업로드에 필수) — 공개 배포본에서 무단 업로드 방지
 REG_UPLOAD_TOKEN = os.environ.get("REG_UPLOAD_TOKEN", "").strip()
@@ -3442,19 +3464,12 @@ def _hwp_upgrade(filename: str, raw: bytes):
 def _convert_upload(filename: str, raw: bytes, title: str, meta: dict) -> dict:
     """업로드 파일 → {view_html, text, converted, warning}."""
     ext = os.path.splitext(filename)[1].lower()
-    if ext in (".html", ".htm"):
-        html = _sanitize_html(raw.decode("utf-8", errors="replace"))
-        import naegyu_chunks as reg_chunks
-        text = reg_chunks._INLINE_TAG.sub("", html)        # 글자 꾸밈 태그 경계엔 빈칸을 넣지 않는다('농진 원' 방지)
-        text = re.sub(r"<[^>]+>", " ", text)
-        text = re.sub(r"[ \t]+", " ", text)
-        return {"view_html": html, "text": re.sub(r"\n{3,}", "\n\n", text).strip(),
-                "converted": True, "warning": ""}
-    if ext == ".hwpx":
-        blocks = _hwpx_blocks(raw)
-    elif ext == ".docx":
-        blocks = _docx_blocks(raw)
-    elif ext in (".txt", ".md"):
+    if ext in (".hwpx", ".docx", ".html", ".htm"):
+        # 이 세 형식은 reg_import 의 변환기를 쓴다 — 글자 태그 안의 탭·줄바꿈 뒤 글, 표 안의 표, HTML 인코딩·엔티티를
+        # 바르게 다룬다(이 파일의 옛 사본은 글이 빠지거나 안쪽 표가 겹쳐 들어갔다). 결과 형식·열람 HTML 은 같다.
+        import reg_import
+        return reg_import._convert_upload(filename, raw, title, meta)
+    if ext in (".txt", ".md"):
         blocks = _text_blocks(_decode(raw))
     elif ext == ".pdf":
         # F08: /regulations/* 의 CSP(object-src/frame-src 'none')는 <embed>/<iframe>
@@ -3548,6 +3563,9 @@ def _merge_local_hits(resp: dict, local_hits: list) -> dict:
     return resp
 
 
+_UPLOAD_HIT_FULL = 60000                 # 이보다 긴 업로드 규정은 검색 결과에 발췌(20,000자)만 싣는다
+
+
 def _local_reg_search(query: str, limit: int = 20) -> list:
     """업로드된 내규 본문에서 키워드 검색 → MCP 결과와 같은 형식의 항목 반환."""
     q = (query or "").strip()
@@ -3559,8 +3577,10 @@ def _local_reg_search(query: str, limit: int = 20) -> list:
         text = _local_reg_text(m.get("slug", ""))
         if not text:
             continue
-        if qL in text.lower() or qL in _norm_key(m.get("title", "")):
-            hits.append({"title": m.get("title", ""), "content": text,
+        in_body = qL in text.lower()
+        if in_body or qL in _norm_key(m.get("title", "")):
+            # 아주 긴 규정만 발췌로 보낸다(전문 20건이면 응답이 수 MB) — 보통 길이는 화면이 부칙·같은 말 조문까지 고르게 전문
+            hits.append({"title": m.get("title", ""), "content": text if len(text) <= _UPLOAD_HIT_FULL else (_best_excerpt(text, qL) if in_body else text[:20000]),
                          "source": "upload", "revision": m.get("revision", ""),
                          "category": m.get("category", "")})
         if len(hits) >= limit:
@@ -3791,11 +3811,20 @@ def _write_reg_files(slug: str, view_html: str, text: str,
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "index.html"), "w", encoding="utf-8") as f:
         f.write(view_html)
+    tp = os.path.join(d, "text.txt")
     if text:
-        with open(os.path.join(d, "text.txt"), "w", encoding="utf-8") as f:
+        with open(tp, "w", encoding="utf-8") as f:
             f.write(text)
+    elif os.path.exists(tp):                      # 본문을 못 뽑은 개정본 — 옛 판 본문이 검색·비교에 남지 않게
+        os.remove(tp)
     ext = os.path.splitext(orig_filename)[1].lower()
     stored = ("original.pdf" if ext == ".pdf" else f"original{ext}")
+    for nm in os.listdir(d):                      # 형식이 바뀐 개정이면 옛 원본을 치운다
+        if nm.startswith("original.") and nm != stored:
+            try:
+                os.remove(os.path.join(d, nm))
+            except OSError:
+                pass
     with open(os.path.join(d, stored), "wb") as f:
         f.write(raw)
     return stored
@@ -4096,12 +4125,18 @@ def _gh_prev_commit(path: str) -> str:
     """
     try:
         cs = _gh("GET", "/commits", params={"path": path, "sha": GITHUB_BRANCH,
-                                            "per_page": 10})
+                                            "per_page": 30})
         if not isinstance(cs, list) or not cs:
             return ""
+        skip = 0
         for c in cs:
             msg = ((c.get("commit") or {}).get("message") or "")
-            if msg.startswith("내규 등록:") or msg.startswith("내규 개정:"):
+            if msg.startswith("내규 되돌리기:"):
+                skip += 1                         # 이 되돌리기가 그 앞의 올리기 하나를 이미 무른 것이다
+            elif msg.startswith("내규 등록:") or msg.startswith("내규 개정:"):
+                if skip:
+                    skip -= 1
+                    continue
                 parents = c.get("parents") or []
                 if parents:
                     return parents[0].get("sha", "")
@@ -4177,6 +4212,11 @@ def upload_page():
     return _org_page("upload.html")
 
 
+def _upload_max_mb() -> int:
+    """올릴 수 있는 파일 크기(MB). Vercel 함수는 요청 본문이 4.5MB 를 넘으면 플랫폼이 먼저 413 으로 막는다."""
+    return min(REG_UPLOAD_MAX_MB, 4) if os.environ.get("VERCEL") else REG_UPLOAD_MAX_MB
+
+
 @app.route("/api/regs/upload/status")
 def reg_upload_status():
     """업로드 가능 여부·카테고리·업로드 이력. 올린 사람 이름은 업로드 토큰이 맞는 요청에만(나머지는 '관리자')."""
@@ -4193,7 +4233,7 @@ def reg_upload_status():
         "github_ok": chk["ok"],
         "github_error": chk["error"],
         "token_required": bool(REG_UPLOAD_TOKEN),
-        "max_mb": REG_UPLOAD_MAX_MB,
+        "max_mb": _upload_max_mb(),
         "categories": REG_CATEGORIES,
         "allowed_ext": sorted(_ALLOWED_EXT),
         "total": len(_load_reg_manifest()),
@@ -4239,8 +4279,8 @@ def reg_upload():
     raw = f.read()
     if not raw:
         return jsonify({"error": "빈 파일입니다."}), 400
-    if len(raw) > REG_UPLOAD_MAX_MB * 1024 * 1024:
-        return jsonify({"error": f"파일이 너무 큽니다(최대 {REG_UPLOAD_MAX_MB}MB)."}), 413
+    if len(raw) > _upload_max_mb() * 1024 * 1024:
+        return jsonify({"error": f"파일이 너무 큽니다(최대 {_upload_max_mb()}MB)."}), 413
 
     # 규정명: 입력값 우선, 없으면 파일명에서 추출 ("감사규정(2023년도 7월 일부개정).hwpx")
     title = (request.form.get("title") or "").strip()
@@ -4487,14 +4527,20 @@ def _gh_revert(slug: str):
             prev["history"] = history
         # 이번 개정을 커밋하기 직전 상태(= 이전 개정본)를 git 에서 되살린다
         ref = _gh_prev_commit(f"{base}/index.html")
-        old_files = [f.get("name") for f in _gh_dir(base, ref)] if ref else []
+        old_files = [f.get("name") for f in _gh_dir(base, ref) if f.get("type") == "file"] if ref else []
+        missing = []
         for name in old_files:
             data = _gh_file(f"{base}/{name}", ref)
             if data is not None:
                 files[f"{base}/{name}"] = data
-        for name in now_files:                    # 이전에 없던 파일(확장자 변경 등)은 정리
-            if name not in old_files:
-                deletes.append(f"{base}/{name}")
+            else:
+                missing.append(name)
+        if files and missing:                     # 반쪽 복원(일부만 옛 판)은 커밋하지 않는다
+            return jsonify({"error": "이전 개정본 파일 일부를 받지 못했습니다. 잠시 후 다시 시도하세요."}), 502
+        if files:                                 # 이전 판을 실제로 읽었을 때만 정리 — 못 읽었는데 지우면 문서가 사라진다
+            for name in now_files:                # 이전에 없던 파일(확장자 변경 등)
+                if name not in old_files:
+                    deletes.append(f"{base}/{name}")
         if not files:
             warning = ("이전 개정본 파일을 저장소 이력에서 찾지 못해 등록 정보만 되돌렸습니다. "
                        "문서 내용은 현재 개정본이 그대로 남아 있습니다.")
@@ -4867,7 +4913,7 @@ def internal_original():
     if slug:
         out["html_url"] = m.get("html") or (REG_URL_PREFIX + "/" + quote(slug) + "/index.html")
     # PDF는 별도 스토리지를 설정한 경우에만
-    if REG_PDF_BASE_URL:
+    if REG_PDF_BASE_URL and _is_bundled():           # 별도 PDF 저장소도 저장소 기관 것
         fname = os.path.basename(m.get("pdf", "")) or (slug + ".pdf")
         out["pdf_url"] = f"{REG_PDF_BASE_URL}/{quote(fname)}"
     return jsonify(out)
@@ -5655,7 +5701,7 @@ def _int_text_search(query: str):
     # 업로드된 개정 내규는 로컬 본문에서 먼저 찾는다(MCP 서버에는 아직 없음)
     local_hits = _local_reg_search(query)
 
-    if not SAGYU_MCP_URL:
+    if not SAGYU_MCP_URL or not _is_bundled():   # 사규 MCP 는 저장소 기관 것이다 — 다른 기관 요청에 섞지 않는다
         # MCP 미설정이어도 번들된 규정 본문으로 자체 검색한다(외부 하드의존 제거).
         return _J(_int_enrich(_local_only_search(query, local_hits), query))
     try:
@@ -5857,7 +5903,7 @@ def internal_doc():
                 "text": body, "structured": None, "source": "local", "warn": _src_warn(body),
                 "revision": m_local.get("revision", ""), "prev": _prev_versions(m_local)}
 
-    if not SAGYU_MCP_URL:
+    if not SAGYU_MCP_URL or not _is_bundled():
         doc = _local_doc()
         if doc:
             return jsonify(doc)
@@ -6570,7 +6616,7 @@ def internal_ask():
             warn.append("인용 문장을 조문 원문에서 그대로 찾지 못했습니다. 근거 조문을 직접 확인하세요.")
         # 답에 나온 숫자(일수·금액·횟수)가 근거 조문에 있는지 본다 — 없으면 숨기지 않고 짚어 준다
         cited = " ".join(picks[ids.index(c["id"])].get("full") or picks[ids.index(c["id"])]["text"] for c in cites)
-        body = re.sub(r"\[A\d+\]|제\s*\d+\s*조(?:의\s*\d+)?|\d+\.\s", " ", ans)      # 근거 표시·조문 번호·목록 번호는 빼고
+        body = re.sub(r"\[A\d+\]|제\s*\d+\s*(?:조|항|호|목)(?:\s*의\s*\d+)?|별[표지]\s*(?:제\s*)?\d+(?:\s*호)?(?:\s*의\s*\d+)?|\d+\.\s", " ", ans)      # 근거 표시·조문 번호·목록 번호는 빼고
         nums = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", body)}
         have = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", cited)}
         miss = sorted(nums - have, key=len, reverse=True)[:4]

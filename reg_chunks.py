@@ -42,10 +42,14 @@ def _norm(s: str) -> str:
     return _WS.sub(" ", s or "").strip()
 
 
+_INLINE_TAG = re.compile(r"(?i)<\s*/?\s*(?:span|a|b|i|u|s|em|strong|small|big|sup|sub|font|mark|abbr|code|ins|del|q|nobr|wbr)\b[^>]*>")
+
+
 def html_to_text(h: str) -> str:
     """규정 HTML → 평문. 블록 경계를 줄바꿈으로 남긴다."""
     t = re.sub(r"(?i)<\s*(script|style)\b.*?<\s*/\s*\1\s*>", " ", h, flags=re.S)
     t = re.sub(r"(?i)<\s*(br|/p|/div|/tr|/h[1-6])\s*/?>", "\n", t)
+    t = _INLINE_TAG.sub("", t)          # 글자 꾸밈 태그 경계엔 빈칸을 넣지 않는다(“한국</span><span>농업” → “한국농업”)
     t = _TAG.sub(" ", t)
     t = _html.unescape(t)
     t = re.sub(r"[ \t ]+", " ", t)

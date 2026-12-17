@@ -4102,6 +4102,7 @@ async function renderInternalDashboard(){
   if(!_intDashItems){
     try{
       const d=await _intListGet();
+      if(!d || d.error) throw new Error(d&&d.error||'list');   // 오류 답을 '0건'으로 기억하지 않는다
       _intDashItems=d.items||[];
       _intDashStatus=d.data_status||null;
     }catch(e){
@@ -4276,20 +4277,11 @@ async function doSearchLaw(q, _mySeq){
   }
   // 클라이언트 캐시(5분) — 동일 검색 즉시 응답
   const cached = _cacheGet(`article:${q}`);
-  if(cached){
-    if(_mySeq !== _searchSeq) return;
-    setStatus(`법령 ${cached.length}건 · "${escHtml(q)}" 매칭 조문`);
-    renderRegCards(cached, q, 'law');
-    if(!crossPromise) return;
-    const cx = await crossPromise;
-    if(_mySeq !== _searchSeq) return;
-    renderCrossPanel(cx, q, 'law');
-    return;
-  }
-  document.getElementById('results').innerHTML = [1,2,3].map(()=>'<div class="skeleton"></div>').join('');
+  // 답 전체를 기억한다 — 목록만 기억하면 다시 볼 때 상태 문구·강조 낱말·정렬이 처음과 달라진다
+  if(!cached) document.getElementById('results').innerHTML = [1,2,3].map(()=>'<div class="skeleton"></div>').join('');
   // 조문 검색은 한 번만 수행한다. 우선·전체 병렬 요청은 같은 후보 조회를 반복했다.
   try{
-    const d = await _fetchLawSearch(q);
+    const d = cached || await _fetchLawSearch(q);
     if(_mySeq !== _searchSeq) return;
     if(!d){ throw new Error('network'); }
     if(d.error){ setStatus(`오류: ${escHtml(d.error)}`); renderEmpty(escHtml(d.error)); }
@@ -4308,7 +4300,7 @@ async function doSearchLaw(q, _mySeq){
       setStatus(`"${escHtml(q)}" 법령 검색 결과가 없습니다`);
       renderEmpty(`"${escHtml(q)}"을(를) 포함한 조문이 있는 법령을 찾지 못했습니다`);
     } else {
-      if(!_lawSearchIncomplete(d)) _cacheSet(`article:${q}`, d.laws);
+      if(!cached && !_lawSearchIncomplete(d)) _cacheSet(`article:${q}`, d);
       const status = _lawSearchStatus(d, q) || `법령 ${d.laws.length}건 · "${escHtml(q)}" 매칭 조문 표시`;
       const notice = _lawSearchNotice(d);
       setStatus(notice ? `${status} · ${notice}` : status);
@@ -5238,20 +5230,26 @@ function _buildRegNameAlt(){
   try{ _regNameAlt=new RegExp('('+list.map(esc).join('|')+')(?=\\s*제\\s*\\d+\\s*조)','g'); }
   catch(e){ _regNameAlt=null; }
 }
-async function loadRegNames(){
-  if(_regNames) return _regNames;
-  _regNames=new Set();
-  try{
-    const r=await fetch('/api/internal/names');
-    const d=await r.json();
-    if(!r.ok || !(d.names||[]).length){ _regNames=null; return new Set(); }   // 실패·빈 답은 기억하지 않는다(다음에 다시 받음)
-    (d.names||[]).forEach(x=>{
-      const k=_rnorm(x.title);
-      if(k){ _regNames.add(k); _regNameOrig.set(k,x.title); _regMeta.set(k,x); }
-    });
-    _buildRegNameAlt();
-  }catch(e){ _regNames=null; return new Set(); }
-  return _regNames;
+let _regNamesP=null;
+function loadRegNames(){
+  if(_regNames) return Promise.resolve(_regNames);
+  if(_regNamesP) return _regNamesP;                     // 받는 중이면 같은 요청을 기다린다(빈 목록을 '다 받은 것'으로 주지 않는다)
+  return _regNamesP=(async()=>{
+    try{
+      const r=await fetch('/api/internal/names');
+      const d=await r.json();
+      if(!r.ok || !(d.names||[]).length) return new Set();   // 실패·빈 답은 기억하지 않는다(다음에 다시 받음)
+      const s=new Set();
+      d.names.forEach(x=>{
+        const k=_rnorm(x.title);
+        if(k){ s.add(k); _regNameOrig.set(k,x.title); _regMeta.set(k,x); }
+      });
+      _regNames=s;
+      _buildRegNameAlt();
+      return s;
+    }catch(e){ return new Set(); }
+    finally{ _regNamesP=null; }
+  })();
 }
 // 참조명이 내규면 원래 표기를 반환, 아니면 null
 function matchInternalRule(name){
@@ -5367,7 +5365,8 @@ async function _origFetch(name){
   try{
     const r=await fetch('/api/internal/original?name='+encodeURIComponent(name));
     const d=await r.json();
-    _origCache[k]=(d&&d.found)?d:null;
+    if(!r.ok || !d || d.error || !('found' in d)) return null;   // 일시 오류를 '원본 없음'으로 기억하지 않는다
+    _origCache[k]=d.found?d:null;
   }catch(e){ return null; }
   return _origCache[k];
 }
@@ -6206,7 +6205,7 @@ async function loadInternalTree(force){
   try{
     const d=await _intListGet(force);
     if(d.error || !(d.names&&d.names.length)){
-      _internalNames=[];
+      _internalNames=null;                              // 실패는 기억하지 않는다(다시 열면 다시 받는다)
       body.innerHTML=`<div class="it-empty">${escHtml(d.error||'내규 목록을 불러오지 못했습니다.')}<br><br>잠시 후 다시 시도해 주세요.</div>`;
       return;
     }
@@ -6218,7 +6217,7 @@ async function loadInternalTree(force){
     _internalNames.sort((a,b)=>(a.title||'').localeCompare(b.title||'','ko'));
     _internalSource = d.source||'';
     renderInternalTree(_internalNames);
-  }catch(e){ _internalNames=[]; body.innerHTML='<div class="it-empty">목록 조회에 실패했습니다.</div>'; }
+  }catch(e){ _internalNames=null; body.innerHTML='<div class="it-empty">목록 조회에 실패했습니다.</div>'; }
 }
 let _internalSource='';
 function _listBadgeCount(n){ const b=document.getElementById('listBadgeN'); if(!b||!n) return; b.textContent=n; b.hidden=false;
@@ -7350,10 +7349,11 @@ function _acUpdate(){
       clearTimeout(_acTimer);
       const seq=++_acSeq;
       _acTimer=setTimeout(()=>{
-        fetch(`/api/internal/annexes?name=${encodeURIComponent(nm)}`).then(r=>r.json()).then(d=>{
+        fetch(`/api/internal/annexes?name=${encodeURIComponent(nm)}`).then(r=>r.ok?r.json():Promise.reject(r.status)).then(d=>{
+          if(!d || d.error) return;
           _acAnnexCache[ck]={annexes:(d&&d.annexes)||[], forms:(d&&d.forms)||[]};
           if(seq===_acSeq && document.activeElement===qEl) _acUpdate();
-        }).catch(()=>{ _acAnnexCache[ck]={annexes:[], forms:[]}; });
+        }).catch(()=>{});
       },120);
     }
   }
@@ -7368,10 +7368,11 @@ function _acUpdate(){
         clearTimeout(_acTimer);
         const seq=++_acSeq;
         _acTimer=setTimeout(()=>{
-          fetch(`/api/law/suggest?q=${encodeURIComponent(art?art.name:v)}`).then(r=>r.json()).then(d=>{
+          fetch(`/api/law/suggest?q=${encodeURIComponent(art?art.name:v)}`).then(r=>r.ok?r.json():Promise.reject(r.status)).then(d=>{
+            if(!d || d.error) return;
             _acLawCache[key]=(d&&d.items)||[];
             if(seq===_acSeq && document.activeElement===qEl) _acUpdate();
-          }).catch(()=>{ _acLawCache[key]=[]; });
+          }).catch(()=>{});
         },200);
       }
     }
@@ -7906,14 +7907,13 @@ function highlightTextOnly(html, kw){
 // 복수 키워드 태그 안전 하이라이트 (태그 내부 attribute를 건드리지 않음)
 function highlightKwsSafe(html, kws){
   if(!kws || !kws.length) return html;
-  const res = kws.map(k => new RegExp(escRegex(escHtml(k)), 'gi')); // 부분마다 재컴파일하지 않음
+  // 한 번에 치환한다 — 낱말마다 돌리면 뒤 낱말이 앞서 넣은 <mark …> 태그 글자나 &amp; 같은 엔티티 속을 다시 감싼다
+  const alt = [...new Set(kws.map(k => escHtml(k)).filter(Boolean))].sort((a,b) => b.length-a.length).map(escRegex).join('|');
+  if(!alt) return html;
+  const re = new RegExp(`&(?:amp|lt|gt|quot|#39);|(${alt})`, 'gi');
   return html.split(/(<[^>]*>)/g).map((p, i) => {
     if(i % 2 === 1) return p; // 태그 파트는 건드리지 않음
-    res.forEach(re => {
-      p = p.replace(re,
-        m => `<mark style="background:var(--color-warn-tint);border-radius:2px;padding:0 1px;">${m}</mark>`);
-    });
-    return p;
+    return p.replace(re, (m, k) => k ? `<mark style="background:var(--color-warn-tint);border-radius:2px;padding:0 1px;">${m}</mark>` : m);
   }).join('');
 }
 
@@ -10304,12 +10304,20 @@ function applyXref(html, lawName, abbrevMap={}, intAbbrev={}){
       // law-ref span 내부 텍스트 — 건드리지 않음
       return part;
     }
-    const refl = lastRefLaw; // 현재 텍스트에 적용할 타법 참조
+    // 타법 참조는 법령명 바로 뒤 조문과, 거기서 나열로 이어진 조문까지만 — 문장이 이어지면 이 규정의 조문이다
+    let refl = lastRefLaw, prevEnd = 0;
     const processed = part.replace(
       /제(\d+)조(의\d+)?((?:제\d+항)?(?:의\d+)?(?:제\d+호)?(?:제\d+목)?)(?: *(전단|후단|단서|본문))?/g,
-      (match, num, suf, extra, clause) => {
+      (match, num, suf, extra, clause, off) => {
         // 빈 매칭 방지: 최소한 '제N조' 는 있어야 함
         if(!num) return match;
+        if(refl){
+          const gap = part.slice(prevEnd, off);
+          const ok = prevEnd===0 ? /^\s*(?:[(（][^)）]*[)）])?\s*$/.test(gap)
+                                 : /^\s*(?:까지)?\s*(?:[,ㆍ·]|및|또는|와|과|이?나|부터|내지|~)?\s*(?:같은\s*법|동법)?\s*$/.test(gap);
+          if(!ok) refl = '';
+        }
+        prevEnd = off + match.length;
         const artNo  = num+(suf||'');
         const hangM  = extra.match(/제(\d+)항/);
         const hoM    = extra.match(/제(\d+)호/);

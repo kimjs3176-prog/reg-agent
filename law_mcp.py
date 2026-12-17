@@ -74,7 +74,8 @@ def call(tool: str, args: dict, timeout: float | None = None, tries: int = 2):
             raise
         except Exception as e:                          # noqa: BLE001 — 연결 끊김·시간 초과
             last = e
-            time.sleep(0.8 * (i + 1))
+            if i < tries - 1:                           # 마지막 시도 뒤에는 기다리지 않는다
+                time.sleep(0.8 * (i + 1))
     raise LawMcpError(f"법제처 MCP 에 연결하지 못했습니다({type(last).__name__}).")
 
 

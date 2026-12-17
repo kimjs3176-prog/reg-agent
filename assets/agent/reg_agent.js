@@ -110,7 +110,8 @@ const RA_PAGE={
 let RA_ORG=null;
 async function raLoadOrg(){
   try{ const d=await raGet('/api/regagent/config'); if(d&&d.org){ RA_ORG=d.org; RA_ORG._count=d.reg_count; RA_ORG._ledger=!!d.ledger; RA_ORG._law=d.law!==false; RA_ORG._compat=!!(d.compat&&d.compat.ready); RA_ORG._generic=!!d.mcp_only&&!d.reg_count; RA_ORG._ex=Array.isArray(d.examples)?d.examples.filter(x=>Array.isArray(x)&&x.length===2):[]; } }catch(e){}
-  if(!RA_ORG) RA_ORG={org_name:'○○기관',org_short:'기관',head:'기관장',deputy:'부기관장',reg_word:'내규',rules_name:'내규관리규칙',email_domain:'example.or.kr',notice_days:20,staff_days:7,rules_summary:[],review_criteria:[],procedure:{questions:[],steps:[]}};
+  if(!RA_ORG||RA_ORG._fallback){ RA_ORG={_fallback:true,org_name:'○○기관',org_short:'기관',head:'기관장',deputy:'부기관장',reg_word:'내규',rules_name:'내규관리규칙',email_domain:'example.or.kr',notice_days:20,staff_days:7,rules_summary:[],review_criteria:[],procedure:{questions:[],steps:[]}};
+    if((raLoadOrg._n=(raLoadOrg._n||0)+1)<=3) setTimeout(()=>raLoadOrg().then(()=>{ if(!RA_ORG._fallback&&document.getElementById('raBody')) raRender(); }),6000*raLoadOrg._n); }   // 한 번 못 받았다고 자리표시 기관으로 굳히지 않는다
   const sub=document.getElementById('orgSub'); if(sub){ sub.textContent=RA_ORG._generic?'기관 지정 없음':RA_ORG.org_name; sub.title=`${RA_ORG.org_name} ${RA_ORG.reg_word} 제정·개정 실무 지원`; }
   document.title=`규정 제·개정 에이전트 · ${RA_ORG.org_short}`;
 }
@@ -163,11 +164,17 @@ function _raLoad(){
   try{ const o=JSON.parse(localStorage.getItem(RA_KEY)||'null'); if(o&&typeof o==='object') return _raNormalize(o); }catch(e){}
   return _raBlank();
 }
-let RA=_raLoad(); if(RA.tab==='check'){ RA.tab='health'; RA.health=Object.assign({},RA.health,{v:'errors'}); }   // 옛 ‘전체 점검’ 탭 저장본
+function _raBoot(RA){ if(RA.tab==='check'){ RA.tab='health'; RA.health=Object.assign({},RA.health,{v:'errors'}); }   // 옛 ‘전체 점검’ 탭 저장본
 RA.agent=Object.assign({req:'',steps:[],plan:null,done:null},RA.agent||{},{running:false}); (RA.agent.steps||[]).forEach(s=>{ if(s.st==='run') s.st='err'; }); RA.health=Object.assign({law:{},f:{q:'',g:''}},RA.health||{}); RA.advise=Object.assign({q:'',scope:'',res:null,hist:[],thread:[]},RA.advise||{}); RA.terms=Object.assign({q:'',f:'all',open:'',syn:{}},RA.terms||{}); RA.org=Object.assign({v:'units',q:'',open:'',actor:'',act:''},RA.org||{}); RA.ledger.srv=null;   // 기관 대장 집계는 열 때마다 새로 받는다
+  return RA; }
+let RA=_raBoot(_raLoad());
+// 같은 기관을 다른 탭에서 고쳤으면, 보이지 않는 이 탭은 그 내용을 따라간다(옛 상태로 덮어쓰지 않게)
+if(typeof addEventListener==='function') addEventListener('storage',e=>{ if(e.key!==RA_KEY||!e.newValue||!document.hidden||RA.agent.running) return;
+  try{ const o=JSON.parse(e.newValue); if(!o||typeof o!=='object') return; clearTimeout(_raSaveT); _raSaveT=null; RA=_raBoot(_raNormalize(o)); if(document.getElementById('raBody')) raRender(); }catch(err){} });
 setTimeout(()=>{ if(raArr((RA.ledger||{}).items).some(x=>x.pending)) raLedgerFlush(true); },3000);   // 지난번에 못 보낸 실적
 let _raArtsErr='', _raArts=null, _raCatalog=null, _raSaveT=null, _raBusy={};
-function _raSave(){ clearTimeout(_raSaveT); _raSaveT=setTimeout(()=>{ try{ localStorage.setItem(RA_KEY, raStateJson()); }catch(e){ if(typeof _toast==='function') _toast('작업 내용을 저장하지 못했습니다(브라우저 저장 공간 부족).'); } },300); }
+function _raSave(){ clearTimeout(_raSaveT); _raSaveT=setTimeout(()=>{ _raSaveT=null; try{ localStorage.setItem(RA_KEY, raStateJson()); }catch(e){ if(typeof _toast==='function') _toast('작업 내용을 저장하지 못했습니다(브라우저 저장 공간 부족).'); } },300); }
+if(typeof addEventListener==='function') addEventListener('pagehide',()=>{ if(_raSaveT){ clearTimeout(_raSaveT); _raSaveT=null; try{ localStorage.setItem(RA_KEY, raStateJson()); }catch(e){} } });   // 입력 직후 닫아도 마지막 입력을 남긴다
 // 저장본: 일괄 정비 결과가 크면(수백 KB) 빼고 저장한다 — 입력·선택은 남기고, 새로고침 뒤에는 다시 찾게 한다
 let _raBulkJ={res:null,n:0};
 function raStateJson(){
@@ -279,7 +286,7 @@ if(typeof document!=='undefined'&&document.addEventListener) document.addEventLi
   if(document.visibilityState!=='visible'||!_raCatalog||raCatalog._chk) return; raCatalog._chk=1;
   try{ const d=await raGet('/api/regagent/catalog'); const regs=(d&&d.regs)||null;
     const sig=x=>x.map(r=>r.slug+'|'+(r.rev_date||'')+'|'+r.live).join(',');
-    if(regs&&_raCatalog&&sig(regs)!==sig(_raCatalog)){ _raCatalog=regs; _raCompat=null; _raRel={}; _raRegArts={}; _raRegHits=null; _raHealth=null; raRegsView._h=0;
+    if(regs&&_raCatalog&&sig(regs)!==sig(_raCatalog)){ _raCatalog=regs; _raCompat=null; _raRel={}; _raRegArts={}; _raRegHits=null; _raHealth=null; _raGraph=null; _raLawNet=null; _raLnLay={}; _raLawMap=null; _raTerms=null; _raCfAll=null; raRegsView._h=0;
       if(RA.tab==='regs') raRerender('regs'); _toast(`${RA_ORG.reg_word} 목록이 바뀌어 새로 불러왔습니다.`); }
   } finally{ raCatalog._chk=0; }
 });
@@ -521,6 +528,7 @@ function raRestore(){
       const cur=(RA_ORG||{}).org_name||'', other=d.org&&cur&&String(d.org)!==cur;   // 다른 기관에서 만든 백업 — 내규 이름·조문이 이 기관과 다르다
       if(!confirm((other?`이 백업은 「${String(d.org)}」에서 만든 작업입니다. 지금 기관(${cur})의 내규와 맞지 않을 수 있습니다.\n`:'')+
         `${d.saved?String(d.saved).slice(0,10)+'에 ':''}백업한 작업으로 지금 작업 내용을 바꿀까요?`)) return;
+      if(ok(st.agent)){ st.agent.steps=[]; st.agent.done=null; }   // 실행 기록은 HTML·동작 코드라 파일에서 받지 않는다
       try{ localStorage.setItem(RA_KEY, JSON.stringify(_raNormalize(st))); }catch(e){ _toast('브라우저 저장 공간이 부족합니다.'); return; }
       location.reload(); };
     rd.readAsText(f); };
@@ -2500,7 +2508,7 @@ function raApplyAmend(arts, text, appendix){
 // 왕복 비교용 정규화 — 띄어쓰기와 따옴표 모양 차이, 끝 항을 지운 것과 “삭제”로 남긴 것은 같은 개정으로 본다
 function raRtNorm(a){
   if(!a||a.deleted) return 'X';
-  const n=t=>String(t||'').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/\s+/g,' ').trim();
+  const n=t=>String(t||'').replace(/[“”‘’']/g,'"').replace(/\s+/g,' ').trim();   // 개정문은 인용 속 “ ”를 ‘ ’로 바꿔 쓰므로 따옴표 종류는 같게 본다
   const us=raUnits(a.body).map(u=>({lv:u.lv, t:n(u.text)}));
   const D=RA_DELMARK;
   for(let i=us.length-1;i>=0;i--){ const u=us[i], nx=us[i+1];       // 조 끝의 항, 각 항 끝의 호(다음 항이 이어져도)
@@ -3733,6 +3741,7 @@ function raWatchSeen(k){ const W=RA.health.watch; if(!W) return; raArr(W.changes
 function raNavRefresh(){ const nav=document.getElementById('raNav'); if(nav) nav.innerHTML=raNavHtml(true); }
 // 열 때 하루 한 번 조용히 확인(한 번이라도 직접 확인한 뒤부터, 끄기 가능) — 법제처가 막힌 망이면 조용히 멈춘다
 async function raWatchAuto(){
+  if(!RA_ORG||RA_ORG._fallback){ if((raWatchAuto._n=(raWatchAuto._n||0)+1)<=5) setTimeout(raWatchAuto,5000); return; }
   const H=RA.health; if(H.watchAuto===false||RA_ORG._law===false||!Object.keys(H.law||{}).length) return;   // 법제처 아이디가 없으면 자동 확인도 하지 않는다
   if(H.lawAt&&Date.now()-H.lawAt<864e5) return;
   if(_raBusy['once:healthLaws']) return; _raBusy['once:healthLaws']=true;
@@ -3866,8 +3875,8 @@ function raHealthTbody(rows){
 let _raRegHits=null, _raRegArts={};
 // 원본 형식 호환성(서버 reg_compat) — 낮음·보통인 내규와 이유·조치. 목록 위에 접어 두고, 개정 화면에서는 고른 내규만 알린다
 let _raCompat=null;
-function raCompatLoad(){ if(_raCompat||_raBusy.compat) return; _raBusy.compat=true;
-  raGet('/api/regagent/compat').then(d=>{ _raCompat=d&&d.success?d:{rows:[],counts:{high:0,mid:0,low:0}}; }).catch(()=>{ _raCompat={rows:[],counts:{high:0,mid:0,low:0}}; })
+function raCompatLoad(){ if(_raCompat||_raBusy.compat||Date.now()-(raCompatLoad._fail||0)<60000) return; _raBusy.compat=true;   // 실패는 캐시하지 않고 1분 뒤 다시 받는다
+  raGet('/api/regagent/compat').then(d=>{ if(d&&d.success) _raCompat=d; else raCompatLoad._fail=Date.now(); }).catch(()=>{ raCompatLoad._fail=Date.now(); })
     .finally(()=>{ _raBusy.compat=false; if(RA.tab==='regs') raRegsRedraw(); const el=document.getElementById('raAmendCompat'); if(el) el.innerHTML=raAmendCompat(); }); }
 function raCompatChip(g){ return g==='low'?`<span class="ra-chip hi">호환 낮음</span>`:g==='mid'?`<span class="ra-chip warn">호환 보통</span>`:''; }
 function raCompatBox(){
@@ -3875,7 +3884,7 @@ function raCompatBox(){
   const rows=raArr(_raCompat.rows), c=_raCompat.counts||{}; if(!rows.length) return '';
   const open=(RA.regs||{}).cp?' open':'';
   // 같은 등급·형식·이유끼리 묶는다(알리오 공시본은 구버전 HWP가 대부분이라 한 줄씩 늘어놓지 않는다)
-  const G=new Map(); rows.forEach(r=>{ const k=r.grade+'|'+(r.format||'')+'|'+(raArr(r.why)[0]||''); if(!G.has(k)) G.set(k,{r,list:[]}); G.get(k).list.push(r); });
+  const G=new Map(); rows.forEach(r=>{ const k=r.grade+'|'+(r.format||'')+'|'+raArr(r.why).join('|')+'|'+raArr(r.fix).join('|'); if(!G.has(k)) G.set(k,{r,list:[]}); G.get(k).list.push(r); });
   const link=r=>`<a class="ra-link" href="${raRegUrl(r.slug)}" target="_blank" rel="noopener">${_e(r.title)}</a>`;
   const body=[...G.values()].map(g=>{ const r=g.r, n=g.list.length;
     return `<li><div class="ra-cp-h">${raCompatChip(r.grade)}<b>${_e(r.format||'')}</b><span class="ra-sub">${n}건</span></div>`+
@@ -4901,7 +4910,7 @@ function raLnSvg(d, min, sel){
   // 이름표는 겹치지 않는 것만(고른 것 → 인용 많은 순). 빠진 이름은 마우스를 올리거나 오른쪽 목록에서 본다
   const boxes=[], lab={}, fit=(k,x,y,w)=>{ const b=[x,y-15,x+w,y+4]; if(b[0]<4||b[2]>RA_LN_W-4||boxes.some(c=>b[0]<c[2]&&c[0]<b[2]&&b[1]<c[3]&&c[1]<b[3])) return; boxes.push(b); lab[k]=1; };
   const tw=t=>[...t].reduce((n,c)=>n+(c.charCodeAt(0)>255?15.5:8.5),0);
-  if(sel&&sel.t==='r'){ const p=P['r'+sel.o.i]; fit('r'+sel.o.i,p[0]+11,p[1]+5,tw(raLnShort(sel.o.title,18))); }
+  if(sel&&sel.t==='r'&&P['r'+sel.o.i]){ const p=P['r'+sel.o.i]; fit('r'+sel.o.i,p[0]+11,p[1]+5,tw(raLnShort(sel.o.title,18))); }
   [...lay.laws].filter(x=>sel?onL.has(x.i):top.has(x.i)).sort((a,b)=>isSel('l',b.i)-isSel('l',a.i)||b.regs-a.regs).forEach(x=>{ const p=P['l'+x.i], t=raLnShort(x.name,20), w=tw(t); fit('l'+x.i,p[0]-w/2,p[1]-raLnR(x)-6,w); });
   if(sel) lay.regs.filter(r=>onR.has(r.i)&&!isSel('r',r.i)).forEach(r=>{ const p=P['r'+r.i], t=raLnShort(r.title,18); fit('r'+r.i,p[0]+11,p[1]+5,tw(t)); });
   const key=`onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.dispatchEvent(new MouseEvent('click',{bubbles:true}))}"`;
@@ -5642,7 +5651,7 @@ async function raAgCompare(P, step, fin, stop){
   if(R.note&&!R.hits.length) stop(s,`알리오를 조회하지 못했습니다: ${R.note}`);
   if(!R.hits.length){
     fin(s,`유관 기관 ${R.orgs}곳에는 “${_e(q)}” 규정이 없습니다.`+(R.failed.length?` (${R.failed.length}곳은 조회하지 못했습니다)`:''),'warn');
-    RA.agent.done={title:'유관 기관에서 찾지 못했습니다',sub:'제정 화면의 “다른 기관(알리오)”에서 범위를 “같은 유형”·“전체”로 넓혀 찾아보세요.',acts:[['다른 기관 검색 열기',"RA.enact.simSrc='alio';RA.enact.refTab='alio';RA.enact.step=1;raAl('enact').q="+JSON.stringify(q).replace(/"/g,"'")+";raTab('enact')",1]]};
+    RA.agent.done={title:'유관 기관에서 찾지 못했습니다',sub:'제정 화면의 “다른 기관(알리오)”에서 범위를 “같은 유형”·“전체”로 넓혀 찾아보세요.',acts:[['다른 기관 검색 열기',"RA.enact.simSrc='alio';RA.enact.refTab='alio';RA.enact.step=1;raAl('enact').q='"+_a(q)+"';raTab('enact')",1]]};
     return;
   }
   const orgs=[...new Set(R.hits.map(h=>h.org))];

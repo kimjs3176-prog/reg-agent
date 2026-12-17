@@ -954,7 +954,7 @@ async function doBatchUpload(){
         q.result='ZIP 다운로드 완료';
         successes++;
       }else{
-        var data=await res.json();
+        var data=await res.json().catch(function(){ return {error:'업로드하지 못했습니다 ('+res.status+'). 파일이 너무 크거나 서버가 응답하지 않았습니다.'}; });
         if(!res.ok||data.error){
           q.status='error';
           q.result=data.error||('업로드 실패 ('+res.status+')');

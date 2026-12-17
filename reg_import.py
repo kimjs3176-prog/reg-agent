@@ -655,6 +655,7 @@ def _convert_upload(filename: str, raw: bytes, title: str, meta: dict) -> dict:
         import html as _html_mod
         t = re.sub(r"(?is)<\s*(head|script|style|title)\b.*?<\s*/\s*\1\s*>", " ", html)
         t = re.sub(r"(?i)<\s*(br|/p|/div|/tr|/li|/h[1-6]|/table)\s*/?>", "\n", t)
+        t = re.sub(r"(?i)<\s*/?\s*(?:span|a|b|i|u|s|em|strong|small|big|sup|sub|font|mark|abbr|code|ins|del|q|nobr|wbr)\b[^>]*>", "", t)   # 글자 꾸밈 태그 경계엔 빈칸을 넣지 않는다
         t = _html_mod.unescape(re.sub(r"<[^>]+>", " ", t)).replace("\u00a0", " ")
         t = "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in t.split("\n"))
         text = re.sub(r"\n{3,}", "\n\n", t).strip()
