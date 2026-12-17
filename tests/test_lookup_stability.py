@@ -51,7 +51,7 @@ def test_gateway_error_retried_for_reads_only():
 
 
 def test_failed_lists_are_not_cached():
-    assert "if(!r.ok || !(d.names||[]).length){ _regNames=null; return new Set(); }" in HTML
+    assert "if(!r.ok || !(d.names||[]).length) return new Set();" in HTML and "if(_regNamesP) return _regNamesP;" in HTML
     assert "if(!d || d.error || !(d.names||[]).length){ if(_intListP===p) _intListP=null; }" in HTML
 
 

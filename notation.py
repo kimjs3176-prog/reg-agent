@@ -100,7 +100,7 @@ def check(text: str, kind: str = "doc") -> list:
             y, sep, mo, d, dot = m.groups()
             if not (1 <= int(mo) <= 12 and 1 <= int(d) <= 31):
                 continue
-            if re.match(r"\s*호", ln[m.end():]) or re.search(r"(?:버전|ver\.?|v)\s*$", ln[:m.start()], re.I):
+            if re.match(r"\s*호", ln[m.end():]) or re.search(r"(?:버전|ver\.?|v)\s*$", ln[max(0, m.start() - 64):m.start()], re.I):
                 continue                                   # 문서번호(2024-12-1호)·버전 번호는 날짜가 아니다
             good = _fmt_date(y, mo, d)
             raw = m.group(0)
@@ -116,7 +116,7 @@ def check(text: str, kind: str = "doc") -> list:
         for m in _TILDE_RE.finditer(ln):
             raw = m.group(0)
             msg = "기간을 나타내는 물결표(∼)는 앞뒤를 붙여 씁니다." if raw.strip() in ("∼",) else "기간은 물결표 ‘∼’를 붙여 씁니다."
-            a_ = re.search(r"[^\s:：,，]{1,12}$", ln[:m.start()])   # 쌍점·쉼표는 범위에 넣지 않는다(“: ~20”의 띄어쓰기 보존)
+            a_ = re.search(r"[^\s:：,，]{1,12}$", ln[max(0, m.start() - 64):m.start()])   # 쌍점·쉼표는 범위에 넣지 않는다(“: ~20”의 띄어쓰기 보존)
             b_ = re.match(r"[^\s:：,，]{1,12}", ln[m.end():])
             if a_ or b_:                               # 표기와 제안을 같은 범위로(“1일 ~ 12일” → “1일∼12일”)
                 span = (a_.group(0) if a_ else "") + raw + (b_.group(0) if b_ else "")
@@ -127,15 +127,15 @@ def check(text: str, kind: str = "doc") -> list:
         # 시각: 24시각제, 시·분 두 자리
         for m in _TIME_RE.finditer(ln):
             h, mi = int(m.group(1)), int(m.group(2))
-            if re.search(r"(?:https?|www|\.[a-z]{2,})\S*$", ln[:m.start()], re.I):
+            if re.search(r"(?:https?|www|\.[a-z]{2,})\S*$", ln[max(0, m.start() - 64):m.start()], re.I):
                 continue                                   # 주소의 포트 번호
-            ap = re.search(r"(오전|오후)\s*$", ln[:m.start()])
+            ap = re.search(r"(오전|오후)\s*$", ln[max(0, m.start() - 64):m.start()])
             if ap and h <= 12 and mi < 60:                  # “오후 2:00” → 14:00
                 h24 = (h % 12) + (12 if ap.group(1) == "오후" else 0)
                 _f(out, n, "TIME", "warn", ap.group(0) + m.group(0), "시각은 오전·오후 없이 24시각제로 씁니다.", f"{h24:02d}:{mi:02d}")
             elif (h <= 24 and mi < 60 and len(m.group(1)) == 1
-                  and not re.search(r"(?:비율|비|률|대)\s*$", ln[:m.start()])
-                  and (re.search(r"(?:시각|시간|일시|부터|까지|[~∼]|\d\.\s*)\s*[:：]?\s*$", ln[:m.start()])
+                  and not re.search(r"(?:비율|비|률|대)\s*$", ln[max(0, m.start() - 64):m.start()])
+                  and (re.search(r"(?:시각|시간|일시|부터|까지|[~∼]|\d\.\s*)\s*[:：]?\s*$", ln[max(0, m.start() - 64):m.start()])
                        or re.match(r"\s*(?:부터|까지|[~∼-])", ln[m.end():]))):   # 경쟁률 1:10 같은 비율은 제외
                 _f(out, n, "TIME", "warn", m.group(0), "시각은 24시각제로 시·분을 두 자리로 씁니다.", f"{h:02d}:{mi:02d}")
         # 금액: 쉼표·한글 병기
@@ -152,7 +152,7 @@ def check(text: str, kind: str = "doc") -> list:
         # 쌍점: 앞말에 붙이고 뒤는 한 칸(시각·비율·URL 제외)
         if "://" not in ln:
             for m in _COLON_RE.finditer(ln):
-                if re.search(r"[A-Za-z0-9-]+\.[A-Za-z]{2,}$", ln[:m.end() - 1]) and re.match(r"\d", ln[m.end():]):
+                if re.search(r"[A-Za-z0-9-]+\.[A-Za-z]{2,}$", ln[max(0, m.end() - 65):m.end() - 1]) and re.match(r"\d", ln[m.end():]):
                     continue                               # www.example.kr:8080 같은 주소
                 _f(out, n, "COLON_SPACE", "warn", m.group(0).strip(), "쌍점은 앞말에 붙이고 뒤는 한 칸 띄웁니다.", "예) 시행일: 2026. 1. 1.")
         # 줄표·작은따옴표 강조(생성형 문체 흔적)

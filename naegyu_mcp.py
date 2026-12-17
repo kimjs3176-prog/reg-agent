@@ -419,7 +419,10 @@ def register(app, A):
 
     def _norm_art(s) -> str:
         """'제5조', '5조의2', '제 16 조의 2', '5', '67-2'·'67－2' → '5' / '16의2' / '67의2'."""
-        m = re.search(r"(\d+)\s*조?\s*(?:(?:의|[-‐‑‒–—―])\s*(\d+))?", unicodedata.normalize("NFKC", str(s or ""))[:200])
+        s = str(s) if isinstance(s, int) and not isinstance(s, bool) else s if isinstance(s, str) else ""   # 글·숫자가 아니면 번호 없음
+        s = unicodedata.normalize("NFKC", s)[:200]
+        # “제2장 제5조”의 2를 조 번호로 읽지 않게 ‘N조’ 꼴을 먼저 찾고, 없으면 첫 숫자
+        m = re.search(r"(\d+)\s*조\s*(?:(?:의|[-‐‑‒–—―])\s*(\d+))?", s) or re.search(r"(\d+)\s*조?\s*(?:(?:의|[-‐‑‒–—―])\s*(\d+))?", s)
         if not m or len(m.group(1)) > 4 or len(m.group(2) or "") > 3:    # 조 번호는 네 자리 안 — 터무니없는 수는 번호로 보지 않는다
             return ""
         return m.group(1) + (f"의{m.group(2)}" if m.group(2) else "")
@@ -625,6 +628,8 @@ def register(app, A):
         q = str(number or "").strip()
         if not q:
             raise ToolError("별지 번호를 입력하세요(예: 5, 제5호). 목록은 get_annex 에 번호 없이 부르면 됩니다.")
+        if re.match(r"\s*[\[〔【(（<]?\s*별\s*표", q):           # “별표 3”을 같은 번호의 별지로 답하지 않는다
+            return t_get_annex(regulation, q)
         items = _att(reg)["별지"]
         it = _find_att(reg, "별지", q, items)
         if not it:

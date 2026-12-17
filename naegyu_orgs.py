@@ -23,6 +23,7 @@ import io
 import gzip
 import hashlib
 import hmac
+from html import escape as _html_escape
 import concurrent.futures as cf
 import copy
 import json
@@ -451,7 +452,9 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
             "department": "", "note": f"ALIO 공시본(시행 {r.get('enf', '')})", "uploader": "ALIO", "uploaded_at": N._now_kst()}
     _STAGE[sk] = {"stage": "파일 받는 중", "ext": ext}
     with A.big_scope():                                  # 큰 파일은 받고 읽는 동안 이 서버에서 하나만(메모리)
-        _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+        resp, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={pick['fileNo']}", binary=True, deadline=deadline)
+        if re.search(r"text/html|application/json", (getattr(resp, "headers", None) or {}).get("content-type", ""), re.I):
+            raise A.AlioError("SCHEMA", "알리오가 파일 대신 안내 페이지를 돌려주었습니다.")   # 일시 오류 — 영구 실패로 굳히지 않는다
         _STAGE[sk] = {"stage": "변환 차례 기다리는 중", "ext": ext, "size": len(raw)}
         # 받은 파일은 마감이 지나도 끝까지 바꾼다(결과는 _LATE 에 남아 다음 준비가 쓴다 — 받은 것을 버리고 다시 받지 않게)
         with _conv_sem:
@@ -528,7 +531,7 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
         if os.path.splitext(fname)[1].lower() == ".pdf":
             text = A.pdf_drop_running_foot(A.pdf_drop_running_heads(text, title))  # '여비규정611-4' 쪽머리·'인사0100 - 11' 쪽 꼬리말
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
-            {"view_html": f"<!doctype html><meta charset=utf-8><title>{title}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
+            {"view_html": f"<!doctype html><meta charset=utf-8><title>{_html_escape(title)}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
              "text": ""}
     return conv
 
@@ -927,7 +930,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             _drop_ctx(oid)                          # 목록이 바뀌었으니 그 기관 캐시를 새로
         _write_json(fp, failed)
         if json.dumps(failed, sort_keys=True) != failed0:
-            _kv_put(N, oid, "failed", failed, ttl=LIST_TTL)
+            _kv_put(N, oid, "failed", failed, ttl=LIST_KEEP)     # 목록과 같은 기간 — 먼저 사라지면 영구 실패 파일이 ‘빠진 것’으로 세어진다
         tm.mark("manifest")
         st = status(oid)
         if st["done"] and not os.path.isfile(mp) and st["total"]:
@@ -1240,7 +1243,7 @@ def _drop_items(N, oid: str, meta: dict, suffixes: list[str]) -> int:
 def _kv_touch(N, oid: str, head: dict) -> None:
     """쓰는 기관의 KV 보관 기간을 늘린다(목록·묶음·색인·건강검진 — 조각 포함). 안 쓰는 기관만 KV_TTL 뒤에 사라진다."""
     t = str(int(KV_TTL))
-    cmds = [["EXPIRE", f"ng:{oid}:{k}", t] for k in ("list", HEALTH_KEY)]
+    cmds = [["EXPIRE", f"ng:{oid}:{k}", t] for k in ("list", HEALTH_KEY, "failed")]
     # Renew only the observed generation: a concurrent publication can install an outage fallback.
     script = ("if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end "
               "for i=1,#KEYS do redis.call('EXPIRE',KEYS[i],ARGV[2]) end; return 1")
@@ -1636,6 +1639,8 @@ def bundled_id() -> str:
     """저장소에 실린 내규(org_config.json 의 alio.apba_id)를 그대로 쓸 수 있는 기관(범용 MCP 전용 배포에서는 없음)."""
     if require_pick():
         return ""
+    if "bundled" in _agent:
+        return _agent["bundled"]
     try:
         import reg_agent
         return valid_id(((reg_agent.ORG or {}).get("alio") or {}).get("apba_id", ""))
@@ -1664,6 +1669,8 @@ def agent_install() -> None:
     import reg_agent
     import reg_chunks
     _agent["mods"] = {"ra": (reg_agent, _AG_RA), "rc": (reg_chunks, _AG_RC), "api": (agent_api, _AG_API)}
+    # 저장소 기관 코드는 바꿔 끼우기 전에 적어 둔다 — agent_call 동안 reg_agent.ORG 는 그 기관 것이라 잠금 없이 읽으면 '' 가 된다
+    _agent["bundled"] = valid_id(((reg_agent.ORG or {}).get("alio") or {}).get("apba_id", ""))
 
 
 def _agent_empty() -> dict:
@@ -1895,13 +1902,15 @@ def agent_call(oid: str, fn):
     with _swap_lock:
         default = _agent_cur()
         gen = _ctx_gen.get(oid, 0)
+        applied = False
         try:
             if oid not in _agent["ctx"]:
                 _agent["ctx"][oid] = _agent_fresh(oid)
             _agent_apply(_agent["ctx"][oid])
+            applied = True
             return fn()
         finally:
-            if _ctx_gen.get(oid, 0) == gen:               # 그 사이 캐시를 버렸으면(목록이 바뀜) 옛 것을 남기지 않는다
+            if applied and _ctx_gen.get(oid, 0) == gen:   # 적용 전에 실패했으면 지금 전역은 저장소 기관 것 — 그 기관 캐시로 남기지 않는다               # 그 사이 캐시를 버렸으면(목록이 바뀜) 옛 것을 남기지 않는다
                 _agent["ctx"][oid] = _agent_cur()
             _agent_apply(default)
 
@@ -1937,6 +1946,8 @@ def _mcp_agency(calls: list):
     for m in calls:
         a = m["params"].get("arguments") if isinstance(m["params"].get("arguments"), dict) else {}
         v = a.get("agency")
+        if v is not None and not isinstance(v, str):     # 숫자·목록을 말없이 기본 기관으로 답하지 않는다
+            raise LookupError("agency 는 기관명이나 기관코드를 글로 넣으세요(예: \"한국마사회\", \"C0046\").")
         if isinstance(v, str) and v.strip():
             want.append(v.strip())
         elif m["params"].get("name") == "fetch":
@@ -2024,6 +2035,13 @@ def _before():
     mcp = bool(re.match(r"^/_mcp/regs/?$", p))           # 합친 MCP(/mcp)가 넘긴 조회 도구 호출
     body = None
     if mcp:
+        tok = (os.environ.get("MCP_TOKEN") or "").strip()
+        if tok:                                          # 토큰을 건 배포 — 인증 안 된 요청으로 기관 내규를 불러오지 않는다(주소가 401 로 답한다)
+            got = request.headers.get("Authorization", "")
+            got = got[7:].strip() if got.lower().startswith("bearer ") else ""
+            got = got or (request.headers.get("X-MCP-Token") or "").strip() or (request.args.get("token") or "").strip()
+            if not (got and hmac.compare_digest(got.encode("utf-8"), tok.encode("utf-8"))):
+                return None
         body = _mcp_body()
         calls = _mcp_calls(body)
         try:

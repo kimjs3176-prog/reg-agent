@@ -860,6 +860,8 @@ def pdf_drop_running_foot(text: str) -> str:
             continue
         code = suf + num
         solo = re.search(r"(?m)^[ \t]*" + re.escape(code) + r"[ \t]*[-–][ \t]*\d{1,3}[ \t]*$", text)
+        if re.fullmatch(r"(?:19|20)\d{2}", num) and not solo:      # “개정2019-12-31”·“계획2024-2028”은 쪽 꼬리말이 아니다
+            continue
         if len(ks) >= 2 or solo:
             codes.append(code)
     for code in codes:

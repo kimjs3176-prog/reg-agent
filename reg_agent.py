@@ -21,6 +21,7 @@ import difflib
 import functools
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -42,7 +43,7 @@ _STR_KEYS = {"text", "title", "reg", "slug", "query", "exclude", "law", "old", "
              "effective", "contents", "filename", "request", "category", "dept", "provider", "api_key", "model",
              "q", "kw", "idx", "question"}
 _STRLIST_KEYS = {"nos", "arts", "slugs", "names", "main", "focus", "orgs"}
-_DICTLIST_KEYS = {"delegations", "targets", "refs", "blocks", "alio_refs", "history"}
+_DICTLIST_KEYS = {"delegations", "targets", "refs", "blocks", "alio_refs", "history", "outline"}
 _DICT_KEYS = {"moves", "ans", "law_info", "texts", "kinds"}
 _MAX_LIST = 2000
 
@@ -417,7 +418,7 @@ def _later_main_art(lines: list, i: int, no: str) -> bool:
     return False
 
 
-_CITE_PREV = re.compile(r"(?:」|』|[가-힣](?:법|령|규칙)|같은\s*법|이하\s*[^)]{0,20}\))\s*$")
+_CITE_PREV = re.compile(r"(?:」|』|[가-힣](?:(?<![방불편문용])법|(?<![명수발지요])령|규칙)|같은\s*법|이하\s*[^)]{0,20}\))\s*$")
 _CITE_TAIL = re.compile(r"\s*(?:제\s*\d+\s*[항호]|에\s*따|에\s*의|에서|의\s|및|또는|부터|까지|각\s*호|단서|본문)")
 # parse_text 가 줄마다 쓰는 정규식
 _PT_SPLIT_HEAD = re.compile(r"(?:^|\s)(제\s*\d+\s*조(?:\s*의\s*\d+)?)$")
@@ -425,7 +426,8 @@ _PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s
 _PT_END_DOT = re.compile(r"[.。]$")
 _PT_WS = re.compile(r"\s+")
 # 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
-_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|(?:을|를|은|는|와|과|및)(?![가-힣]))")
+_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|(?:을|를|은|는|와|과|및)(?![가-힣])"
+                           r"|제\s*\d+\s*[항호])")   # “제5조(연차휴가)제2항에 따른 …”은 인용이다
 _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〈〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
@@ -468,6 +470,11 @@ def _drop_toc(lines: list) -> list:
     first_art = next((k for k, x in enumerate(lines) if _ART_LINE.match(x) and re.match(r"^제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（]", x)), None)
     if first_art:                                          # 첫 본문 조문 앞의 점선 목차 줄(한 줄로 붙은 목차·“부 칙·····”)
         lines = [x for k, x in enumerate(lines) if k >= first_art or not _TOC_DOTS.search(x)]
+    last_head = {}                                           # 조 번호 → 그 조 머리(“제N조(”)가 마지막으로 나온 줄 — 줄마다 다시 훑지 않는다
+    for k, x in enumerate(lines):
+        mh = re.match(r"^제\s*(\d+)\s*조\s*[(（]", x)
+        if mh:
+            last_head[mh.group(1)] = k
     i = 0
     while i < len(lines):
         if _ART_LINE.match(lines[i]) and not _TOC_ART.match(lines[i]):
@@ -486,7 +493,7 @@ def _drop_toc(lines: list) -> list:
                     first = re.sub(r"\s+", "", _TOC_ART.match(lines[j]).group(0))[:6]
                     first = re.match(r"제\d+조", first).group(0) if re.match(r"제\d+조", first) else None
             j += 1
-        if arts >= 3 and first and any(re.match(rf"^제\s*{first[1:-1]}\s*조\s*[(（]", x) for x in lines[j:]):
+        if arts >= 3 and first and last_head.get(first[1:-1], -1) >= j:
             return lines[:i] + lines[j:]
         i = j if j > i else i + 1
     return lines
@@ -816,12 +823,15 @@ _SELF_BEFORE = re.compile(
     r"(?:이|본)\s*(?:규정|규칙|지침|정관|요령|기준|세칙|매뉴얼|강령)\s*$")
 
 
+_ADD_BEFORE = re.compile(r"부\s*칙\s*(?:[<＜(（][^>＞)）\n]{0,40}[>＞)）])?\s*$")
+
+
 def _ref_is_external(text: str, pos: int) -> bool:
     """pos 위치의 '제N조'가 다른 법령·내규 인용인지(바로 앞 문맥 기준)."""
     before = text[max(0, pos - 100):pos]      # 긴 법령명(「국가를 당사자로 하는 … 시행령(이하 “…”)」)도 낫표째 본다
     if _SELF_BEFORE.search(before):
         return False
-    return bool(_EXT_BEFORE.search(before))
+    return bool(_EXT_BEFORE.search(before) or _ADD_BEFORE.search(before))   # “부칙 제3조”는 본칙 제3조가 아니다
 
 
 def internal_refs(text: str):
@@ -1013,7 +1023,7 @@ def _lref(key: str) -> str:
 
 
 # 용어 정의 — 정의 조항의 “X”란 …, 본문의 (이하 “X”라 한다)
-_DEF_LINE = re.compile(r"(?:^|\n)\s*(?:[①-⑳]\s*)?(?:\d{1,2}\.\s*)?[“\"‘']([^”\"’'\n(]{1,30})[”\"’']\s*(?:\([^)]{0,30}\)\s*)?(?:(?:이)?란|(?:이)?라\s*함은)\s")
+_DEF_LINE = re.compile(r"(?:^|\n)\s*(?:[①-⑳]\s*)?(?:\d{1,2}\.\s*)?[“\"‘']([^”\"’'\n(]{1,30})[”\"’']\s*(?:\([^)]{0,30}\)\s*)?(?:(?:이)?란|(?:이)?라\s*함은)(?:\s|(?=[「『“\"‘']))")
 _ABBR_DEF = re.compile(r"\(\s*이하\s*(?:이\s*조에서\s*|이\s*장에서\s*)?[“\"‘']([^”\"’']{1,20})[”\"’']\s*(?:이)?라\s*한다\s*\)")
 _TERM_GENERIC = {"위원회", "위원장", "심의회", "협의회", "위원", "기관", "규정", "규칙", "지침", "세칙", "요령", "기준", "법", "영"}
 
@@ -1040,7 +1050,9 @@ def term_check(arts: list, cap: int = 8) -> list:
         for m in _ABBR_DEF.finditer(body):
             defs.setdefault(re.sub(r"\s+", " ", m.group(1)).strip(), []).append((i, "abbr", m))
     out = []
-    for term, occ in defs.items():
+    for term, occ in itertools.islice(defs.items(), 300):    # 정의가 수천 개인 붙여넣기 글로 요청을 붙잡지 않게(결과는 어차피 cap 건)
+        if len(out) >= cap:
+            break
         if not term or re.search(r"[○△□◇]", term):
             continue
         i, kind, m = occ[0]
@@ -1295,7 +1307,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
     if full:
         # (8) 약칭 정의 후 정식 명칭 재사용
         joined = "\n".join(a.get("body", "") for a in arts)
-        for m in _L_ABBR.finditer(joined):
+        for m in itertools.islice(_L_ABBR.finditer(joined), 200):
             full_nm, abbr = m.group(1), m.group(2)
             pc, pc1 = joined[:m.start(1)].rstrip()[-1:], joined[max(0, m.start(1) - 1):m.start(1)]
             if pc1 in ("”", "\"", "’") or pc in ("·", ",", "，", "ㆍ"):
@@ -1727,7 +1739,7 @@ def outline_sections(outline, cap: int = 10) -> list:
         if not org or org in seen_org:
             continue
         toc = []
-        for x in (o.get("toc") or [])[:80]:
+        for x in (o.get("toc") if isinstance(o.get("toc"), list) else [])[:80]:
             m = _TOC_RE.match(str(x))
             if m and m.group(3).strip() and m.group(3).strip() != "삭제":
                 toc.append((m.group(1) + (f"의{m.group(2)}" if m.group(2) else ""), m.group(3).strip()[:30]))
@@ -1756,7 +1768,7 @@ def outline_sections(outline, cap: int = 10) -> list:
 def _outline_block(outline) -> str:
     lines = []
     for o in (outline or [])[:5]:
-        if isinstance(o, dict) and o.get("toc"):
+        if isinstance(o, dict) and isinstance(o.get("toc"), list) and o["toc"]:
             lines.append(f"- {str(o.get('org', ''))[:40]} 「{str(o.get('reg', ''))[:60]}」: " + ", ".join(str(x)[:40] for x in o["toc"][:40]))
     return "\n".join(lines)
 
@@ -3050,7 +3062,7 @@ def _norm_blocks(blocks) -> list:
             if ragged and end < ncol:           # 열 수가 모자란 행은 빈 칸으로 채운다(한글 표는 행마다 열 수가 같아야 한다)
                 r.append({"t": "", "hd": False, "cs": ncol - end, "rs": 1, "r": [], "col": end})
         cw = blk.get("colWidths")
-        ok = isinstance(cw, list) and len(cw) == ncol and all(isinstance(x, (int, float)) and 0 < x < 1e6 for x in cw)
+        ok = isinstance(cw, list) and len(cw) == ncol and all(isinstance(x, (int, float)) and 1 <= x < 1e6 for x in cw)
         out.append({"t": "table", "rows": rows, "ncol": ncol, "colWidths": [int(x) for x in cw] if ok else None})
     return out
 
@@ -3247,8 +3259,10 @@ def org_examples(regs: list) -> list:
         if tit:
             out.append(["개정", f"{pick['title']}의 {tit} 조항을 현실에 맞게 고치고 싶어"])
     titles = " ".join(r["title"] for r in regs)
-    out.append(["제정", next(t for t in ("업무용 드론 운영지침을 새로 만들어줘", "재택근무 운영지침을 새로 만들어줘",
-                                       "생성형 AI 활용지침을 새로 만들어줘") if t.split()[1 if t.startswith("업무용") else 0][:2] not in titles)])
+    cand = next((t for t in ("업무용 드론 운영지침을 새로 만들어줘", "재택근무 운영지침을 새로 만들어줘",
+                             "생성형 AI 활용지침을 새로 만들어줘") if t.split()[1 if t.startswith("업무용") else 0][:2] not in titles), None)
+    if cand:                                               # 셋 다 이미 있는 기관이면 제정 예시는 뺀다
+        out.append(["제정", cand])
     text = "\n".join(a.get("body") or "" for r in live for a in r["articles"])
     old = next(((o, n) for o, n in _EX_STALE if o != n and re.search(r"(?<![가-힣])" + o, text)), None)
     if old:
@@ -3416,7 +3430,8 @@ def _join_locs(locs: list) -> str:
             txt = f"{art}의 제목"
             hang = "제목"
         elif art == prev[0] and prev[1] == "제목":
-            txt = "같은 조" + (f" {hang}{rest}".rstrip() if (hang or rest) else "")
+            tail = (hang + (rest if rest.startswith("제") else (" " + rest if rest else ""))).strip()   # “제1항 각 호 외의 부분”
+            txt = "같은 조" + (" " + tail if tail else "")
         elif art == prev[0] and hang and hang == prev[1]:
             txt = "같은 항 " + rest.lstrip()
         elif (art == prev[0] and prest and prev[1] != "제목"
@@ -3448,7 +3463,11 @@ def _bulk_sentence(pairs: list, old: str, new: str) -> str:
     for k in groups:
         groups[k].sort(key=lkey)
     parts, last = [], None
-    for (o_, n_), locs in sorted(groups.items(), key=lambda kv: lkey(kv[1][0])):
+    # 조사째 바꾸는 묶음(“부원장은”→“총괄이사는”)이 일반 묶음과 같은 자리에 있으면 조사 묶음을 먼저 쓴다
+    # (일반 바꿈이 먼저 나오면 뒤 구절은 고칠 글귀가 이미 없다)
+    gen = set(groups.get((old, new), []))
+    clash = any(set(l) & gen for k, l in groups.items() if k != (old, new))
+    for (o_, n_), locs in sorted(groups.items(), key=lambda kv: ((kv[0] == (old, new)) if clash else False, lkey(kv[1][0]))):
         each = "각각 " if len(locs) > 1 else ""
         where = _join_locs(locs)
         art = _split_loc(locs[0])[0]
@@ -3902,6 +3921,7 @@ def cited_laws(reg: dict, official: bool = False) -> list:
     official=True 면 약칭(「청탁금지법」)을 정식 명칭으로, 끊긴 띄어쓰기(「국유재 산법」)는 다른 내규의 표기나 낱말 잇기로 고쳐 한 번만 센다(법제처 조회용)."""
     names = []
     spell = law_spelling() if official else {}
+    own = _reg_names()
     for a in reg["articles"]:
         if a["deleted"]:
             continue
@@ -3910,7 +3930,7 @@ def cited_laws(reg: dict, official: bool = False) -> list:
             if official and _LAW_NAME_OK.search(nm):
                 nm = law_official(nm)
                 nm = _law_unbreak(spell.get(_nk(nm), nm))
-            if _LAW_NAME_OK.search(nm) and nm not in names and len(nm) <= 40 + 40 * official:
+            if _LAW_NAME_OK.search(nm) and nm not in names and len(nm) <= 40 + 40 * official and not _not_law(nm, own):
                 names.append(nm)
     return names
 
@@ -6554,13 +6574,13 @@ def ra_terms():
     b = _body()
     extra = _user_syn(b.get("synonyms"))
     g = glossary()["terms"]
-    if (b.get("term") or "").strip():
+    if str(b.get("term") or "").strip():
         e = g.get(b["term"].strip())
         if not e:
             return jsonify({"success": False, "error": "그 용어를 정의한 내규가 없습니다."}), 404
         return jsonify({"success": True, "item": _gloss_row(e, extra, True)})
     q = re.sub(r"\s+", "", (b.get("q") or "").strip())[:30]
-    f = (b.get("filter") or "all").strip()
+    f = str(b.get("filter") or "all").strip()
     rows = []
     for t, e in g.items():
         if q and q not in t.replace(" ", "") and not any(q in s for s in synonyms(t, extra)) \
@@ -6975,7 +6995,7 @@ def ra_org():
 def ra_org_item():
     """한 개체의 상세와 나온 조문. body: {kind: unit|committee|role|dept|unknown, id}"""
     b = _body()
-    kind, key = (b.get("kind") or "").strip(), (b.get("id") or "").strip()[:80]
+    kind, key = str(b.get("kind") or "").strip(), str(b.get("id") or "").strip()[:80]
     E, regs = entities(), all_regs()
     if kind == "committee" and key in E["committees"]:
         c = E["committees"][key]
@@ -7268,7 +7288,7 @@ def ra_duties():
     """권한·절차 관계. body: {q?(업무·문구), actor?(주체), act?(승인·보고 …), slug?} → 조문 관계 + 위임전결 별표 행"""
     b = _body()
     q = re.sub(r"\s+", " ", (b.get("q") or "").strip())[:40]
-    actor, act, slug = (b.get("actor") or "").strip()[:30], (b.get("act") or "").strip()[:10], (b.get("slug") or "").strip()
+    actor, act, slug = str(b.get("actor") or "").strip()[:30], str(b.get("act") or "").strip()[:10], str(b.get("slug") or "").strip()
     D = duties()
     words = [w for w in re.split(r"\s+", q) if w]
     hit = lambda t: all(re.sub(r"\s+", "", w) in re.sub(r"\s+", "", t) for w in words)
@@ -7295,7 +7315,7 @@ def ra_duties():
 # 법령 조문 연결(규정 온톨로지 4단계) — 내규 조문이 인용한 법령의 “조” 단위 연결.
 # 「○○법」 제N조(의M)·제K항, 약칭 정의(이하 “법”·“영”이라 한다) 뒤의 “법 제N조”·“영 제N조”, “같은 법·동법 제N조”.
 # ══════════════════════════════════════════════════════════════════════════
-_NOT_LAW_BASE = {"동법", "같은법", "이법", "법", "동", "같은"}
+_NOT_LAW_BASE = {"동법", "같은법", "이법", "본법", "법", "동", "같은"}
 
 
 def _not_law(nm: str, own: dict) -> bool:
@@ -7322,6 +7342,9 @@ def _arts_in(s: str) -> list:
             out += [str(k) for k in range(a + 1, b) if b - a <= 30]
         out.append(no)
     return list(dict.fromkeys(out))
+
+
+_SAME_LAW_WORD = re.compile(r"(?:같은|동)\s*(?:법|영|시행령|규칙)")
 
 
 def law_links() -> dict:
@@ -7353,6 +7376,7 @@ def law_links() -> dict:
             for m in _QUOTED_NAME.finditer(body):
                 nm = re.sub(r"\s+", " ", m.group(1)).strip()
                 if not _LAW_NAME_OK.search(nm) or len(nm) > 60:
+                    events.append((m.start(), m.end(), None))   # 법령이 아닌 이름(자체 내규) — 뒤의 “같은 규칙”이 앞 법령에 붙지 않게
                     continue
                 law = law_official(nm)
                 ma = re.match(r"\s*\(\s*이하\s*[“\"‘']([^”\"’']{1,8})[”\"’']\s*(?:이)?라\s*한다\s*\)", body[m.end():m.end() + 30])
@@ -7360,7 +7384,11 @@ def law_links() -> dict:
                     abbr[ma.group(1)] = law
                 events.append((m.start(), m.end(), law))
             for k in abbr:
+                if _SAME_LAW_WORD.fullmatch(k):          # 약칭이 “같은 법”·“동법”이면 아래 ‘같은 법’ 처리와 겹친다
+                    continue
                 for m in re.finditer(r"(?<![가-힣「])" + re.escape(k) + r"(?=\s*제\s*\d+\s*조)", body):
+                    if re.search(r"(?:같은|동)\s*$", body[max(0, m.start() - 4):m.start()]):
+                        continue                         # “같은 법 제N조”의 ‘법’은 약칭 “법”이 아니다
                     events.append((m.start(), m.end(), abbr[k]))
             for m in re.finditer(r"(?<![가-힣「·])([가-힣·]{2,30}(?:법|법률)(?:\s*시행령|\s*시행규칙)?)(?=\s*제\s*\d+\s*조)", body):
                 nm = m.group(1)                       # 낫표 없이 쓴 법령명(“근로기준법 제60조”) — 다른 곳에서 낫표로 인용한 이름만
@@ -7368,12 +7396,17 @@ def law_links() -> dict:
                     events.append((m.start(), m.end(), law_official(known[_nk(nm)])))
             for m in re.finditer(r"(?:같은|동)\s*(법|영|시행령|법\s*시행령|규칙)(?=\s*제\s*\d+\s*조)", body):
                 events.append((m.start(), m.end(), ("same", re.sub(r"\s+", "", m.group(1)))))
-            events.sort()
+            events.sort(key=lambda e: (e[0], e[1]))
             for s0, e0, law in events:
+                if law is None:
+                    last = None
+                    continue
                 if isinstance(law, tuple):           # “같은 법” — 바로 앞에 인용한 법령(“같은 영”은 그 시행령)
                     if not last:
                         continue
                     base = re.sub(r"\s*(시행령|시행규칙)$", "", last)
+                    if law[1] == "규칙" and not last.endswith("시행규칙"):
+                        continue                         # “같은 규칙”은 바로 앞이 시행규칙일 때만 법령이다
                     law = base + " 시행령" if law[1] in ("영", "시행령", "법시행령") else base if law[1] == "법" else last
                 last = law
                 ml = _ART_LIST.match(body[e0:e0 + 160])
@@ -7435,7 +7468,7 @@ def law_network() -> dict:
                 continue
             for m in _QUOTED_NAME.finditer(a["body"]):
                 nm = re.sub(r"\s+", " ", m.group(1)).strip()
-                if not _LAW_NAME_OK.search(nm) or len(nm) > 60 or len(_nk(nm)) < 3:
+                if not _LAW_NAME_OK.search(nm) or len(nm) > 60:
                     continue
                 nm = law_official(nm)
                 nm = _LN_TIDY(_law_unbreak(spell.get(_nk(nm), nm)))

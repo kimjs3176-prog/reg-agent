@@ -58,7 +58,7 @@ def test_bulk_includes_appendix(client):
     d2 = client.post("/api/regagent/bulk", json={"old": "기획운영본부", "new": "경영기획본부"}).get_json()
     assert any(x["reg"] == "인사규정 시행세칙" and not x["articles"] and x["appx"] for x in d2["regs"])   # 별표에만 있는 내규도
     d = client.post("/api/regagent/bulk", json={"old": "기획운영본부", "new": "경영기획본부"}).get_json()
-    assert d["reg_count"] == 24 and d["total"] == 33
+    assert d["reg_count"] == 25 and d["total"] == 34
 
 
 def test_review_regressions_round2(ra, client):

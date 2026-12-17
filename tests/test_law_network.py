@@ -44,7 +44,7 @@ def test_names_kinds_and_family():
     fam = {tuple(f) for f in v["family"]}
     a, b = by["근로기준법"], by["근로기준법 시행령"]
     assert (a, b) in fam                                                                     # 법률이 뿌리(번호 0 인 법률도)
-    assert (0, by[v["laws"][0]["name"] + " 시행령"]) in fam and v["laws"][0]["kind"] == "법률"
+    assert all(v["laws"][x]["kind"] == "법률" for x, _ in fam)
     assert all(v["laws"][x]["base"] == v["laws"][y]["base"] and x != y for x, y in fam)
 
 
@@ -82,3 +82,44 @@ def test_own_regs_and_dongbeop_are_not_laws():
     assert reg_agent._not_law("동법 시행령", {})
     assert reg_agent._not_law("같은 법 시행규칙", {})
     assert not reg_agent._not_law("근로기준법 시행령", own)
+
+
+def _fake_regs(monkeypatch, bodies):
+    base = dict(R.all_regs()[0])
+    regs = []
+    for i, body in enumerate(bodies):
+        r = dict(base, title=f"시험규정{i}", slug=f"시험규정{i}")
+        r["articles"] = [dict(base["articles"][0], no="1", title="시험", body=body, deleted=False)]
+        regs.append(r)
+    monkeypatch.setattr(R, "all_regs", lambda: regs)
+    return regs
+
+
+def test_same_law_abbrev_does_not_crash_or_double_link(monkeypatch):
+    """약칭이 “같은 법”이어도 죽지 않고, 약칭 “법”이 있어도 ‘같은 법 제N조’는 바로 앞 법령에만 붙는다."""
+    _fake_regs(monkeypatch, [
+        "「근로기준법」(이하 “같은 법”이라 한다) 제60조에 따르고 같은 법 제61조를 준용한다.",
+        "「공공기관의 운영에 관한 법률」(이하 “법”이라 한다) 제4조에 따른다. 「근로기준법」 제60조 및 같은 법 제61조에 따른다.",
+        "「근로기준법」 제60조에 따르되, 「인사규칙」 제3조 및 같은 규칙 제7조에 따른다.",
+    ])
+    rows = {(x["slug"], x["law"], x["art"]) for x in R.law_links()["rows"]}
+    assert ("시험규정0", "근로기준법", "61") in rows
+    assert ("시험규정1", "근로기준법", "61") in rows
+    assert ("시험규정1", "공공기관의 운영에 관한 법률", "61") not in rows
+    assert ("시험규정2", "근로기준법", "7") not in rows and ("시험규정2", "근로기준법", "60") in rows
+
+
+def test_two_letter_laws_and_own_rules(monkeypatch):
+    """「민법」처럼 두 글자 법령도 관계망에 들고, 자체 내규 「○○규정 시행규칙」은 법제처 조회 대상(cited_laws)에서 빠진다."""
+    regs = _fake_regs(monkeypatch, ["「민법」에 따른다. 「시험규정1 시행규칙」 및 「동법 시행령」에 따른다.", "「민법」과 「상법」에 따른다."])
+    regs[1]["title"] = regs[1]["slug"] = "시험규정1 시행규칙"
+    names = {x["name"]: x["regs"] for x in R.law_network()["laws"]}
+    assert names.get("민법") == 2 and names.get("상법") == 1
+    assert R.cited_laws(regs[0], official=True) == ["민법"]
+
+
+def test_family_root_at_index_zero(monkeypatch):
+    """가장 많이 인용된(번호 0) 법률도 시행령의 뿌리가 된다."""
+    _fake_regs(monkeypatch, ["「가나다법」과 「가나다법 시행령」에 따른다.", "「가나다법」에 따른다."])
+    v = R.law_network()
+    assert v["laws"][0]["name"] == "가나다법" and [0, 1] in [list(f) for f in v["family"]]

@@ -41,7 +41,8 @@ def _para_text(data: bytes) -> str:
             i += 1
         else:
             i += 8                            # 인라인·확장 컨트롤(표·그림·각주 등 자리표시)
-    return "".join(out).replace("\r", "")
+    s = "".join(out).replace("\r", "")
+    return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")   # 대행 쌍은 한 글자로(확장 한자·기호), 짝 없는 것은 버린다
 
 
 def _records(buf: bytes):

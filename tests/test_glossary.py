@@ -13,7 +13,7 @@ def test_glossary_collects_and_flags_conflicts():
     g = ra.glossary()["terms"]
     assert len(g) > 500
     e = g["임직원"]
-    assert e["conflict"] and e["variants"] == 4 and len(e["regs"]) == 4       # 계약직 포함 범위가 내규마다 다르다
+    assert e["conflict"] and e["variants"] == 5 and len(e["regs"]) == 5       # 계약직 포함 범위가 내규마다 다르다
     assert g["보수"]["conflict"]
     assert not g.get("위원회", {"conflict": False})["conflict"]                # 일반 약칭은 내규마다 달라도 불일치로 보지 않는다
 
@@ -34,7 +34,7 @@ def test_terms_api_and_advise_definitions(client):
     d = client.post("/api/regagent/terms", json={"filter": "conflict"}).get_json()
     assert d["success"] and d["stats"]["conflict"] == d["count"] and any(x["term"] == "임직원" for x in d["items"])
     one = client.post("/api/regagent/terms", json={"term": "임직원"}).get_json()["item"]
-    assert len(one["defs"]) == 4
+    assert len(one["defs"]) == 5
     assert client.post("/api/regagent/terms", json={"term": "없는용어"}).status_code == 404
     a = client.post("/api/regagent/advise", json={"question": "임직원에 계약직도 포함되나요?"}).get_json()
     assert a["term_conflicts"] == ["임직원"] and sum(s["role"] == "def" for s in a["sources"]) == 4
@@ -48,4 +48,4 @@ def test_ontology_export(client):
     d = r.get_json()
     assert r.status_code == 200 and d["@type"] == "skos:ConceptScheme"
     c = next(x for x in d["skos:hasTopConcept"] if x["skos:prefLabel"]["@value"] == "임직원")
-    assert len(c["skos:definition"]) == 4 and "skos:note" in c
+    assert len(c["skos:definition"]) == 5 and "skos:note" in c
