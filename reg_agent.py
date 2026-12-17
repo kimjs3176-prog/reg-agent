@@ -4962,6 +4962,8 @@ def _hist_git(slug: str) -> list:
     if not os.path.isdir(os.path.join(root, ".git")) or not shutil.which("git"):
         return []
     path = os.path.relpath(os.path.join(reg_chunks.REG_DIR, slug, "text.txt"), root)
+    if path.startswith(".."):                                  # 기관 모드 폴더는 저장소 밖 — 저장소 이력이 섞이면 안 된다
+        return []
     try:
         log = subprocess.run(["git", "log", "-n", "20", "--format=%H%x09%cs%x09%s", "--", path], cwd=root,
                              capture_output=True, text=True, timeout=5).stdout
@@ -4977,23 +4979,56 @@ def _hist_git(slug: str) -> list:
         return []
 
 
-def _hist_github(slug: str) -> list:
-    """읽기 전용 배포(Vercel): GITHUB_TOKEN·GITHUB_REPO 가 있으면 GitHub 커밋 이력에서 판을 받는다."""
+def _gh_mod():
+    """GitHub 설정(GITHUB_TOKEN·GITHUB_REPO)이 있으면 그 도우미를 가진 내규똑똑 서버 모듈을, 없으면 None.
+    이미 올라온 모듈만 쓴다 — 에이전트만 돌릴 때 웹 앱 전체를 불러오지 않는다."""
+    import sys
+    m = sys.modules.get("naegyu_server")
     try:
-        import reg_upload as ru
-        if not ru._gh_enabled():
-            return []
-        path = f"regulations/{slug}/text.txt"
-        cs = ru._gh("GET", "/commits", params={"path": path, "sha": ru.GITHUB_BRANCH, "per_page": 12})
-        out = []
-        for c in cs if isinstance(cs, list) else []:
-            raw = ru._gh_file(path, c.get("sha", ""))
-            if raw is None:
+        return m if m is not None and callable(getattr(m, "_gh", None)) and m._gh_enabled() else None
+    except Exception:
+        return None
+
+
+def _org_scope() -> str:
+    """기관 선택 모드면 그 기관 코드, 저장소(번들) 기관이면 ""."""
+    import sys
+    m = sys.modules.get("naegyu_server")
+    bundled = _HEALTH_STORE is None and (m is None or not callable(getattr(m, "_is_bundled", None)) or m._is_bundled())
+    if bundled:
+        return ""
+    oid = os.path.basename(os.path.dirname(os.path.abspath(reg_chunks.REG_DIR)))
+    return oid if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", oid or "") else "org"
+
+
+def _hist_github(slug: str) -> list:
+    """읽기 전용 배포(Vercel): GITHUB_TOKEN·GITHUB_REPO 가 있으면 GitHub 커밋 이력에서 판을 받는다.
+    저장소에 든 내규(번들 기관)만 — 기관 선택 모드의 같은 이름 내규에 저장소 이력이 섞이지 않게 한다.
+    text.txt 이력이 없으면 index.html 이력을 평문으로 바꿔 쓴다."""
+    if _org_scope():
+        return []
+    gh = _gh_mod()
+    if not gh:
+        return []
+    try:
+        for name, conv in (("text.txt", None), ("index.html", reg_chunks.html_to_text)):
+            path = f"regulations/{slug}/{name}"
+            cs = gh._gh("GET", "/commits", params={"path": path, "sha": gh.GITHUB_BRANCH, "per_page": 12})
+            cs = [c for c in cs if isinstance(c, dict)] if isinstance(cs, list) else []
+            if not cs:
                 continue
-            cm = c.get("commit") or {}
-            out.append({"date": str(((cm.get("committer") or {}).get("date") or ""))[:10],
-                        "label": (cm.get("message") or "").split("\n")[0][:80], "text": raw.decode("utf-8", "replace"), "src": "github"})
-        return out
+            out = []
+            for c in cs:
+                raw = gh._gh_file(path, c.get("sha", ""))
+                if raw is None:
+                    continue
+                txt = raw.decode("utf-8", "replace")
+                cm = c.get("commit") or {}
+                out.append({"date": str(((cm.get("committer") or {}).get("date") or ""))[:10],
+                            "label": str(cm.get("message") or "").split("\n")[0][:80],
+                            "text": conv(txt) if conv else txt, "src": "github"})
+            return out
+        return []
     except Exception as e:
         print(f"[hist] GitHub 이력 실패({slug}): {e}")
         return []
@@ -6239,6 +6274,11 @@ def _ledger_dir() -> str:
     return os.environ.get("LEDGER_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger")
 
 
+def _ledger_local_dir() -> str:
+    sc = _org_scope()
+    return os.path.join(_ledger_dir(), sc) if sc else _ledger_dir()
+
+
 def ledger_record(b: dict) -> dict:
     """화면이 보낸 실적 → 저장할 메타데이터(정해진 칸만, 길이·범위 제한)."""
     import datetime as _dt
@@ -6270,11 +6310,13 @@ _LEDGER_PER_HOUR = _clamp_int(os.environ.get("LEDGER_PER_HOUR"), 1, 100000, 600)
 
 def _ledger_gh():
     """내규 등록과 같은 GitHub 설정(GITHUB_TOKEN·GITHUB_REPO)이 있으면 그 모듈을, 없으면 None."""
-    try:
-        import reg_upload
-        return reg_upload if reg_upload._gh_enabled() else None
-    except Exception:
-        return None
+    return _gh_mod()
+
+
+def _ledger_prefix() -> str:
+    """대장 위치(GitHub 브랜치·로컬 폴더 안). 기관 선택 모드면 기관마다 따로 둔다 — 기관끼리 실적이 섞이지 않게."""
+    sc = _org_scope()
+    return f"ledger/{sc}" if sc else "ledger"
 
 
 def _ledger_branch() -> str:
@@ -6295,7 +6337,7 @@ def _ledger_gh_append(gh, rec: dict) -> None:
     """읽기 전용 배포: 실적을 별도 브랜치(LEDGER_BRANCH, 기본 ledger-data)의 월별 파일에 덧붙여 커밋한다.
     배포 브랜치가 아니므로 재배포가 일어나지 않는다(vercel.json 에서 이 브랜치 배포를 끈다)."""
     import base64
-    br, path = _ledger_branch(), f"ledger/{rec['at'][:7]}.jsonl"
+    br, path = _ledger_branch(), f"{_ledger_prefix()}/{rec['at'][:7]}.jsonl"
     try:
         gh._gh("GET", f"/git/ref/heads/{br}")
     except Exception as e:
@@ -6347,7 +6389,7 @@ def ra_ledger_add():
         except Exception as e:
             print(f"[ledger] GitHub 기록 실패: {e}")
             return jsonify({"success": True, "stored": False, "retry": True, "record": rec, "why": "기관 대장에 기록하지 못했습니다."})
-    d = _ledger_dir()
+    d = _ledger_local_dir()
     try:
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, rec["at"][:7] + ".jsonl")
@@ -6392,22 +6434,24 @@ def _ledger_lines() -> tuple:
     gh = _ledger_gh()
     if gh:
         try:
-            files = gh._gh("GET", "/contents/ledger", params={"ref": _ledger_branch()})
+            pre = _ledger_prefix()
+            files = gh._gh("GET", f"/contents/{pre}", params={"ref": _ledger_branch()})
         except Exception as e:
             return (getattr(e, "status", None) == 404), []        # 아직 기록이 없으면 빈 대장
-        for f in sorted([x for x in files if isinstance(x, dict) and str(x.get("name", "")).endswith(".jsonl")],
-                        key=lambda x: x["name"])[-24:]:
+        files = files if isinstance(files, list) else []
+        for f in sorted([x for x in files if isinstance(x, dict) and x.get("type", "file") == "file"
+                         and str(x.get("name", "")).endswith(".jsonl")], key=lambda x: x["name"])[-24:]:
             try:
-                take(_ledger_gh_read(gh, f"ledger/{f['name']}", _ledger_branch())[0].decode("utf-8", "replace"))
+                take(_ledger_gh_read(gh, f"{pre}/{f['name']}", _ledger_branch())[0].decode("utf-8", "replace"))
             except Exception:
                 continue
         return True, recs
-    d = _ledger_dir()
+    d = _ledger_local_dir()
     try:
         os.makedirs(d, exist_ok=True)                           # 아직 기록이 없어도 쓸 수 있으면 빈 대장
         if not os.access(d, os.W_OK):
             return False, []
-        for fn in sorted(os.listdir(d))[-24:]:
+        for fn in sorted(x for x in os.listdir(d) if x.endswith(".jsonl"))[-24:]:
             if fn.endswith(".jsonl"):
                 with open(os.path.join(d, fn), encoding="utf-8") as f:
                     take(f.read())
@@ -6421,9 +6465,10 @@ def ra_ledger_sum():
     """기관 전체 실적(월별 집계만 — 개별 기록은 내주지 않는다)."""
     if not ledger_enabled():
         return jsonify({"success": True, "kinds": _LEDGER_KINDS, "available": False, "disabled": True, "months": []})
-    if _LEDGER_SUM["v"] is None or time.time() - _LEDGER_SUM["at"] > 120:
+    sc = _org_scope()
+    if _LEDGER_SUM["v"] is None or _LEDGER_SUM.get("scope") != sc or time.time() - _LEDGER_SUM["at"] > 120:
         ok, recs = _ledger_lines()
-        _LEDGER_SUM.update(at=time.time(), v={"available": ok, "months": ledger_summary(recs) if ok else []})
+        _LEDGER_SUM.update(at=time.time(), scope=sc, v={"available": ok, "months": ledger_summary(recs) if ok else []})
     return jsonify({"success": True, "kinds": _LEDGER_KINDS, **_LEDGER_SUM["v"]})
 
 
