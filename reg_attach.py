@@ -306,7 +306,16 @@ _DATE = r"\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2}\s*\.?"
 _REV_BARE = re.compile(r"(?:전부개정|일부개정|개정|신설|삭제)\s*(?:" + _DATE + r"\s*,?\s*)+")   # 괄호 없이 적은 개정 표기
 # 삭제 표기: '삭제 <2020.03.20.>', '<삭제 2025.03.27.>', '삭제<2026.03.26.>', '<개정 …, 삭제 2023.05.09.>', '<삭제>', 끝의 '삭제'
 # ('개인정보 삭제 요청서'처럼 이름 속 '삭제'는 아니다 — 뒤에 날짜·괄호가 오거나 글이 끝나야 한다)
-_DEL = re.compile(r"(?:^|[\s〕\]>＞<＜(（,])삭\s*제\s*(?:$|[>＞)）]|[<＜(（]?\s*(" + _DATE + r"))")
+# 두 자리 해('삭제(’09.9.20)'·'(98.6.18.삭제)')로 적는 기관도 있다
+_DATE2 = r"[’‘'`´′]?\s*\d{2}\s*\.\s*\d{1,2}(?:\s*\.\s*\d{1,2})?\s*\.?"
+_DEL = re.compile(r"(?:^|[\s〕\]>＞<＜(（,.\d])삭\s*제\s*(?:$|[>＞)）]|[<＜(（]?\s*(" + _DATE + "|" + _DATE2 + r"))")
+# 괄호 안에 날짜와 개정 말만 있는 표기: '(19.10.11.개정)'·'(신설 ‘23.6.30.)'·'(개정’06.3.15, ’14.8.13)'
+_REV_PAREN = re.compile(r"[(（<＜](?=[^)）>＞]*\d)(?:[\d\s.,，․·\-’‘'`´′]|전부|전문|일부|제정|개정|신설|삭제|시행)+[)）>＞]")
+_REV_OPEN = re.compile(r"[(（<＜](?:[\d\s.,，․·\-’‘'`´′]|전부|전문|일부|제정|개정|신설|삭제|시행)*$")       # 여러 줄로 이어지는 개정 표기의 앞부분
+_REV_CONT = re.compile(r"^(?:[\d\s.,，․·\-’‘'`´′]|전부|전문|일부|제정|개정|신설|삭제|시행)+(?P<end>[)）>＞])?")
+# 서식 이름이 아닌 줄: 옮긴 내력('[별지 제3호서식에서 이동 …]'), 비고·항목 머리, 표의 머리 칸
+_NOT_TITLE = re.compile(r"^(?:[\[〔(<]?\s*(?:종전\s*)?별\s*[표지].{0,40}이\s*동|[^\s:：]{0,8}\s*번\s*호\s*[:：]|[※*□■○◎●▣◦☞]|구\s*분(?:\s|$)|(?:연|순|일련)\s*번(?:\s|$|호)|접\s*수\s*(?:번\s*호|일\s*자|연\s*월\s*일|일(?:\s|$)|$)|관리\s*번호|직\s*급\s*(?:직\s*위|$)"
+                        r"|(?:수\s*신|발\s*신|성\s*명|소\s*속|부\s*서\s*명|사\s*업\s*명|담\s*당\s*자?|년\s*월\s*일|일\s*자|신\s*고\s*자|인\s*도\s*자|처\s*리\s*기\s*간|제\s*호)$)")
 _SKIP_REST = re.compile(r"^[<＜(（]?\s*(?:별\s*[표지]\s*)?생\s*략\s*[>＞)）]?$")   # 부칙의 '[별지1] 생 략'(붙임을 줄인 자리)
 
 
@@ -338,6 +347,13 @@ def _amend_target(text: str):
     return _head_kind_no(m)
 
 
+def _full_year(d: str) -> str:
+    """'’09.9.20' → '2009.9.20'. 네 자리 해는 그대로."""
+    d = re.sub(r"[\s’‘'`´′]+", "", d or "")
+    m = re.match(r"(\d{2})\.", d)
+    return (("19" if int(m.group(1)) >= 50 else "20") + d) if m else d
+
+
 def _parse_head(text: str):
     """블록 글이 별표·별지 머리면 {'kind','no','basis','rest','deleted','deleted_on','skip'} 아니면 None.
     skip=True 는 별표·별지가 아니지만 앞 별표·별지의 끝으로 보는 머리(부칙 개정문·'[별지1] 생 략')."""
@@ -362,7 +378,7 @@ def _parse_head(text: str):
     dm = _DEL.search(rest[:90])
     deleted = bool(dm) and len(rest) < 100
     return {"kind": kind, "no": no, "basis": basis, "rest": rest, "deleted": deleted, "skip": skip,
-            "deleted_on": re.sub(r"\s+", "", dm.group(1) or "") if deleted else ""}
+            "deleted_on": _full_year(dm.group(1)) if deleted else ""}
 
 
 def _squeeze(t: str) -> str:
@@ -393,7 +409,7 @@ _ART_TITLE = re.compile(r"^\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*[\(（]([^)
 
 def _strip_rev(s: str) -> str:
     """머리 글에서 개정·삭제 표기를 뺀다('조달물자 전문검사 수수료<삭제 2025.03.27.>' → '조달물자 전문검사 수수료')."""
-    s = _REV.sub(" ", s or "")
+    s = _REV_PAREN.sub(" ", _REV.sub(" ", s or ""))
     s = _REV_BARE.sub(" ", s)
     s = re.sub(r"(?:^|(?<=\s))삭\s*제\s*(?:[<＜(（]\s*" + _DATE + r"\s*[>＞)）])?", " ", s)
     return _clean(s.strip(" ,"))
@@ -405,6 +421,42 @@ _CACHE: dict = {}
 # 서식 표 첫 행: 한 칸이거나, 첫 칸 뒤의 칸이 비었거나 쪽 표시('(앞쪽)'·'(뒤쪽)')뿐이면 첫 칸이 머리 후보
 # ('[별지 제1호 서식] <제25조제2항 관련> | (앞쪽)' — 노사협의회 운영규칙·문서규칙 등 6개 규정 12개 서식을 놓쳤다).
 _PAGE_MARK = re.compile(r"^[(（]\s*(?:앞|뒤|뒷)\s*(?:쪽|면)\s*[)）]$")
+
+
+def _join_rev(blocks: list) -> None:
+    """머리의 개정 표기가 여러 줄로 이어진 공시본(PDF)의 뒷줄을 머리에 붙인다 — '[별표 1] <개정 2010.12.28.,' / '2026.1.2.>'."""
+    for i, b in enumerate(blocks):
+        if b["t"] != "p" or not _HEAD.match(b["text"]) or not _REV_OPEN.search(b["text"]):
+            continue
+        add = []
+        for j in range(i + 1, min(i + 9, len(blocks))):
+            m = blocks[j]["t"] == "p" and _REV_CONT.match(blocks[j]["text"])
+            if not m or not (m.group("end") or m.end() == len(blocks[j]["text"])):
+                break
+            add.append((j, m.end()))
+            if m.group("end"):                    # 닫힌 것만 붙인다(표의 숫자 줄을 삼키지 않게)
+                for k, e in add:
+                    b["text"] += " " + blocks[k]["text"][:e].strip()
+                    blocks[k]["text"] = blocks[k]["text"][e:].strip()
+                break
+
+
+_TITLE_BASIS = re.compile(r"^(?P<t>[^(（<＜〈]{2,60}?(?:\([^()]{1,20}\)[^(（<＜〈]{0,30}?)?)\s*(?=[〈<(（＜]\s*제\s*\d+\s*조)")
+
+
+def _title_basis(lines: list) -> tuple:
+    """머리 다음 줄에 적은 이름과 근거 — '경력인정기준표(제15조제1항 관련)', 또는 이름 / '(제16조제1항관련)' → (이름, 근거)."""
+    ls = [x for x in lines if x and not x.startswith("|")][:4]
+    for i, x in enumerate(ls):
+        m = _BASIS.search(x[:160])
+        if not m or not re.match(r"[〈<(（＜]\s*제\s*\d+\s*조", m.group(0)):
+            continue
+        t = _TITLE_BASIS.match(x)
+        name = t.group("t") if t and t.end() == m.start() else ls[i - 1] if m.start() == 0 and i else ""
+        name = _clean(_strip_rev(name))
+        ok = len(re.findall(r"[가-힣]", name)) >= 2 and len(name) <= 60 and not _NOT_TITLE.match(name)
+        return (_squeeze(name) if ok else ""), _clean(m.group(1))
+    return "", ""
 
 
 def _head_row(row: list) -> bool:
@@ -438,6 +490,7 @@ def attachments(slug: str) -> dict:
     except Exception:
         return {"별표": {}, "별지": {}}
     blocks = p.blocks
+    _join_rev(blocks)
     heads = []                                    # (블록 번호, 머리 정보, 머리가 표 첫 행에 있었는지)
     intro = None                                  # 바로 앞의 부칙 개정문 '[별표1]을 다음과 같이 신설한다' → (종류, 번호, 블록 번호)
     for i, b in enumerate(blocks):
@@ -493,21 +546,29 @@ def attachments(slug: str) -> dict:
                 if md and _add(md):
                     tables += 1
         head_text = blocks[i]["text"] if blocks[i]["t"] == "p" else blocks[i]["rows"][0][0]["text"].replace("<br>", " ")
-        rev = " ".join(_REV.findall(head_text)) or " ".join(x.strip(" ,") for x in _REV_BARE.findall(h["rest"]))
+        rev = " ".join(_REV.findall(head_text)) or " ".join(_REV_PAREN.findall(head_text)) or " ".join(x.strip(" ,") for x in _REV_BARE.findall(h["rest"]))
         rest = _BASIS.sub(" ", h["rest"])
         if h["basis"] and not _BASIS.search(h["rest"]):
             rest = _BASIS_BARE.sub(" ", rest)     # 괄호 없이 적은 '제9조 관련'
         rest = _strip_rev(re.sub(r"^\s*" + _CLOSE, "", rest))
-        title = ""
+        title, tb = "", ""
+        if not h["deleted"] and len(re.findall(r"[가-힣]", rest)) < 2:   # 머리에 이름이 없으면 바로 아랫줄에서
+            title, tb = _title_basis(lines)
+            h["basis"] = h["basis"] or tb
         cells = []                                # 첫 표의 앞쪽 세 줄 칸(칸 안 첫 줄) — 서식 제목이 표 안에 있을 때
         for x in [x for x in lines if x.startswith("| ") and not x.startswith("|---")][:3]:
             cells += [c.strip().split("<br>")[0] for c in x.strip("|").split("|") if c.strip()]
         if h["deleted"]:                          # 삭제된 별표·별지 — 뒤따르는 글(붙임 등)은 그 서식이 아니다
             lines, tables, cells = [], 0, []
-        for cand in [rest] + [x for x in lines if not x.startswith("|")][:3] + cells:
-            c = _clean(_REV.sub(" ", cand or ""))
+        for cand in [] if title else [rest] + [x for x in lines if not x.startswith("|")][:3] + cells:
+            c = re.sub(r"\s*[(（]\s*[)）]$", "", cand or "")
+            c = _clean(_REV_PAREN.sub(" ", _REV.sub(" ", c))).lstrip(":：.· ")
+            if c[-1:] in "]〕" and not re.search(r"[\[〔(（]", c):
+                c = c[:-1].strip()                # '[별표 1. 환자안전 보고체계]' — 이름까지 괄호에 넣은 머리
+            if h["kind"] == "별표" and re.sub(r"\s+", "", c) in _GENERIC_TITLE:
+                break                             # 표의 머리 칸부터는 이름이 아니다 — 근거 조문 제목으로 짓는다
             if (len(re.findall(r"[가-힣]", c)) >= 2 and len(c) <= 60 and "관련" not in c[-4:]
-                    and not re.match(r"[<＜(\d]", c) and not re.search(r"[:：]\s*$", c)       # '건 명 :' 같은 적는 칸
+                    and not re.match(r"[<＜(\d]", c) and not _NOT_TITLE.match(c) and not re.search(r"[:：]\s*$", c)       # '건 명 :' 같은 적는 칸
                     and not (_ORG_RE and _ORG_RE.fullmatch(c.replace(" ", "")))):
                 title = _squeeze(c)
                 break
