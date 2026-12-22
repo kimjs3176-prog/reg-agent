@@ -5904,6 +5904,27 @@ def internal_search():
     if resp:
         return jsonify(resp)
 
+    try:
+        q2, said = _ask_talk(query)                # '부모님 돌아가시면 휴가' → 내규 용어('특별휴가')로 바꿔 찾고 화면에 밝힌다
+        if said:
+            terms = [t for t in said[:3] if not any(t != x and t in x for x in said[:3])] + [t for t in _int_terms(q2) if t not in said and _word_in_regs(t.lower())]
+            man = {_norm_key(m["title"]): m for m in _load_reg_manifest() if m.get("title")}
+            hits, have = [], set()
+            for x in _ask_related(query, 8):           # 답변에 나온 내규부터
+                m = man.get(_norm_key(x["reg"]))
+                if m and m["title"] not in have:
+                    have.add(m["title"])
+                    body = _reg_body_text(m.get("slug", ""))
+                    at = re.search(r"^\s*제\s*" + r"\s*조\s*의\s*".join(str(x["art"]).split("의")) + (r"(?!\d)" if "의" in str(x["art"]) else r"\s*조"), body, re.M)
+                    hits.append({"title": m["title"], "content": _terms_excerpt(body, at.start() if at else -1), "source": "local",
+                                 "revision": m.get("revision", ""), "category": m.get("category", ""), "matched_terms": len(terms)})
+            hits += [x for x in _int_terms_hits(terms) if x["title"] not in have]
+            if hits:
+                return jsonify({"success": True, "query": query, "tool": "talk", "text": "", "structured": hits, "name_matches": [],
+                                "terms": terms, "fallback": "terms", "talk": said[0],
+                                "semantic": _semantic_for_search(query), "semantic_available": _semantic_available()})
+    except Exception as e:                         # noqa: BLE001 — 덤 기능이라 실패하면 평소 검색으로
+        print(f"[search] 풀어 쓴 말 바꾸기 실패: {type(e).__name__}: {e}")
     resp = _int_text_search(query)
     if isinstance(resp, tuple):                     # (오류 응답, 상태 코드)
         return jsonify(resp[0]), resp[1]
@@ -6663,7 +6684,7 @@ def _ask_syn_weight(t: str, q: str) -> float:
 
 
 # 질문 낱말에서 더 떼어 낼 동사 꼴·끝말('이월할'→이월, '결제해도'→결제, '년까지'→년)
-_ASK_VERB_TAIL = re.compile(r"(해도|하면|해서|하고|하려면|할|해|되면|되어|돼|까지|부터)$")
+_ASK_VERB_TAIL = re.compile(r"(해야|해도|하면|해서|하고|하려면|할|해|되면|되어|돼|까지|부터)$")
 # 묻는 말·서술 끝말 — 드물게 나와 가중치가 커지면 엉뚱한 조문을 끌어온다('있나'·'어디에')
 _ASK_FILLER = {"있나", "쓰나", "받나", "내나", "하나", "되나", "무엇이", "무엇을", "어디에", "어디서", "얼마인가요",
                "얼마나", "며칠", "몇일", "몇년", "언제", "어느", "어떤", "누구", "뭔가요", "뭐예요"}
@@ -6791,11 +6812,20 @@ def _ask_anchors(terms: list, dfs: dict, n_all: int) -> set:
     return {anchor} | ({c["label"], *c.get("synonyms", [])} if c else set()) | ({"휴직기간"} & set(terms))
 
 
+def _ask_talk(q: str):
+    """풀어 말한 표현을 이 기관 내규의 용어로 — (바꾼 질문, 같은 뜻의 용어들). '부모님 돌아가시면 휴가' → '경조사 휴가'."""
+    import reg_talk
+    q2, said = reg_talk.to_terms(q, lambda t: any(_ask_count(t, x[3]) or _ask_count(t, x[2]) for x in _ask_chunks()))
+    return q2, [t for ts in said for t in ts]
+
+
 def _ask_related(q: str, n: int = 8) -> list:
     """질문 → 관련 조문 [{reg, art, art_title, text, src}] (드문 낱말 가중 키워드 + 의미 검색)."""
     import math
     chunks = _ask_chunks()
+    q, said = _ask_talk(q)
     terms = _ask_search_terms(q)
+    terms += [t for t in said if t not in terms]
     n_all = max(1, len(chunks))
     idf, dfs = {}, {}                                # dfs: 이 요청에서 쓸 값(공용 캐시는 읽고 채우기만 — 사이에 비워져도 무관)
     for t in terms:
@@ -6806,6 +6836,7 @@ def _ask_related(q: str, n: int = 8) -> list:
         dfs[t] = df
         idf[t] = (math.log((n_all + 1) / (df + 1)) if df else 0.0) * _ask_syn_weight(t, q)
     anchors = _ask_anchors(terms, dfs, n_all)
+    anchors |= set(said) if anchors & set(said) else set()
     scored = []
     long_term = any(len(t) >= _ASK_LOOSE_MIN for t in terms)
     for title, no, at, text in chunks:
