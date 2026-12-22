@@ -6142,6 +6142,14 @@ def _resolve_targets(plan: dict, req: str):
     if lost:                                        # 없는 이름은 주제로 — “여비규정” → 여비를 다룬 내규를 찾는다
         q += " " + " ".join(re.sub(_REG_NAME_SUFFIX + r"$", "", n) for n in lost)
     sim = similar_search(q, "", 15, target=True)
+    if lost and not reg and not plan.get("repeal"):  # “복무규정”이 없고 「복무관리규정」이 있으면 — 내용 검색보다 같은 말로 시작하고 같은 갈래로 끝나는 이름을 먼저
+        mm = re.search(_REG_NAME_SUFFIX + r"$", lost[0].strip())
+        st = _nk(lost[0][:mm.start()]) if mm else ""
+        near = [x for x in regs if len(st) >= 2 and _nk(x["title"]).startswith(st) and _nk(x["title"]).endswith(_nk(mm.group(0)))]
+        near = near or [x for x in regs if len(st) >= 2 and re.fullmatch(re.escape(st) + _REG_NAME_SUFFIX, _nk(x["title"]))]      # “감사규칙” → 「감사규정」(시행세칙보다 먼저)
+        if len(near) == 1:
+            sim = {**sim, "regs": [next((g for g in sim["regs"] if g["slug"] == near[0]["slug"]), {"slug": near[0]["slug"], "articles": []})]
+                   + [g for g in sim["regs"] if g["slug"] != near[0]["slug"]]}
     first = None                                    # 내규명을 적지 않은 지시 — 자문과 같은 찾기로 고른다(조 제목·일상어를 더 잘 맞춘다)
     qt = _committee_target(req, regs) if not reg and not lost and not plan.get("repeal") else None
     lh = _list_home(req, regs) if not reg and not qt and not lost and not plan.get("repeal") else None
