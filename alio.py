@@ -1146,20 +1146,37 @@ def _zip_name(i) -> str:
     return os.path.basename(n)
 
 
+def unzip_rule(name: str, raw: bytes) -> tuple:
+    """묶음(zip)이면 그 안의 본문 파일(별표·서식·신구대비표가 아닌 한/글·Word·PDF 가운데 가장 큰 것)의 (이름, 바이트), 아니면 그대로."""
+    import reg_import
+    if _kind(name, raw) != "zip":
+        return name, raw
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            inner = [i for i in z.infolist() if os.path.splitext(i.filename)[1].lower() in (".hwpx", ".hwp", ".docx", ".pdf")
+                     and 0 < i.file_size < MAX_FILE]
+            if not inner:
+                raise AlioError("PARSE", "묶음 파일 안에 읽을 수 있는 규정 파일이 없습니다.")
+            body = [i for i in inner if not _AUX_NAME.search(_zip_name(i))]
+            f = max(body or inner, key=lambda i: i.file_size)
+            return _zip_name(f), reg_import.safe_zip_read(z, f, MAX_FILE)
+    except AlioError:
+        raise
+    except MemoryError:
+        raise AlioError("BUSY", "규정 파일을 바꾸는 중 메모리가 모자랐습니다. 잠시 뒤 이어서 받습니다.")
+    except (ValueError, zipfile.BadZipFile) as e:
+        raise AlioError("PARSE", str(e) or "파일을 읽지 못했습니다.")
+    except Exception:                            # 암호가 걸린 묶음·손상 파일
+        raise AlioError("PARSE", "규정 파일이 손상되었거나 읽을 수 없는 형식입니다.")
+
+
 def file_text(name: str, raw: bytes, depth: int = 0) -> str:
     import hwp5
     import reg_import
     k = _kind(name, raw)
     try:
         if k == "zip" and depth == 0:              # 묶음(zip): 안의 한/글·Word·PDF 가운데 본문 파일(별표·서식·신구대비표가 아닌 것) — 그중 가장 큰 것
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                inner = [i for i in z.infolist() if os.path.splitext(i.filename)[1].lower() in (".hwpx", ".hwp", ".docx", ".pdf")
-                         and 0 < i.file_size < MAX_FILE]
-                if not inner:
-                    raise AlioError("PARSE", "묶음 파일 안에 읽을 수 있는 규정 파일이 없습니다.")
-                body = [i for i in inner if not _AUX_NAME.search(_zip_name(i))]
-                f = max(body or inner, key=lambda i: i.file_size)
-                return file_text(f.filename, reg_import.safe_zip_read(z, f, MAX_FILE), depth + 1)
+            return file_text(*unzip_rule(name, raw), depth + 1)
         if k == "hwpx":
             return reg_import._blocks_to_text(reg_import._hwpx_blocks(raw))
         if k == "docx":

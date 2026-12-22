@@ -1185,6 +1185,8 @@ body.dark .reg-artidx-chip:hover{background:var(--g);color:var(--color-ink);}
 /* 넓은 표: 오른쪽이 잘린 채 끝나 보여 '옆으로 밀 수 있다'는 걸 몰랐다(휴대폰 별표 금액표) —
    더 있는 동안 오른쪽 끝을 흐리게, 표 위에 '옆으로 밀어서 보기 →' 한 줄(_tblCue) */
 .rf-tablewrap.tbl-more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);}
+.annex-tbl td,.annex-tbl th{word-break:keep-all;overflow-wrap:break-word;}
+.annex-tbl td.sc{white-space:nowrap;} .annex-tbl td.lc{min-width:13em;}
 .rf-tbl-hint{font-size:12px;font-weight:600;color:var(--mu);margin:8px 0 -4px;}
 .rf-table{border-collapse:collapse;width:100%;font-size:13px;background:var(--cd);}
 .rf-table th,.rf-table td{border:1px solid var(--bd);padding:6px 9px;text-align:left;vertical-align:top;line-height:1.6;word-break:break-word;}
@@ -6836,12 +6838,14 @@ function _annexMdHtml(md, name){
   let html='', rows=[];
   const cell=c=>escHtml(c.trim()).replace(/&lt;br&gt;/g,'<br>');
   // 원본에서 옆으로 합친 머리 칸은 뒤가 빈칸으로 온다('운임 | | |') — 앞 칸에 합쳐 그린다
+  // 좁은 화면: 짧은 칸('실제비용')은 낱말이 잘리지 않게 한 줄로, 긴 글 칸은 읽을 만한 폭을 준다
+  const wid=c=>{ const l=Math.max(...c.split('<br>').map(x=>x.trim().length)); return l<=9?' class="sc"':c.length>28?' class="lc"':''; };
   const heads=h=>{ const o=[]; h.forEach(c=>{ if(!c.trim()&&o.length) o[o.length-1].n++; else o.push({c,n:1}); });
     return o.map(x=>`<th${x.n>1?` colspan="${x.n}"`:''}>${cell(x.c)}</th>`).join(''); };
   const flush=()=>{ if(!rows.length) return;
     const [h,...b]=rows;
     html+='<div class="rf-tablewrap"><table class="rf-table annex-tbl"><thead><tr>'+heads(h)+'</tr></thead>'+
-      '<tbody>'+b.map(r=>'<tr>'+r.map(c=>`<td>${cell(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table></div>';
+      '<tbody>'+b.map(r=>'<tr>'+r.map(c=>`<td${wid(c)}>${cell(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table></div>';
     rows=[]; };
   lines.forEach(raw=>{
     const t=raw.trim();
@@ -8606,6 +8610,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223e', d:'2026-12-23', t:'한/글(HWP)로 공시된 내규의 별표·서식을 이제 표 모양 그대로 봅니다. 이미 불러온 기관은 다음에 열 때 그런 내규만 다시 받습니다'},
   {id:'u20261223d', d:'2026-12-23', t:'‘출산휴가는 며칠’처럼 일상말로 물어도 기관이 쓰는 말(산전후휴가·출산전후휴가)로 찾아 줍니다. 띄어쓰기가 달라도 찾습니다'},
   {id:'u20261223c', d:'2026-12-23', t:'별표·서식 이름을 더 정확히 읽습니다. 이름이 머리 아랫줄에 있거나 개정 날짜가 여러 줄인 공시본도 ‘구분’·‘접수번호’ 대신 제 이름으로 찾고 열 수 있습니다'},
   {id:'u20261223b', d:'2026-12-23', t:'‘보수 지급일’·‘재택근무’처럼 조 제목과 맞는 말로 찾으면 그 조문이 먼저 나옵니다. 에이전트는 ‘제3호 나목 삭제’, ‘30억원을 50억원으로’도 바로 개정안으로 만듭니다'},
