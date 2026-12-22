@@ -164,11 +164,15 @@ def _json_body():
 
 
 def _cur_org_name() -> str:
-    """지금 요청이 보는 기관 이름 — 기관 선택 모드면 고른 기관, 아니면 저장소 기관."""
+    """지금 요청이 보는 기관 이름 — 기관 선택 모드면 고른 기관, 아니면 저장소 기관.
+    저장해 둔 목록에서만 읽는다: 에이전트 잠금을 잡은 채 알리오를 부르면 그동안 다른 에이전트 요청이 모두 멈춘다."""
     try:
         import naegyu_orgs as _o
         oid = _o.selected()
-        return (_o._org_name(oid) if oid else "") or ORG["name"]
+        if not oid or oid == _o.bundled_id():
+            return ORG["name"]
+        info = (_o._read_json(os.path.join(_o.org_dir(oid), "list.json")) or {}).get("org") or {}
+        return str(info.get("name") or "").strip() or "우리 기관"
     except Exception:
         return ORG["name"]
 

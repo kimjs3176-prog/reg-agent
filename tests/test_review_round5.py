@@ -189,7 +189,7 @@ def test_prev_versions_cache_overflow(monkeypatch):
 
 def test_ask_prompt_names_selected_org(monkeypatch):
     monkeypatch.setattr(naegyu_orgs, "selected", lambda: "C9999")
-    monkeypatch.setattr(naegyu_orgs, "_org_name", lambda oid: "시험공단")
+    monkeypatch.setattr(naegyu_orgs, "_read_json", lambda p: {"org": {"name": "시험공단"}})
     assert N._cur_org_name() == "시험공단"
     assert N._ASK_SYSTEM.count("{org}") == 1 and N.ORG["name"] not in N._ASK_SYSTEM
 

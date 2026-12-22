@@ -5558,6 +5558,8 @@ function _revHistRows(text){
   }
   return rows;
 }
+// 한 줄에 개정 이력이 둘 이상인가 — 비고에 든 날짜(‘(시행 2013. 5. 1.)’)만으로는 여럿으로 보지 않는다
+function _revHistMulti(t){ const r=_revHistRows(t); return !!r && r.length>1; }
 function _compactRevHist(host){
   const box=host && (host.classList&&host.classList.contains('rulefmt') ? host : host.querySelector('.rulefmt'));
   if(!box || box.querySelector('.rv-hist')) return;
@@ -5569,10 +5571,10 @@ function _compactRevHist(host){
     if(el.classList.contains('rf-tablewrap') && !best && run.length<3){
       const trs=[...el.querySelectorAll('tr')].map(tr=>[...tr.children].map(line).join(' | '));
       const ms=trs.map(t=>t.match(_REVH_RE));
-      if(ms.length>=3 && ms.every(Boolean) && ms.every(m=>!/\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}/.test(m[5]))){ tbl=el; best=ms.map(m=>[null,m]); break; }
+      if(ms.length>=3 && ms.every(Boolean) && !trs.some(_revHistMulti)){ tbl=el; best=ms.map(m=>[null,m]); break; }
     }
     const m=el.classList.contains('rf-p') && line(el).match(_REVH_RE);
-    if(m && !/\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}/.test(m[5])){ run.push([el,m]); continue; }
+    if(m && !_revHistMulti(line(el))){ run.push([el,m]); continue; }
     if(run.length>=3 && !best) best=run;
     run=[];
   }

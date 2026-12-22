@@ -18,3 +18,9 @@ test('table separators and leap dates',()=>{
 test('invalid dates and substantive prose are not compacted',()=>{
   for(const t of ['2024. 2. 30. 규정 제2호','2024. 1. 1.부터 시행한다','제1조 2024. 1. 1. 규정 제1호','2024. 1. 1. 규정 제1호 적용 대상은 직원이다']) assert.equal(parse(t),null);
 });
+test('비고에 든 시행일은 여러 이력으로 보지 않는다(요약에서 빠지지 않게)',()=>{
+  const multi=new Function(html.slice(start,end)+'\nreturn _revHistMulti;')();
+  assert.equal(multi('개정 2011. 1. 1. 규정 제2호(시행 2011. 2. 1.)'),false);
+  assert.equal(multi('개정 2011. 1. 1. 규정 제2호'),false);
+  assert.equal(multi('개정 1992. 2. 28. 규정 제149호 1993. 4. 1. 규정 제158호'),true);
+});
