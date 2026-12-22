@@ -567,6 +567,7 @@ body.dark .rec-chip{background:var(--color-paper-2);}
 /* 준용 법령 링크 */
 .law-ref{color:var(--color-accent-ink);border-bottom:1px solid var(--color-accent-line);cursor:pointer;font-weight:500;padding:0 1px;border-radius:2px;transition:var(--t-state);}
 .law-ref:hover{background:var(--color-accent-tint);color:var(--color-accent-ink);}
+.ref-none{border-bottom:1px dotted var(--mu);cursor:help;}
 .law-ref.active{background:var(--color-accent-tint);color:var(--color-accent-ink);border-bottom-color:var(--color-accent);}
 /* 준용 조문 아이템 */
 .ref-art{border-bottom:1px solid var(--bd);padding:8px 0;}
@@ -5346,6 +5347,8 @@ let _regNameOrig=new Map();      // 정규화 → 원래 표기
 let _regMeta=new Map();          // 정규화 → {revision, effective_date, history}
 let _regNameAlt=null;            // 사전 매칭용: 알려진 내규명 정규식(제N조 앞)
 const _rnorm=s=>(s||'').replace(/\s+/g,'').toLowerCase();
+// 기관이 규정명에 붙인 분류 번호를 뗀 이름 — “606. 급여규정”·“인사규정(3100)”. 본문은 번호 없이 「인사규정」으로 인용한다(서버 _reg_plain 과 같은 규칙)
+const _rplain=s=>String(s||'').replace(/^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])/,'').replace(/\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$/,'').trim();
 // 관련도 계산용 본문에서 별표·별지·부칙(조직도·서식·개정이력) 이후를 잘라낸다.
 // 검색가치가 낮은 영역의 우연한 매칭이 순위를 왜곡하는 것을 방지.
 function _stripApxForRel(t){
@@ -5361,7 +5364,7 @@ function _stripApxForRel(t){
 // 알려진 내규명(3자↑)이 '제N조' 바로 앞에 올 때만 매칭 → 참조 문맥에서만 링크.
 // 이름 안의 공백은 \s+ 로 완화해 자간·띄어쓰기 변형을 흡수한다. 긴 이름 우선.
 function _buildRegNameAlt(){
-  const list=[..._regNameOrig.values()].filter(n=>n && n.replace(/\s/g,'').length>=3)
+  const list=[...new Set([..._regNameOrig.values()].flatMap(n=>n?[n,_rplain(n)]:[]))].filter(n=>n && n.replace(/\s/g,'').length>=3)
     .sort((a,b)=>b.length-a.length);
   if(!list.length){ _regNameAlt=null; return; }
   const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s*');
@@ -5382,6 +5385,9 @@ function loadRegNames(){
         const k=_rnorm(x.title);
         if(k){ s.add(k); _regNameOrig.set(k,x.title); _regMeta.set(k,x); }
       });
+      const pc=new Map(); d.names.forEach(x=>{ const p=_rnorm(_rplain(x.title)); if(p) pc.set(p,(pc.get(p)||0)+1); });
+      d.names.forEach(x=>{ const p=_rnorm(_rplain(x.title));      // 번호를 뗀 이름으로도 찾는다(같은 이름이 둘이면 정하지 않는다)
+        if(p && !s.has(p) && pc.get(p)===1){ s.add(p); _regNameOrig.set(p,x.title); _regMeta.set(p,x); } });
       _regNames=s;
       _buildRegNameAlt();
       return s;
@@ -5396,16 +5402,16 @@ function matchInternalRule(name){
   if(!k) return null;
   if(_regNames.has(k)) return _regNameOrig.get(k);
   // '규정 시행세칙' 등 부분 표기 대응: 참조명을 포함하는 내규가 유일할 때만 인정
-  const cands=[..._regNames].filter(x=>x===k||x.startsWith(k));
-  if(cands.length===1) return _regNameOrig.get(cands[0]);
+  const cands=[...new Set([..._regNames].filter(x=>x===k||x.startsWith(k)).map(x=>_regNameOrig.get(x)))];
+  if(cands.length===1) return cands[0];
   // 기관명이 다른 조직문서(정관·규약·약관·헌장·준칙) 대응.
   // 국가법령에는 '정관'이 없고 기관당 1건이 일반적이므로, 기관 접두어가 달라도
   // 접미사가 같은 내규가 유일하면 동일 문서로 연결한다.
   //   예) '농업기술실용화재단 정관'(옛 명칭) → 현행 '{{ORG_NAME}} 정관'
   const m=k.match(/(정관|규약|약관|헌장|준칙)$/);
   if(m){
-    const bySuf=[..._regNames].filter(x=>x.endsWith(m[1]));
-    if(bySuf.length===1) return _regNameOrig.get(bySuf[0]);
+    const bySuf=[...new Set([..._regNames].filter(x=>x.endsWith(m[1])).map(x=>_regNameOrig.get(x)))];
+    if(bySuf.length===1) return bySuf[0];
   }
   return null;
 }
@@ -5453,7 +5459,19 @@ function markInternalRefs(root){
       n++;
     }
   });
+  // 공시 목록에 없는 우리 내규(“급여규정 시행세칙”인데 목록엔 급여규정뿐) — 법령에서 찾아도 나올 수 없으니 링크로 두지 않는다
+  root.querySelectorAll('.law-ref[data-reflaw],.art-xref[data-reflaw]').forEach(el=>{
+    if(el.dataset.refinternal||!_isUnlistedRule(el.dataset.reflaw||'')) return;
+    el.classList.remove('law-ref','art-xref'); el.classList.add('ref-none');
+    el.title=`「${el.dataset.reflaw}」은(는) 이 기관의 알리오 공시 목록에 없습니다`; el.removeAttribute('data-reflaw');
+  });
   return n;
+}
+// 이 기관 내규 이름에 하위 내규를 뜻하는 말만 붙은 이름인데 공시 목록에는 없는 것
+function _isUnlistedRule(name){
+  if(!_regNames) return false;
+  const k=_rnorm(name), m=k.match(/^(.{2,}(?:규정|규칙|지침|요령|세칙|내규))(?:시행)?(?:세칙|규칙|지침|요령|내규)$/);
+  return !!(m && _regNames.has(m[1]) && !matchInternalRule(name));
 }
 // 자간 벌어짐(예: "감 사 규 정") 복원 — 사전 검증형.
 // 낱자(한글 1음절)가 연속으로 공백 분리된 구간을 찾아, 붙였을 때 '실제 내규명'과
@@ -7543,7 +7561,7 @@ function _acAnnexPick(list, no, n){
 // ② 그다음 낱말이 모두 들어 있는 이름(순서·간격 무관: '감사 세칙', '성희롱 예방', '괴롭힘 지침')
 function _acInternalHits(v, n){
   const k=_rnorm(v); if(!k || !_regNameOrig.size) return [];
-  const all=[..._regNameOrig.values()];
+  const all=[...new Set(_regNameOrig.values())];
   const first=all.filter(x=>_rnorm(x).includes(k))
     .sort((a,b)=>((_rnorm(a).startsWith(k)?0:1)-(_rnorm(b).startsWith(k)?0:1))||a.length-b.length);
   // 조문 번호 낱말('5조', '제5조의2')은 이름 비교에서 뺀다 — '여비 5조'도 여비 규정들을 제안
@@ -7741,7 +7759,7 @@ function _cmdkBuild(){
   try{ getFavs().forEach((f,i)=>{ const b=_favBucket(f.type); const kind=_FAV_TYPE_LABEL[b]||'즐겨찾기';
     const nm=f.art?((f.name||'')+' '+f.art):(f.name||''); if(nm) A.push({label:nm,hint:''+kind,run:()=>_favOpenItem(i)}); }); }catch(e){}
   // 내규 명칭 → 전문 열람
-  try{ [..._regNameOrig.values()].forEach(nm=>{ if(nm) A.push({label:nm,hint:'내규 전문',run:()=>{ wsOpen(nm,'internal'); }}); }); }catch(e){}
+  try{ [...new Set(_regNameOrig.values())].forEach(nm=>{ if(nm) A.push({label:nm,hint:'내규 전문',run:()=>{ wsOpen(nm,'internal'); }}); }); }catch(e){}
   // 저장된 검색
   try{ getSaved().forEach(s=>A.push({label:s.label||s.q,hint:'저장된 검색',run:()=>{ if(mode!=='internal'&&mode!=='law') setMode('internal'); quick(s.q); }})); }catch(e){}
   if(_POLICY){   // 규정조회 전용: 서무비서·개정알림·업로드 항목 제외
@@ -8486,6 +8504,7 @@ async function renderFavList(){
 function _isInternalName(name){
   try{ if(typeof _regNameOrig!=='undefined' && _regNameOrig && _regNameOrig.size){
     const n=(typeof _rnorm==='function')?_rnorm(name):name;
+    if(_regNameOrig.has(n)) return true;
     for(const v of _regNameOrig.values()){ if(((typeof _rnorm==='function')?_rnorm(v):v)===n) return true; }
   } }catch(e){}
   return false;
@@ -8607,6 +8626,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223k', d:'2026-12-23', t:'규정명에 번호를 붙이는 기관(예: “인사규정(3100)”)에서 본문의 「인사규정」 링크와 이름 검색이 그 내규를 바로 찾습니다. 알리오가 점검 중이어도 이미 불러온 기관은 이름으로 찾을 수 있습니다'},
   {id:'u20261223j', d:'2026-12-23', t:'에이전트가 “○○ 조항 신설”, “2027년 1월 1일부터 시행”, 여러 낱말을 한꺼번에 바꾸는 지시, “○○법이 개정되면 영향받는 내규”도 알아듣습니다'},
   {id:'u20261223i', d:'2026-12-23', t:'검색 결과의 조문을 키보드와 화면 낭독기로도 열 수 있습니다. 조문 안의 인용 링크도 따로 고를 수 있습니다'},
   {id:'u20261223h', d:'2026-12-23', t:'에이전트가 더 많은 지시를 바로 고칩니다. 항 신설, 단서 추가·삭제, 조 제목 변경, “100분의 5를 100분의 3으로” 같은 분수, 한 문장에 여러 지시를 처리하고, 못 한 부분은 따로 알려 줍니다'},
@@ -10477,7 +10497,7 @@ function applyXref(html, lawName, abbrevMap={}, intAbbrev={}){
       return seg.replace(_regNameAlt, (nm)=>{
         if(nm===lawName) return nm;
         const safe=nm.replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-        return `<span class="law-ref rule-ref" data-reflaw="${safe}" data-refinternal="${safe}" title="「${safe}」 내규 전문 보기">${nm}</span>`;
+        return `<span class="law-ref rule-ref" data-reflaw="${safe}" data-refinternal="${escHtml(matchInternalRule(nm)||nm)}" title="「${safe}」 내규 전문 보기">${nm}</span>`;
       });
     }).join('');
   }

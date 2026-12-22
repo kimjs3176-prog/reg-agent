@@ -3028,6 +3028,15 @@ _REG_END_WORD = re.compile(r"(?:규정|규칙|세칙|지침|요령|기준|정관
 _REG_LEFT_NOISE = re.compile(r"제?\d+조(?:의\d+)?|별[표지](?:제)?\d*(?:[-의]\d+)?호?(?:서식)?|\d+|및|의")
 
 
+# 기관이 규정명에 붙인 분류 번호 — “302. 직제규정”·“인사규정(3100)”. 사람은 번호 없이 부른다(reg_agent._nk 와 같은 규칙)
+_REG_NO_HEAD = re.compile(r"^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])")
+_REG_NO_TAIL = re.compile(r"\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$")
+
+
+def _reg_plain(title: str) -> str:
+    return _REG_NO_TAIL.sub("", _REG_NO_HEAD.sub("", str(title or ""))).strip()
+
+
 def _reg_word_start(title: str, key: str) -> bool:
     """key 가 제목의 맨 앞이나 낱말 첫머리에서 시작하는지('청원경찰' ↔ '청원경찰 근무규칙' 예, '출장' ↔ '공무국외출장' 아니오)."""
     words = str(title or "").split()
@@ -3082,6 +3091,15 @@ def _resolve_reg(name: str) -> dict:
     for m in man:                                  # 1) 정확 일치
         if tk[id(m)] == key:
             return out("exact", m)
+    plain = {id(m): _reg_key(_reg_plain(m["title"])) for m in man}
+    if any(plain[k] != tk[k] for k in tk):         # 번호를 붙이는 기관 — 번호를 뗀 이름으로 견준다('인사규정' = 인사규정(3100))
+        key = _reg_key(_reg_plain(name)) or key
+        same = [m for m in man if plain[id(m)] == key]
+        if len(same) == 1:
+            return out("exact", same[0])
+        if same:
+            return out("ambiguous", cands=[m["title"] for m in same])
+        tk = {k: v or tk[k] for k, v in plain.items()}
     if len(re.findall(r"[가-힣A-Za-z0-9]", key)) < 2:
         return out("none")                         # '(' 같은 기호만으로는 찾지 않는다
     titles = lambda ms: [m["title"] for m in ms]

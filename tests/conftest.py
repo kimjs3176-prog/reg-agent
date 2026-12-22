@@ -51,3 +51,10 @@ def _clear_org_late_results():
         o._LATE.clear()
         o._INFLIGHT.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_org_list_store(monkeypatch):
+    """기관 목록 저장본(이 컴퓨터의 임시 파일·KV)이 시험에 섞이지 않고, 시험용 목록이 거기 남지도 않게."""
+    import alio
+    monkeypatch.setattr(alio, "_org_store", {"load": None, "save": None})

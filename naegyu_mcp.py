@@ -1226,6 +1226,20 @@ def register(app, A):
         "search": t_search, "fetch": t_fetch, "get_procedure": t_procedure,
     }
 
+    # 흔히 바꿔 부르는 인자 이름 — 모르는 이름이라고 버리면 엉뚱한 결과(전체 목록)가 맞는 답처럼 돌아간다
+    _ARG_ALIAS = {"number": ("annex", "form", "no", "num", "annex_no", "form_no"), "keyword": ("query", "q"), "query": ("q", "question", "keyword"),
+                  "regulation": ("title", "reg", "regulation_name"), "article": ("no", "number", "article_no")}
+
+    def _alias_args(name: str, args: dict) -> dict:
+        props = next((t["inputSchema"].get("properties") or {} for t in TOOLS if t["name"] == name), {})
+        out = dict(args)
+        for want, alts in _ARG_ALIAS.items():
+            if want in props and out.get(want) in (None, ""):
+                hit = next((a for a in alts if a not in props and out.get(a) not in (None, "")), None)
+                if hit:
+                    out[want] = out.pop(hit)
+        return out
+
     def _agency_note() -> str:
         """agency 로 다른 기관을 정한 호출이면 결과 첫 줄에 어느 기관 내규인지 밝힌다."""
         from flask import g
@@ -1280,6 +1294,7 @@ def register(app, A):
             try:
                 if name != "find_org" and _agency_note():
                     _note(_agency_note())
+                args = _alias_args(name, args)
                 text = HANDLERS[name](**{k: v for k, v in args.items() if isinstance(k, str) and k != "agency"})
                 notes = _NOTES.get() or []
                 if notes and name not in _JSON_TOOLS:    # '※ …으로 찾았습니다' 같은 알림은 결과 첫 줄에
