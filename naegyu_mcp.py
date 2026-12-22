@@ -24,6 +24,8 @@ from urllib.parse import quote
 
 from flask import Response, jsonify, request
 
+from reg_lines import split_clauses
+
 SERVER_NAME = "org-regulations"
 INTERNAL_PATH = "/_mcp/regs"                        # 합친 MCP(/mcp)가 조회 도구를 넘기는 내부 경로 — 바깥 요청은 naegyu_bridge 가 404
 SERVER_TITLE = "내규똑똑 — __ORG__ 내규"
@@ -526,7 +528,7 @@ def register(app, A):
                 raise ToolError(f"「{title}」에 {_art_label(no)}가 없습니다.{rng}")
         q = f"{title} {_art_label(no)}"
         return (f"「{title}」 {_art_label(no)}" + (f"({c['art_title']})" if c["art_title"] else "")
-                + f"\n[{_meta_line(reg)}] {_link(q)}\n\n{_strip_head(title, c['text'])}")
+                + f"\n[{_meta_line(reg)}] {_link(q)}\n\n{split_clauses(_strip_head(title, c['text']))}")
 
     def _orig_link(reg: dict) -> str:
         """원본 원문 페이지 — 저장소 내규는 /regulations/, 알리오에서 받은 기관은 /org-regs/<기관코드>/(A.REG_URL_PREFIX)."""
@@ -920,7 +922,7 @@ def register(app, A):
         lines = [f"'{qs}' 관련 조문·별표 {len(hits)}개 (관련도 순). 1~3위는 전문, 나머지는 앞부분입니다 — "
                  "더 필요하면 get_article(조문)·get_annex(별표)로 확인하세요."]
         for i, h in enumerate(hits, 1):
-            body = h["text"]
+            body = h["text"] if h["label"].startswith("별") else split_clauses(h["text"])      # 항·호마다 줄로 — 그대로 고쳐 개정안에 넣기 좋게
             cap = 3000 if i <= 3 else 400                 # 상위 결과는 전문 — 도구를 다시 부르는 수를 줄인다
             if len(body) > cap:
                 body = body[:cap] + ("…(이어서 get_article/get_annex)" if i <= 3 else "…")

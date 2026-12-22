@@ -809,6 +809,21 @@ ORG_KEYS = ("org_name", "org_short", "head", "deputy", "reg_word", "rules_name")
 MAX_CHANGE_CHARS = 60000                                # 고친 조문 본문의 합
 
 
+def _lines(body):
+    """조회 도구가 준 조문을 고쳐 보낸 본문 — 한 줄로 이어진 항·호를 줄로 나누고, 옮겨 적힌 지난 개정 표기(“<개정 2019. 9. 27.>”)를 뗀다. 가운뎃점·낫표 모양도 현행과 같게.
+    현행 조문은 그 꼴로 맞대므로, 그대로 두면 대비표가 “① <삭 제>”로 시작하고 조 전체가 바뀐 것으로 나온다."""
+    try:
+        import reg_agent
+        body = "\n".join(x for x in (reg_agent.strip_annot(reg_agent._tidy(ln)) for ln in body.split("\n")) if x)
+    except ImportError:                      # 저장소 밖에서 이 폴더만 쓰는 경우
+        pass
+    try:
+        from reg_lines import split_clauses
+    except ImportError:
+        return body
+    return split_clauses(body)
+
+
 def _norm_changes(changes):
     """고칠 조문: 조 번호를 엔진 꼴로(“제13조의2”·“제13의2조” → 13의2), 같은 조가 두 번이면 마지막 것만(알림), 본문 길이 상한."""
     if isinstance(changes, dict):
@@ -832,6 +847,7 @@ def _norm_changes(changes):
         if head and (head.group(1) + (f"의{head.group(2)}" if head.group(2) else "")) == no:
             # 본문 앞에 같은 조 머리('제1조(목적)')를 붙여 보내면 떼고 제목으로 쓴다 — 개정문에 '제1조(목적) 제1조(목적)'가 겹쳤다
             body, head_title = body[head.end():].lstrip(), (head.group(3) or "").strip()
+        body = _lines(body)
         if total + len(body) > MAX_CHANGE_CHARS:
             warn.append(f"고친 조문이 너무 길어 {_lbl(no)}부터는 빼었습니다(합계 {MAX_CHANGE_CHARS:,}자까지).")
             break

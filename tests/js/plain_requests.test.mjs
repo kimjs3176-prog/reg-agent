@@ -96,3 +96,10 @@ test('식비는 급식비가 아니고, 셈식 속 값은 고치지 않는다',(
   const x=[{id:'별표 1',head:'[별표 1]',body:'급식비는 월 10,000원으로 한다. 식비를 감액(1식=8,330원)하여 정산한다.'}];
   assert.ok(!run('식비를 3만원으로 올려줘',[['11','지급기준','식비는 별표 1에 따른다.']],x).r.n);
 });
+test('별표 번호만 바뀌면 “별표”까지 짚고, 문서 이름에는 분류번호를 쓰지 않는다',()=>{
+  const c={console,setTimeout,clearTimeout,localStorage:{getItem:()=>null,setItem(){}},sessionStorage:{getItem:()=>null,setItem(){}},document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[]},window:{}};
+  vm.createContext(c); vm.runInContext(src+'\n;globalThis.__s=raSubst; globalThis.__t=raPlainTitle;',c);
+  const s=c.__s('이전비는 별표 4에 따라 지급한다.','이전비는 별표 5에 따라 지급한다.'); assert.equal(s.a+'→'+s.b,'별표 4→별표 5');
+  const d=c.__s('2주일 이내에 6개월로 한다.','2주일 이내에 3개월로 한다.'); assert.equal(d.a+'→'+d.b,'6개월→3개월');
+  assert.equal(c.__t('여비규정(4200)'),'여비규정'); assert.equal(c.__t('709. 장외발매소의개설등에관한규정'),'장외발매소의개설등에관한규정'); assert.equal(c.__t('인사규정(안)'),'인사규정(안)');
+});
