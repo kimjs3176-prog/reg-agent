@@ -797,6 +797,9 @@ def register(app, A):
             except ToolError as e:                       # 없는 번호('여비규정 별표99')
                 _note(f"※ {str(e).rstrip('. ')}{miss}")
         man = {A._norm_key(m.get("title", "")): m for m in A._load_reg_manifest()}
+        q, fixed = A._ask_fix(q)                         # '징게 기준' → '징계 기준', '법인카드사용제한' → '법인카드 사용제한'
+        for a, b in fixed:
+            _note(f"※ '{a}'{_josa(a, '은', '는')} 이 기관 내규에 없는 말이라 '{b}'{_josa(b, '으로', '로')} 찾았습니다.")
         picks = A._ask_related(q, n=limit)
         q, said = A._ask_talk(q)                         # '부모님 돌아가시면 휴가' → '경조사 휴가'(이 기관 내규에 있는 용어로)
         terms = A._ask_search_terms(q)

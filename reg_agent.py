@@ -6133,6 +6133,24 @@ def _leave_term(w: str, q: str) -> list:
     return ["휴직기간"] if re.fullmatch(r"[가-힣]{1,6}휴직", w or "") and _DUR_Q.search(q or "") else []
 
 
+def _adv_fix(q: str):
+    """잘못 친 말·붙여 쓴 말을 이 기관 내규의 낱말로 — (고친 질의, [(적은 말, 찾은 말)])."""
+    regs = all_regs()
+    rk = _regs_key(regs)
+    hit, v = _cache_get(_WORD_FREQ, rk)
+    if not hit:
+        v = (reg_talk.word_freq([r["title"] for r in regs] + [x for r in regs for a in r["articles"] if not a["deleted"] for x in (a["title"], a["body"])]),
+             re.sub(r"\s+", "", "\n".join(r["title"] for r in regs)))
+        _cache_put(_WORD_FREQ, rk, v=v)
+    freq, names = v
+    corpus = _corpus_text()
+    return reg_talk.fix_words(q, freq, lambda w: w not in corpus and w not in names and not _syn(w) and w not in _ADV_SYN
+                              and w not in _ADV_QSTOP and w not in _STOP)
+
+
+_WORD_FREQ = {"key": None, "v": None}
+
+
 def _adv_phrase(q: str):
     """풀어 말한 표현을 내규 용어로 바꾼 질의와 같은 말 표 — “부모님 돌아가시면 휴가 며칠” → “경조사 휴가 며칠”."""
     corpus = _corpus_text()
@@ -6212,6 +6230,7 @@ def _said_rest(q: str, title: str) -> str:
 def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     """질의 → 근거 후보 조문(주 조문 + 그 조문이 인용·준용하는 조문 + 시행세칙의 관련 조문 + 인용한 별표
     + 질의에 든 용어의 정의 조문)."""
+    q, fixed = _adv_fix(q)
     query, toks, miss, groups = _adv_query(q, syn)
     core = sum(1 for g in groups if not g["generic"])
     regs = {r["slug"]: r for r in all_regs()}
@@ -6407,7 +6426,7 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     conf = [t for t in terms if gl[t]["conflict"] and not slug]
     return {"tokens": toks, "unmatched": miss, "semantic": res.get("semantic", False), "sources": out,
             "laws": list(laws.values())[:6], "scoped": bool(slug), "core": [g["w"] for g in groups if not g["generic"]],
-            "gap": gap, "mapped": {g["w"]: g["syn"] for g in groups if g["syn"]}, "terms": terms, "term_conflicts": conf,
+            "gap": gap, "mapped": {g["w"]: g["syn"] for g in groups if g["syn"]}, "terms": terms, "term_conflicts": conf, "fixed": fixed,
             "delegations": match_delegations(q, toks) if not slug or "전결" in regs.get(slug, {}).get("title", "") else []}
 
 
@@ -6593,6 +6612,8 @@ def ra_advise():
         provider, key, _ = _ai_conf(b)
         if not _ai_on(provider, key):                      # 화면 안내(회신서에는 넣지 않는다)
             hint = "규칙 기반 안내입니다. AI 키를 넣으면 질의에 맞춘 회신(결론·조건·유의사항)을 받을 수 있습니다."
+    if S.get("fixed"):
+        ans["caveats"] = ["질의의 " + ", ".join(f"‘{a}’{_josa(a, ('은', '는'))} ‘{c}’{_josa(c, ('으로', '로'))}" for a, c in S["fixed"]) + " 읽고 찾았습니다."] + list(ans.get("caveats") or [])
     return jsonify({"success": True, "question": q, "scope": slug, "ai": "model" in ans, "notice": notice or hint,
                     "semantic": S["semantic"], "tokens": S["tokens"], "unmatched": S.get("unmatched", []),
                     "gap": S.get("gap", []), "mapped": S.get("mapped", {}),
