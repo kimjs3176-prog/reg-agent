@@ -30,6 +30,23 @@ def test_articles_api_carries_layout(client, ra):
     assert x["layout"] and _expand(x["layout"]) == len([l for l in x["body"].split("\n") if l.strip()])
 
 
+def test_layout_for_row_per_line_body(ra, tmp_path, monkeypatch):
+    """본문이 '칸 | 칸'(한 줄에 한 행)인 변환본(HWPX·HWP)도 표 모양을 붙인다."""
+    import reg_import
+    c = lambda t, cs=1, rs=1: {"t": t, "cs": cs, "rs": rs}        # noqa: E731
+    bs = [{"type": "p", "text": x} for x in ("제1조(목적) 이 규정은 여비를 정한다.", "[별표 1]", "국내여비")] + [
+        {"type": "table", "rows": [[c("구분", 1, 2), c("운임", 2)], [c("철도"), c("항공")],
+                                   [c("직원"), {**c("실비 (일반실)"), "ls": ["실비", "(일반실)"]}, c("25,000")]]}]
+    d = tmp_path / "여비"
+    d.mkdir()
+    (d / "index.html").write_text(reg_import._blocks_to_view_html("여비", {}, bs), encoding="utf-8")
+    text = reg_import._blocks_to_text(bs)
+    monkeypatch.setattr(ra.reg_chunks, "REG_DIR", str(tmp_path))
+    monkeypatch.setattr(ra, "_reg_appendix", lambda slug: ra.parse_text(text)["appendix"])
+    lay = ra.appendix_layouts("여비")["별표 1"]
+    assert lay[1]["row"] == 1 and [len(r) for r in lay[1]["table"]] == [2, 2, 3] and lay[1]["table"][0][1]["cs"] == 2
+
+
 def test_grid_and_docs_support_rowspan(ra):
     rows = [[{"t": "가", "rs": 2}, {"t": "나"}, {"t": "다"}], [{"t": "라"}, {"t": "마"}], [{"t": "바", "cs": 3}]]
     cols, n = ra.table_grid(rows)
