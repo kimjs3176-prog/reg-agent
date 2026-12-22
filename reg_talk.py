@@ -65,3 +65,87 @@ def form_names(q: str, has) -> list:
     if q2 != str(q or "").strip() and len(q2) >= 2:
         out.append(q2)
     return list(dict.fromkeys(out))
+
+
+# ── 잘못 친 말·붙여 쓴 말 바로잡기 — 이 기관 내규에 한 번도 없는 낱말만 본다 ──
+_CONFUSE = [set("ㅔㅐㅖㅒ"), set("ㅣㅢㅟ"), set("ㅚㅙㅞ")]       # 소리가 같거나 비슷해 흔히 헷갈리는 홀소리
+_JOSA_END = re.compile(r"(?:에서|으로|까지|부터|에게|을|를|은|는|이|가|의|에|로|와|과|도)$")
+
+
+def word_freq(texts) -> dict:
+    """글 여럿 → {낱말: 나온 횟수} (두 글자 이상 한글 낱말)."""
+    from collections import Counter
+    c = Counter()
+    for t in texts:
+        c.update(re.findall(r"[가-힣]{2,12}", t or ""))
+    for w, n in list(c.items()):                     # '상한액은' → '상한액'도 있는 말로
+        b = re.sub(r"(?:에서|으로|을|를|은|는|에)$", "", w)
+        if b != w and len(b) >= 3:
+            c[b] += n
+    return {w: n for w, n in c.items() if n >= 2}     # 한 번만 나온 말은 쓰지 않는다(메모리)
+
+
+def _jamo(ch: str):
+    n = ord(ch) - 0xAC00
+    return n // 588, "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"[n // 28 % 21], n % 28
+
+
+def _typo_of(w: str, v: str, rare) -> bool:
+    """v 를 한 글자 안에서 자모 하나 잘못 친 것이 w 인가. '소비자'·'소지자', '이사장'·'지사장'처럼 다른 낱말일 때가 많아
+    헷갈리는 홀소리('징게')이거나, 내규에서 거의 안 쓰는 글자('재탱근무'의 탱)일 때만 잘못 친 것으로 본다."""
+    d = [(a, b) for a, b in zip(w, v) if a != b]
+    if len(d) != 1:
+        return False
+    a, b = map(_jamo, d[0])
+    if sum(x != y for x, y in zip(a, b)) != 1:
+        return False
+    if a[1] != b[1] and any(a[1] in g and b[1] in g for g in _CONFUSE):
+        return True
+    return len(w) >= 3 and rare(d[0][0])
+
+
+def _split(w: str, freq) -> list:
+    """붙여 쓴 말을 내규에 있는 낱말 2~3개로 — '법인카드사용제한' → 법인카드·사용제한. 못 나누면 []."""
+    n, ok = len(w), lambda x: freq.get(x, 0) >= 2
+    two = [(w[:i], w[i:]) for i in range(2, n - 1)]
+    three = [(w[:i], w[i:j], w[j:]) for i in range(2, n - 3) for j in range(i + 2, n - 1)]
+    for cands in (two, three):
+        got = [c for c in cands if all(map(ok, c))]
+        if got:
+            return list(max(got, key=lambda c: min(freq[x] for x in c)))
+    return []
+
+
+# 풀이말('궁금합니다'·'가능한가')은 낱말로 보지 않는다
+VERBISH = re.compile(r"(?:다|요|까|죠|해|돼|나|면|니|려고|는지|한가|인가|은가|던데|거나|아서|어서|해서)$")
+
+
+def fix_words(q: str, freq, absent) -> tuple:
+    """(고친 질문, [(적은 말, 찾은 말)…]). freq — 이 기관 내규의 낱말 횟수, absent(말) — 내규에 없는 말인지."""
+    q, notes, seen, total = str(q or "")[:1000], [], {}, sum(freq.values())
+
+    def rare(ch):                                    # 낱말 1만 개에 한 번도 안 나오는 글자(내규가 적으면 판단하지 않는다)
+        if ch not in seen:
+            seen[ch] = total >= 20000 and sum(n for v, n in freq.items() if ch in v) * 10000 < total
+        return seen[ch]
+    for w0 in dict.fromkeys(re.findall(r"(?<![가-힣])[가-힣]{2,16}(?![가-힣])", q)):
+        w = w0
+        if VERBISH.search(w) or not absent(w):
+            continue
+        m = _JOSA_END.search(w)
+        if m and len(w) - len(m.group(0)) >= 2:
+            if not absent(w[:m.start()]):
+                continue
+            if len(w) - len(m.group(0)) >= 3 or freq.get(w[:m.start()]):
+                w = w[:m.start()]
+        to = " ".join(_split(w, freq)) if len(w) >= 5 else ""
+        if not to:
+            c = sorted(((n, v) for v, n in freq.items() if len(v) == len(w) and n >= 3 and _typo_of(w, v, rare)), reverse=True)
+            if c and (len(c) == 1 or c[0][0] >= 3 * c[1][0]):     # 비슷한 말이 여럿이면 짐작하지 않는다
+                to = c[0][1]
+        if to:
+            q = re.sub(r"(?<![가-힣])" + w + r"(?=" + re.escape(w0[len(w):]) + r"(?![가-힣]))", to, q)
+            notes.append((w, to))
+        if len(notes) >= 3:
+            break
+    return q, notes

@@ -1717,7 +1717,7 @@ def require_pick() -> bool:
 
 # ── 규정 제·개정 에이전트도 고른 기관 데이터로(naegyu_bridge 가 /agent/api·/mcp 요청을 이 안에서 부른다) ──
 _AG_RA = ("MCP_ONLY", "ORG", "_EXTERNAL_REGS", "_REG_CACHE", "_LAYOUT_CACHE", "_LAW_SPELL", "_DUPREG", "_CF",
-          "_GRAPH_CACHE", "_JUN_CACHE", "_HIST_CACHE", "_CORPUS_LAWS_C", "_EOJ", "_CORPUS", "_GLOSS", "_ENT",
+          "_GRAPH_CACHE", "_JUN_CACHE", "_HIST_CACHE", "_CORPUS_LAWS_C", "_EOJ", "_CORPUS", "_WORD_FREQ", "_GLOSS", "_ENT",
           "_LIVE", "_DUTY", "_DLG", "_LL", "_LN", "_CP", "_H_BASE", "_H_RESP", "_H_LINT", "_H_FP", "_HEALTH_STORE")
 _AG_RC = ("REG_DIR", "MANIFEST")
 _AG_API = ("REG_DIR", "_VEC_BIN", "_VEC_META", "_VEC_CACHE")
@@ -1740,7 +1740,7 @@ def _agent_empty() -> dict:
     return {"ra": {"_REG_CACHE": {"key": None, "regs": None, "cur": None}, "_LAYOUT_CACHE": {}, "_HIST_CACHE": {},
                    "_LAW_SPELL": kv(v={}), "_DUPREG": kv(v={}), "_CF": kv(v=None, ikey=None, idx=None), "_GRAPH_CACHE": kv(v=None),
                    "_JUN_CACHE": kv(v=None), "_CORPUS_LAWS_C": kv(set=frozenset()), "_EOJ": kv(set=frozenset()),
-                   "_CORPUS": kv(txt=""), "_GLOSS": kv(v=None), "_ENT": kv(v=None), "_LIVE": kv(v=({}, {})),
+                   "_CORPUS": kv(txt=""), "_WORD_FREQ": kv(v=None), "_GLOSS": kv(v=None), "_ENT": kv(v=None), "_LIVE": kv(v=({}, {})),
                    "_DUTY": kv(v=None), "_DLG": kv(v=None), "_LL": kv(v=None), "_LN": kv(v=None), "_CP": kv(v=None),
                    "_H_BASE": kv(fp=None, v=None), "_H_RESP": kv(v=None), "_H_LINT": {}, "_H_FP": {"stat": None, "fp": None},
                    "_HEALTH_STORE": None},

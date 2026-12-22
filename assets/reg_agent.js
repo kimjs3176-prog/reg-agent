@@ -1376,6 +1376,7 @@ function raVqReq(t){
   if(new RegExp(`^(?:${RA_VQ_UNIT})(?:에서|이내|을|를)$`).test(key.replace(/\s/g,''))) return null;   // “일에서”·“원에서” — 단위 낱말은 찾을 말이 아니다
   if(RA_VQ_GENERIC.test(key)){ const pv=String(m[1]||'').replace(/(?:을|를|은|는|의)$/,''); if(!pv||pv.length<2||/^(?:제\d+조|조문|내규|규정)$/.test(pv)) return null; key=pv;
     if(/^(?:주|월|연|매월|매년|매주|연간)$/.test(strip(m[2]))&&RA_VQ_GENERIC.test(pv)){ const b=t.slice(0,m.index).match(/([가-힣A-Za-z·]{2,14})\s*$/), w=b?b[1].replace(/의$/,''):''; if(w.length<2||RA_VQ_GENERIC.test(w)) return null; key=w; } }   // “교육 시간을 연 40시간으로” → 교육
+  if(/^(?:본인|자녀|배우자|부모|조부모|형제자매|직원|임원|임직원)$/.test(key)){ const pv=String(m[1]||'').replace(/(?:을|를|은|는|의)$/,''); if(pv.length<2||/^(?:제\d+조|조문|내규|규정|직원|임원|본인)$/.test(pv)||RA_VQ_GENERIC.test(pv)) return null; key=pv; }   // “결혼 휴가 본인 7일로” — 누구인지를 뒤에 적은 꼴
   if(key.length<2) return null;
   let n=parseFloat(m[3].replace(/,/g,'')), u=m[4].replace(/\s/g,'');
   if(u==='억원'||u==='천만원'||u==='백만원'){ n=raVqNum(n,u); u='원'; } else if(u==='만원'){ n*=10000; u='원'; } else if(u==='천원'){ n*=1000; u='원'; } else if(u==='퍼센트') u='%'; else if(u==='인') u='명';
@@ -1601,10 +1602,13 @@ function raXvApply(A, text, ids){
   [...pick].sort((a,b)=>b.line-a.line||b.at-a.at).forEach(p=>{ L[p.line]=L[p.line].slice(0,p.at)+neu(p)+L[p.line].slice(p.at+p.raw.length); });
   c.body=L.join('\n'); c.why='지시문의 값 반영 — 확인하세요';
   const p=pick[0], where=[...new Set(pick.map(k=>[k.R,k.P].filter(Boolean).join(' ')))].filter(Boolean).join('·'), note=`${x.id} 표 ${where?`“${where}” 행 `:''}${p.H?`“${p.H}” 열 `:''}${p.raw}${p.us.trim()} → ${neu(p)}${p.us.trim()}`;
-  A.vqLog=[{id:x.id,isX:true,key:q.keyless?(p.H||p.R):q.key,col:p.H,where,old:p.raw+(p.us.trim()||(q.unit==='원'&&p.scale===1?'원':'')),neu:q.unit==='원'&&p.scale===1?vs:neu(p)+p.us.trim()}];
+  A.vqLog=[{id:x.id,isX:true,key:q.keyless?(p.H||p.R):q.key,col:p.H,where,old:p.raw+(p.us.trim()||(q.unit&&p.scale===1?q.unit:'')),neu:q.unit==='원'&&p.scale===1?vs:neu(p)+(p.us.trim()||(q.unit&&p.scale===1?q.unit:''))}];
   A.valNote=`지시문대로 바꿨습니다: ${note}. 맞는지 확인하세요(다른 칸은 바꾸지 않았습니다${pick.length>1?` — 같은 열의 같은 값 ${pick.length}칸을 함께 바꿈`:''}).`;
-  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)){ const hh=p.H.replace(/\s*[(（][^)）]*[)）]/g,'').trim(), w=(q.keyless||(hh&&!sq(p.H).includes(sq(q.key)))?[where,hh].filter(Boolean).join(' '):q.key)||x.id;
-    A.purpose=`${w}${raJosa(w,['을','를'])} ${q.old!=null?`${q.oldStr}에서 `:''}${vs}${raRo(vs)} 조정하려는 것임.`; }
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)){       // “결혼 본인 휴가 기간을 5일에서 7일로 …” — 표의 글머리표와 벌려 쓴 제목(“기 간”)은 문장에 맞게 다듬는다
+    const cl=raTidyLabel;
+    const hh=cl(p.H.replace(/\s*[(（][^)）]*[)）]/g,'')), wh=cl(where.replace(/\s*[(（][^)）]*[)）]/g,'')), k=q.keyless||!q.key||sq(wh+hh).includes(sq(q.key).replace(/휴가$/,''))&&!/^휴가$/.test(q.key)?'':q.key;
+    const w=(q.keyless||(hh&&!sq(p.H).includes(sq(q.key)))?[wh.length<=40?wh:'',k,hh].filter(Boolean).join(' '):q.key)||x.id, u0=p.us.trim()||(q.unit&&p.scale===1?q.unit:''), od=q.old!=null?q.oldStr:pick.every(z=>z.raw===p.raw)&&u0?p.raw+u0:'';
+    A.purpose=`${w}${raJosa(w,['을','를'])} ${od?`${od}에서 `:''}${vs}${raRo(vs)} 조정하려는 것임.`; }
   return {q, n:pick.length, notes:[note]};
 }
 // “별표 2 삭제”·“별지 제3호 서식을 삭제”
@@ -1739,7 +1743,9 @@ function raVqApply(A, text, only){
   A.valNote=`지시문대로 “${q.key}”${raJosa(q.key,['을','를'])} 바꿨습니다: ${notes.join(' / ')}. 맞는지 확인하세요(다른 곳은 바꾸지 않았습니다).`;
   const vs=q.unit==='원'?q.val.toLocaleString('en-US')+'원':q.val+q.unit, lc=vs.charCodeAt(vs.length-1)-0xAC00, jong=lc>=0&&lc<11172?lc%28:0;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose))       // 일반 문구 대신 무엇을 얼마로 바꾸는지
-    A.purpose=`${q.key}${raJosa(q.key,['을','를'])} ${vs}${jong===0||jong===8?'로':'으로'} 조정하려는 것임.`;
+  { const pl=place?RA_VQ_PLACE.find(z=>z[1]===place)[2]+' ':'', o0=String(plan[0][2][0]).replace(/\s+/g,'');
+    const fw=raArr(q.fullW), kw=(raArr(q.ctxW).length?[...q.ctxW.slice(0,3),q.key]:fw.length===2&&fw[1]===q.key&&/^[가-힣]{2,8}$/.test(fw[0])&&!/(?:에서|으로|까지|을|를|은|는)$/.test(fw[0])&&!pl&&!(fw[0].length>2&&String(A.title||'').includes(fw[0]))?fw:[q.key]).join(' ')+(/^(?:통지|통보|제출|신고|신청|보고|청구)$/.test(q.key)&&/^(?:일|주일|개월|월)$/.test(q.unit)?' 기한':'');
+    A.purpose=`${pl}${kw}${raJosa(kw,['을','를'])} ${/[가-힣%]$/.test(o0)?`${o0}에서 `:''}${vs}${jong===0||jong===8?'로':'으로'} 조정하려는 것임.`; }
   return {q, n, notes};
 }
 function raAppxForArts(nos){
@@ -3163,17 +3169,21 @@ function raMainItems(c){ return c.main.length?c.main:(c.mode==='enact'?c.arts.fi
       const qd=q&&q.from.length&&q.to.length&&q.from.length<=3?`(${q.from.join('·')} → ${q.to.join('·')})`:'';
       return `${ch.title||raLbl(ch.no)} ${ch.type==='insert'?'신설':qd?'조정'+qd:'정비'}(안 ${raLbl(nn||ch.no)})`; }).concat(raArr(c.appx).map(raAppxMain))); }
 // 별표·서식 수정의 주요 내용 한 줄: “별표 2(국내여비지급표) 조정(25,000원 → 30,000원)”. 표의 숫자는 단위 없이 적히므로 “(단위 : 원)”을 찾아 붙인다
+// 표에서 뽑은 이름을 문장에 맞게 — 글머리표를 떼고, 벌려 쓴 제목(“특 별 휴 가”)을 붙인다
+function raTidyLabel(s){ return String(s||'').replace(/[◦○●▪▫■□◇◆※▶▷•]/g,' ').replace(/(?<![가-힣])[가-힣](?:\s[가-힣])+(?![가-힣])/g,w=>w.replace(/\s/g,'')).replace(/\s+/g,' ').trim(); }
 function raAppxMain(x){
-  const o=raOldX(x.id), nm=o?raAppxTitle(o):'', lb=x.id+(nm&&nm!==x.id?`(${nm})`:'');
+  const o=raOldX(x.id), nm=o?raTidyLabel(raAppxTitle(o)).replace(/\s*[(（][^()（）]*관련[^()（）]*[)）]\s*$/,''):'', lb=x.id+(nm&&nm!==x.id?`(${nm})`:'');
   if(x.type==='delete') return `${lb} 삭제`;
   if(!o) return `${lb} 신설`;
   const unit=((o.body+'\n'+x.body).match(/단위\s*[:：]\s*([^)）\s]{1,6})/)||[])[1]||'';
-  const num=l=>/^[\d,.]+$/.test(String(l).trim()), bag=t=>String(t||'').split('\n').map(l=>l.trim()).filter(num);
+  const num=l=>/^[\d,.]+$/.test(String(l).trim()), bag=t=>String(t||'').split(/[\n|]/).map(l=>l.trim()).filter(num);
   const a=bag(o.body), b=bag(x.body), rm=a.slice(), ad=[];
   b.forEach(v=>{ const k=rm.indexOf(v); if(k>=0) rm.splice(k,1); else ad.push(v); });
   const from=[...new Set(rm)], to=[...new Set(ad)];
   const q=raQtyDiff(o.body,x.body);
   const qd=from.length&&to.length&&from.length<=3?`(${from.join('·')}${unit} → ${to.join('·')}${unit})`:q&&q.from.length&&q.to.length&&q.from.length<=3?`(${q.from.join('·')} → ${q.to.join('·')})`:'';
+  const vq=qd&&(unit||!from.length||/[^\d,.]/.test(from[0]))?null:raArr(RA.amend.vqLog).find(v=>v.isX&&v.id===x.id&&v.old&&v.neu&&String(x.body).includes(String(v.neu).replace(/[^\d,.]/g,'')));   // 지시문대로 바꾼 칸(단위 없이 글 속에 적힌 금액)
+  if(vq) return `${lb} ${vq.key?vq.key+' ':''}조정(${vq.old} → ${vq.neu})`;
   return `${lb} ${qd?'조정'+qd:'정비'}`;
 }
 function raOutNotice(c, staff){

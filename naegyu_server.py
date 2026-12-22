@@ -5919,6 +5919,8 @@ def internal_search():
     if resp:
         return jsonify(resp)
 
+    typed, (query, fixed) = query, _ask_fix(query)  # '징게 기준' → '징계 기준', '법인카드사용제한' → '법인카드 사용제한'
+    fx = {"fixed": [{"from": a, "to": b} for a, b in fixed]} if fixed else {}
     try:
         q2, said = _ask_talk(query)                # '부모님 돌아가시면 휴가' → 내규 용어('특별휴가')로 바꿔 찾고 화면에 밝힌다
         if said:
@@ -5935,7 +5937,7 @@ def internal_search():
                                  "revision": m.get("revision", ""), "category": m.get("category", ""), "matched_terms": len(terms)})
             hits += [x for x in _int_terms_hits(terms) if x["title"] not in have]
             if hits:
-                return jsonify({"success": True, "query": query, "tool": "talk", "text": "", "structured": hits, "name_matches": [],
+                return jsonify({"success": True, "query": typed, **fx, "tool": "talk", "text": "", "structured": hits, "name_matches": [],
                                 "terms": terms, "fallback": "terms", "talk": said[0],
                                 "semantic": _semantic_for_search(query), "semantic_available": _semantic_available()})
     except Exception as e:                         # noqa: BLE001 — 덤 기능이라 실패하면 평소 검색으로
@@ -5948,6 +5950,9 @@ def internal_search():
         rc = _int_text_search(cq)
         if not isinstance(rc, tuple) and (rc.get("structured") or rc.get("name_matches")):
             resp = _int_merge_compact(resp, rc, cq)
+    if fixed:
+        resp = {**resp, "query": typed, **fx}
+        resp.setdefault("compact", query)           # 화면은 compact 를 검색어로 삼아 조문을 고른다
     return jsonify(resp)
 
 
@@ -6834,11 +6839,29 @@ def _ask_talk(q: str):
     return q2, [t for ts in said for t in ts]
 
 
+def _ask_fix(q: str):
+    """내규에 없는 말 가운데 잘못 친 말·붙여 쓴 말을 바로잡는다 — (고친 질문, [(적은 말, 찾은 말)])."""
+    import reg_talk
+
+    def absent(w):
+        return not _onto_concept(w) and not any(_word_in_regs(v.lower()) for v in _int_term_group(w)) and _ASK_VERB_TAIL.sub("", w) == w \
+            and w not in _ASK_STOP and w not in _ASK_FILLER
+    try:
+        freq = _QUERY_CORPUS.get("freq")
+        if freq is None:
+            ch = _ask_chunks()
+            freq = _QUERY_CORPUS["freq"] = reg_talk.word_freq([x for c in ch for x in (c[2], c[3])] + sorted({c[0] for c in ch}))
+        return reg_talk.fix_words(q, freq, absent)
+    except Exception as e:                           # noqa: BLE001 — 덤 기능이라 실패하면 적은 그대로 찾는다
+        print(f"[search] 검색어 바로잡기 실패: {type(e).__name__}: {e}")
+        return q, []
+
+
 def _ask_related(q: str, n: int = 8) -> list:
     """질문 → 관련 조문 [{reg, art, art_title, text, src}] (드문 낱말 가중 키워드 + 의미 검색)."""
     import math
     chunks = _ask_chunks()
-    q, said = _ask_talk(q)
+    q, said = _ask_talk(_ask_fix(q)[0])
     terms = _ask_search_terms(q)
     terms += [t for t in said if t not in terms]
     n_all = max(1, len(chunks))

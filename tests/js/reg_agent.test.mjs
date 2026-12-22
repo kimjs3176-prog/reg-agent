@@ -938,7 +938,7 @@ test('지시문 수치 반영: 표는 열을 맞춰서만, 조문은 낱말 바�
   const A = { title: '여비규정', purpose: '', changes: [{ type: 'modify', no: '15', body: '일비·숙박비 및 식비는 〔별표 2〕에 따라 지급한다.' }], appx: [{ type: 'modify', id: '별표 2', body: tbl, why: '' }] };
   const v = c.raVqApply(A, '일비를 3만원으로 올려줘');
   assert.equal(v.n, 2); assert.ok(A.valNote.includes('별표 2') && A.valNote.includes('확인'));
-  assert.equal(A.purpose, '일비를 30,000원으로 조정하려는 것임.');
+  assert.equal(A.purpose, '일비를 25,000원에서 30,000원으로 조정하려는 것임.');
   assert.equal(A.changes[0].body, '일비·숙박비 및 식비는 〔별표 2〕에 따라 지급한다.', '금액이 없는 조문은 그대로');
   // 검토 보고서 “현황”에 쓸 기록 — 현행 값과 바꿀 값
   assert.equal(A.vqLog.length, 1);
