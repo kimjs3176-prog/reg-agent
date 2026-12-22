@@ -1409,8 +1409,11 @@ test('독립 검토 회귀: 현행 값 모드는 적은 말·앞 구절로 가�
   // 일비는 2만원인 곳이 없다 — 2만원이 있는 제17조(여비)를 바꾸지 않는다
   let r = c.raRuleApply(A, '일비를 2만원에서 3만원으로 올려줘');
   assert.equal(r.n, 0); assert.ok(r.keyMiss && A.valNote.includes('함께 있는'), A.valNote); assert.equal(A.changes.length, 0);
-  // “기한”이 어느 조에도 없으면 14일이 있는 두 조를 모두 바꾸지 않는다
-  r = c.raRuleApply(A, '정산 기한 14일을 30일로'); assert.equal(r.n, 0); assert.equal(A.changes.length, 0);
+  // “기한”은 뜻을 정하지 못하는 말이라 앞말 “정산”으로 가린다 — 14일이 있는 두 조 가운데 정산을 정한 제8조만
+  r = c.raRuleApply(A, '정산 기한 14일을 30일로'); assert.equal(r.n, 1); assert.equal(A.changes.map(x => x.no).join(), '8'); assert.ok(A.changes[0].body.includes('30일 이내에 정산을'));
+  vm.runInContext(`RA.amend.changes=[]; RA.amend.sel={}; RA.amend.purpose='';`, c);
+  // 가릴 말이 없으면 두 조를 모두 바꾸지 않는다
+  r = c.raRuleApply(A, '기한 14일을 30일로'); assert.equal(r.n, 0); assert.equal(A.changes.length, 0);
   // 같은 조 안의 1만원 두 곳 — “4시간 미만”으로 가린다
   r = c.raRuleApply(A, '근무지내 출장 4시간 미만 여비 1만원을 2만원으로');
   assert.equal(r.n, 1, A.valNote);

@@ -1316,15 +1316,15 @@ function raSenPreviewX(x){ return raXChanged(x)?`<div class="ra-sen">${raIc('doc
 // 고친 조문과 관련된 별표(머리 줄에 그 조를 적은 것)를 수정안 칸에 담는다 — 에이전트·직접 고치기에서 함께 쓴다
 // ── 지시문의 수치(“일비를 3만원으로”)를 조문·별표에 바로 반영한다. 표는 머리 줄과 행의 칸 수가 맞아 열을 확정할 수 있을 때만 바꾸고,
 //    조문은 그 낱말 바로 뒤(30자 안)의 같은 단위 숫자만 바꾼다. 확정할 수 없으면 손대지 않는다(사용자가 확인·수정). ──
-const RA_VQ_UNIT='억\\s*원|천\\s*만\\s*원|백\\s*만\\s*원|만\\s*원|천\\s*원|원|일|개월|년|시간|퍼센트|%|회|명|인|세|배|점';
+const RA_VQ_UNIT='억\\s*원|천\\s*만\\s*원|백\\s*만\\s*원|만\\s*원|천\\s*원|원|일|개월|년|시간|주일|주(?![가-힣])|퍼센트|%|회|명|인|세|배|점';
 // “일수·금액·기간·한도”처럼 그 자체로는 무엇인지 모르는 말은 앞 낱말(“연차휴가 일수” → 연차휴가)을 열쇠로 쓴다
-const RA_VQ_GENERIC=/^(?:일수|금액|기간|한도|횟수|시간|비율|요율|액수|상한액?|하한액?|기준액?|단가|수당액|지급액|지급률|일|액|수|이상|이하|미만|초과|이내|매월|매년|연간|현행)$/;
+const RA_VQ_GENERIC=/^(?:일수|금액|기간|기한|(?:보고|제출|신청|처리|정산)\s*기한|한도|횟수|시간|비율|요율|액수|상한액?|하한액?|기준액?|단가|수당액|지급액|지급률|일|액|수|이상|이하|미만|초과|이내|매월|매년|연간|현행)$/;
 // 금액·기간 한 덩어리 — “2만5천원”·“25,000원”·“3만 원”·“14일”. 앞이 숫자·쉼표면(“25,000”의 “000”) 잡지 않는다
 const RA_VQ_AMT=`(?<![\\d,.])(?:\\d[\\d,]*(?:\\.\\d+)?\\s*만\\s*\\d[\\d,]*\\s*천\\s*원|\\d[\\d,]*(?:\\.\\d+)?\\s*(?:${RA_VQ_UNIT}))`;
 function raVqAmt(s){ const t=String(s||'').replace(/\s/g,'');
   const m=t.match(/^(\d[\d,]*(?:\.\d+)?)만(\d[\d,]*)천원$/); if(m) return parseFloat(m[1].replace(/,/g,''))*10000+parseFloat(m[2].replace(/,/g,''))*1000;
   const k=t.match(/^(\d[\d,]*(?:\.\d+)?)(.*)$/); return k?raVqNum(k[1],k[2]):NaN; }
-function raVqUnitOf(s){ const u=String(s||'').replace(/[\d,.\s]/g,''); return /원$/.test(u)?'원':u==='퍼센트'?'%':u==='인'?'명':u; }
+function raVqUnitOf(s){ const u=String(s||'').replace(/[\d,.\s]/g,''); return /원$/.test(u)?'원':u==='퍼센트'?'%':u==='인'?'명':u==='주'?'주일':u; }
 function raVqFmtAmt(v, src){                      // 원래 덩어리(“2만5천원”·“25,000원”)의 표기를 따라 새 값을 쓴다
   const s=String(src||'').replace(/\s/g,'');
   if(/만\d[\d,]*천원$/.test(s)) return v%10000===0?`${v/10000}만원`:v%1000===0&&v>10000?`${Math.floor(v/10000)}만${(v%10000)/1000}천원`:v.toLocaleString('en-US')+'원';
@@ -1340,16 +1340,29 @@ function raVqCtxWords(t, a, b){
   return String(t||'').replace(a,' ').replace(b,' ').replace(/제\s*\d+\s*조(?:\s*의\s*\d+)?/g,' ')
     .split(/[^가-힣A-Za-z0-9]+/).map(w=>w.replace(/(?:에서|으로|을|를|은|는|이|가|의|에|로|도)$/,''))
     .filter(w=>w.length>=2&&!/(?:규정|규칙|지침|세칙|요령|기준)$/.test(w)&&!RA_VQ_GENERIC.test(w)&&!/(?:줘|해|요|자|고|게|서)$/.test(w)&&!/^(?:올려|내려|바꿔|늘려|줄여|변경|조정|인상|인하|현행|현재|지금)/.test(w)); }
+// 값의 모양을 풀지 않고 적힌 그대로 찾아 바꾸는 지시 — 분수(100분의 5)와 단위가 달라지는 기간(180일 → 1년)
+const RA_VQ_LITV=`(?<![\\d,.])(?:\\d[\\d,]*\\s*분의\\s*\\d[\\d,]*(?:\\.\\d+)?|\\d[\\d,]*(?:\\.\\d+)?\\s*(?:${RA_VQ_UNIT}|분(?!의)))`;
+function raVqLit(t){
+  const m=String(t||'').match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s*(?:을|를|은|는|이|가|의)?\\s+)?(?:현행\\s*)?(${RA_VQ_LITV})\\s*(?:이내|이하|이상)?\\s*(?:(?:에서|을|를|인\\s*것을)\\s*(${RA_VQ_LITV})\\s*(?:이내|이하|이상)?\\s*(?:으로|로)|(?:→|->|⇒|➔)\\s*(${RA_VQ_LITV}))`));
+  if(!m) return null;
+  const a=m[2].trim(), b=(m[3]||m[4]).trim(), sq=s=>s.replace(/\s+/g,''); if(sq(a)===sq(b)) return null;
+  let key=raVqKeyWord(m[1]); if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행)$/.test(key)) key='';
+  const body=sq(a).split('').map(c=>c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s*');
+  return {key:key||sq(a), val:b, unit:'', old:sq(a), oldStr:a.replace(/\s+/g,' '), keyless:!key, ctx:raVqCtxWords(t,m[2],m[3]||m[4]), lit:`(?<![\\d,.])${body}(?!\\d)`};
+}
+// 그 자리가 든 항의 번호(항이 없으면 0)
+function raHangAt(body, i){ let h=0; const re=/(?:^|\n|[.。]\s)\s*(?:[(（<＜][^()（）<>＜＞\n]{0,60}[)）>＞]\s*)*([①-⑳㉑-㉟㊱-㊿])/g; let m; while((m=re.exec(String(body||'')))&&m.index+m[0].length<=i) h=RA_HANG.indexOf(m[1])+1; return h; }
 function raVqReq(t){
   t=String(t||'');
   // ① 현행 값을 함께 적은 꼴 — “여비 2만원을 3만원으로”·“14일에서 30일로”·“2만5천원 → 3만원”: 그 값과 같은 곳만 바꾼다(다른 숫자를 건드리지 않게)
-  const mo=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s*(?:을|를|은|는|이|가|의)?\\s+)?(?:현행\\s*)?(${RA_VQ_AMT})\\s*(?:이내)?\\s*(?:(?:에서|을|를|이던\\s*것을|인\\s*것을)\\s*(${RA_VQ_AMT})\\s*(?:으로|로)|(?:→|->|⇒|➔)\\s*(${RA_VQ_AMT}))`));
+  const mo=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s*(?:을|를|은|는|이|가|의)?\\s+)?(?:현행\\s*)?(${RA_VQ_AMT})\\s*(?:이내|이상|이하|미만|초과|전|후)?\\s*(?:(?:에서|을|를|이던\\s*것을|인\\s*것을)\\s*(${RA_VQ_AMT})\\s*(?:이내|이상|이하|미만|초과|전|후)?\\s*(?:으로|로)|(?:→|->|⇒|➔)\\s*(${RA_VQ_AMT}))`));
   if(mo){ const nw=mo[3]||mo[4], ou=raVqUnitOf(mo[2]), nu=raVqUnitOf(nw), old=raVqAmt(mo[2]), val=raVqAmt(nw);
     if(ou===nu&&isFinite(old)&&isFinite(val)&&old!==val){
       let key=raVqKeyWord(mo[1]);
       if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액)$/.test(key)) key='';
       return {key:key||mo[2].replace(/\s/g,''), val, unit:nu, old, oldStr:mo[2].replace(/\s+/g,''), keyless:!key, ctx:raVqCtxWords(t, mo[2], nw)}; } }
-  const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:으로|로)`));
+  const li=raVqLit(t); if(li) return li;                             // 분수·단위가 바뀌는 값(“100분의 5를 100분의 3으로”·“180일을 1년으로”)
+  const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:이내|이하|이상|한도|범위)?\\s*(?:으로|로)`));
   if(!m) return null;
   const strip=w=>String(w||'').replace(/(을|를|은|는|이|가|의)$/,'');
   let key=strip(m[2]);
@@ -1428,7 +1441,8 @@ function raVqInTable(body, q){
 //  ① 범위: 요청문에 조를 적었으면 그 조(와 그 조의 별표), 아니면 내규 전체(에이전트가 유사 검색으로 고른 조에 매이지 않는다)
 //  ② 후보: 현행 값과 같은 금액·일수. 조를 적지 않았으면 적은 말(“여비”)이 그 문장이나 조 제목에 있는 곳만. 표는 열 이름이 맞는 열 하나를 한 후보로
 //  ③ 후보가 여럿이면 요청문의 다른 낱말(“국내”·“4시간 미만”)이 앞 구절·조 제목에 가장 많은 한 곳만. 가릴 수 없으면 바꾸지 않고 후보를 알린다
-function raVqOcc(body, q){ const src=String(body||''), out=[]; let m; const re=new RegExp(RA_VQ_AMT,'g');
+function raVqOcc(body, q){ const src=String(body||''), out=[]; let m; const re=new RegExp(q.lit||RA_VQ_AMT,'g');
+  if(q.lit){ while((m=re.exec(src))) out.push({i:m.index, s:m[0]}); return out; }
   while((m=re.exec(src))){ if(raVqUnitOf(m[0])===q.unit&&raVqAmt(m[0])===q.old) out.push({i:m.index, s:m[0]}); } return out; }
 function raVqSentence(body, i){ const s=String(body||''); let a=i; while(a>0&&!/[.\n。]/.test(s[a-1])) a--; let b=i; while(b<s.length&&!/[.\n。]/.test(s[b])) b++; return s.slice(a,b); }
 // 값의 앞 구절과 뒤 구절(쉼표·마침표까지) — “이의신청을 받은 날부터 7일 이내에 결정”처럼 뜻을 정하는 말이 값 뒤에 오기도 한다
@@ -1441,13 +1455,13 @@ function raVqOldApply(A, text, q){
   A.vqLog=null; if(!_raArts) return {q, n:0, notes:[]};
   const named=raNamedArts(text), regT=String(_raArts.title||A.title||'').replace(/\s+/g,''), key=String(q.key||'').replace(/\s+/g,'');
   const keyless=q.keyless||(!!key&&regT.includes(key));            // 열쇠말이 내규명(“감사규정 60일을 …”)이면 무엇인지 적지 않은 것
-  const need=!named.length&&!keyless, cands=[], all=[];
+  const need=!named.length&&!keyless, cands=[], all=[], hm=named.length===1?String(text).match(/조(?:\s*의\s*\d+)?\s*제?\s*(\d+)\s*항/):null, hang=hm?+hm[1]:0;   // “제8조제2항 …” — 그 항 안에서만
   raArr(_raArts.articles).forEach(a=>{ if(a.deleted||(named.length&&!named.includes(a.no))) return; const c=A.changes.find(x=>x.no===a.no); if(c&&c.type==='delete') return;
     const body=c?c.body:a.body;
-    raVqOcc(body,q).forEach(h=>{ all.push(raLbl(a.no)+(q.noQuo&&RA_VQ_QUO.test(body.slice(h.i+h.s.length))?'(출석 정족수)':'')); if(/\)$/.test(all[all.length-1])) return; if(need&&!raVqKeyNear(a.title,q.key)&&!raVqKeyNear(raVqSentence(body,h.i),q.key)) return;
+    raVqOcc(body,q).forEach(h=>{ if(hang&&raHangAt(body,h.i)!==hang) return; all.push(raLbl(a.no)+(q.noQuo&&RA_VQ_QUO.test(body.slice(h.i+h.s.length))?'(출석 정족수)':'')); if(/\)$/.test(all[all.length-1])) return; if(need&&!raVqKeyNear(a.title,q.key)&&!raVqKeyNear(raVqSentence(body,h.i),q.key)) return;
       cands.push({isX:0, o:a, body, h, pre:raVqPre(body,h.i,h.s.length), title:a.title, lbl:raLbl(a.no), byTitle:need&&!raVqKeyNear(raVqSentence(body,h.i),q.key)}); }); });
   raArr(_raArts.appendix).forEach(x=>{ if(named.length&&!raAppxCites(x.head).some(n=>named.includes(n))) return; const c=raArr(A.appx).find(y=>y.id===x.id); if(c&&c.type==='delete') return;
-    const body=c?c.body:x.body, t=!keyless?raVqInTable(body,q):null;
+    const body=c?c.body:x.body, t=!keyless&&!q.lit?raVqInTable(body,q):null;
     if(t&&t.n){ all.push(x.id); cands.push({isX:1, o:x, body, tab:t, pre:t.col, title:x.head, lbl:`${x.id} “${t.col}” 열`}); return; }
     raVqOcc(body,q).forEach(h=>{ all.push(x.id); if(need&&!raVqKeyNear(x.head,q.key)&&!raVqKeyNear(raVqSentence(body,h.i),q.key)) return;
       cands.push({isX:1, o:x, body, h, pre:raVqPre(body,h.i,h.s.length), title:x.head, lbl:x.id, byTitle:need&&!raVqKeyNear(raVqSentence(body,h.i),q.key)}); }); });
@@ -1467,14 +1481,14 @@ function raVqOldApply(A, text, q){
       A.valNote=`현행 ${q.oldStr}${oj} ${cands[0].lbl}에 있지만 요청문의 말과 맞는지 알 수 없어 바꾸지 않았습니다. 조 번호나 항목 이름을 함께 적어 다시 요청하거나 직접 고치세요.`;
       return {q, n:0, notes:[], ambiguous:[`${cands[0].lbl} ${q.oldStr}`]}; }
     if(pick.length!==1){
-      const lst=cands.map(c=>c.lbl), ex=String((cands.find(c=>c.h)||{}).pre||'').replace(/\s+/g,' ').trim().split(' ').slice(-2).join(' ');
+      const lst=[...new Set(cands.map(c=>{ const h=c.isX||!c.h?0:raHangAt(c.body,c.h.i); return c.lbl+(h?`제${h}항`:''); }))], ex=String((cands.find(c=>c.h)||{}).pre||'').replace(/\s+/g,' ').trim().split(' ').slice(-2).join(' ');
       A.valNote=`현행 ${q.oldStr}${oj} ${cands.length}곳(${raWhere(lst)})에 있어 어느 것인지 정하지 않았습니다. 바꿀 곳의 앞뒤 말${ex?`(예: “${ex} ${q.oldStr}”)`:''}이나 조 번호를 함께 적어 다시 요청하거나 아래 칸에서 직접 고치세요.`;
       return {q, n:0, notes:[], ambiguous:lst.map(l=>`${l} ${q.oldStr}`)}; } }
   const c=pick[0], u=q.unit==='원'?'원':q.unit;
   let olds, neu, body, note, info;
   if(c.tab){ body=c.tab.body; olds=c.tab.olds.map(o=>o+u); neu=raVqFmt(q.val,c.tab.olds[0],'')+u;
     note=`${c.o.id} 표 “${c.tab.col}” 열 ${c.tab.where.join('·')} ${[...new Set(c.tab.olds)].join('·')} → ${raVqFmt(q.val,c.tab.olds[0],'')}`; info={col:c.tab.col,where:c.tab.where.join('·'),old:[...new Set(olds)].join('·'),neu}; }
-  else { body=c.body.slice(0,c.h.i)+raVqFmtAmt(q.val,c.h.s)+c.body.slice(c.h.i+c.h.s.length); olds=[c.h.s.replace(/\s+/g,'')]; neu=raVqFmtAmt(q.val,c.h.s);
+  else { neu=q.lit?q.val:raVqFmtAmt(q.val,c.h.s); body=c.body.slice(0,c.h.i)+neu+c.body.slice(c.h.i+c.h.s.length); olds=[q.lit?c.h.s:c.h.s.replace(/\s+/g,'')];
     note=`${c.lbl} ${olds[0]} → ${neu}`; info={col:'',where:'',old:olds[0],neu}; }
   let card;
   if(c.isX){ A.appx=raArr(A.appx); A.selx=A.selx||{}; card=A.appx.find(y=>y.id===c.o.id);
@@ -1485,9 +1499,9 @@ function raVqOldApply(A, text, q){
   card.body=body;
   A.vqLog=[Object.assign({id:c.isX?c.o.id:c.o.no,isX:!!c.isX,key:q.key},info)];
   A.valNote=`지시문대로 ${q.keyless?'':`“${q.key}” `}현행 ${q.oldStr}${raJosa(q.oldStr,['을','를'])} 바꿨습니다: ${note}${c.byTitle?`(조 제목 “${c.title}”에서 “${q.key}”${raJosa(q.key,['을','를'])} 찾아 고름)`:''}. 맞는지 확인하세요(다른 곳은 바꾸지 않았습니다${cands.length>1?` — 같은 값이 있는 다른 ${cands.length-1}곳은 요청문과 덜 맞아 그대로 둠`:''}).`;
-  const vs=q.unit==='원'?q.val.toLocaleString('en-US')+'원':q.val+q.unit, lc=vs.charCodeAt(vs.length-1)-0xAC00, jong=lc>=0&&lc<11172?lc%28:0;
+  const vs=q.lit?q.val:!c.tab?neu:q.unit==='원'?q.val.toLocaleString('en-US')+'원':q.val+q.unit, lc=vs.charCodeAt(vs.length-1)-0xAC00, jong=lc>=0&&lc<11172?lc%28:0;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose))
-    A.purpose=`${q.keyless?'':q.key+' '}${q.oldStr}${raJosa(q.oldStr,['을','를'])} ${vs}${jong===0||jong===8?'로':'으로'} 조정하려는 것임.`;
+    A.purpose=`${q.keyless?(c.isX?c.o.id:c.lbl+(c.title?`(${c.title})`:''))+'의 ':q.key+' '}${q.oldStr}${raJosa(q.oldStr,['을','를'])} ${vs}${q.lit||/\d$/.test(vs)?raJosa(vs,['으로','로']):jong===0||jong===8?'로':'으로'} 조정하려는 것임.`;
   return {q, n:olds.length, notes:[note]};
 }
 // ── 별표의 표(“칸 | 칸”)에서 수치 고치기 — 열 제목·행 이름·칸 안의 앞말로 어느 칸인지 정한다. 정할 수 없으면 바꾸지 않고 후보를 알린다 ──
@@ -1549,7 +1563,7 @@ function raXvCands(x, q, words){
   return out;
 }
 function raXvApply(A, text, ids){
-  if(!_raArts) return null; const q=raVqReq(text)||(ids?raXvBare(text):null); if(!q) return null;
+  if(!_raArts) return null; const q=raVqReq(text)||(ids?raXvBare(text):null); if(!q||q.lit) return null;
   const sq=s=>String(s||'').replace(/\s+/g,''), named=raNamedArts(text), ti=sq(_raArts.title||A.title), kw=q.keyless?'':sq(q.key);
   const ctx=q.ctx||raVqCtxWords(text,'',''), words=[...new Set([kw,...ctx.map(sq)])].filter(w=>w.length>=2&&!/^별[표지]/.test(w)&&!ti.includes(w)&&!/^[\d,.]+/.test(w));
   const X=raArr(_raArts.appendix).filter(x=>(ids?ids.includes(x.id):!named.length||raAppxCites(x.head).some(n=>named.includes(n)))), bodyOf=x=>{ const c=raArr(A.appx).find(y=>y.id===x.id); return c?c.type==='delete'?null:c.body:x.body; };
@@ -1623,7 +1637,7 @@ function raAppxForArts(nos){
 // 실제로 바뀐 수정안인지(체크만 하고 고치지 않은 조문은 개정문·대비표·이유서·규모에서 뺀다)
 // ── AI 없이 지시문을 반영하는 규칙(수동 입력 줄이기) ──
 // “여비를 출장여비로 바꿔”·“‘기획운영본부’를 ‘경영기획본부’로 변경” → {a, b}
-const RA_REP_VERB='(?:바꾸|바꿔|바꾼|변경|고치|고쳐|수정|대체|개정|정비|통일|한다|하고|하도록|해\\s*줘|해)';
+const RA_REP_VERB='(?:(?:일괄|모두|전부|전체)\\s*)?(?:바꾸|바꿔|바꾼|변경|고치|고쳐|수정|대체|개정|정비|통일|한다|하고|하도록|해\\s*줘|해)';
 function raRepReq(t){
   t=String(t||'');
   let m=t.match(/[“"‘']([^”"’']{1,30})[”"’']\s*(?:을|를|은|는)?\s*[“"‘']([^”"’']{1,30})[”"’']\s*(?:으로|로)/);
@@ -1748,7 +1762,7 @@ function raDelArts(text){
   ms.forEach((m,i)=>{ g.push(m); const nx=ms[i+1], gap=nx?t.slice(m.e,nx.s):'';
     m.to=/^\s*(?:부터|에서|~|∼|～|-)\s*$/.test(gap);                                       // 범위의 시작
     if(nx&&(m.to||/^\s*(?:[,，·ㆍ]|및|와|과|하고|이랑|그리고)\s*(?:및\s*)?$/.test(gap))) return;
-    const tail=raSkipTitle(t.slice(m.e),m.no).match(/^\s*(까지)?\s*(?:의\s*)?(?:조항|조문|규정)?\s*(?:을|를|은|는|도)?\s*(?:(?:이제|더\s*이상)\s*)?(?:필요\s*없(?:으니|어서|으므로)\s*,?\s*)?(?:모두|전부|전체를?|완전히|통째로|각각)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/);
+    const tail=raSkipTitle(t.slice(m.e),m.no).match(/^\s*(까지)?\s*(?:의\s*)?(?:조항|조문|규정)?\s*(?:을|를|은|는|도)?\s*(?:(?:이제|더\s*이상)\s*)?(?:필요\s*없(?:으니|어서|으므로)\s*,?\s*)?(?:모두|전부|전체를?|완전히|통째로|각각)?\s*(?:삭제|폐지)(?!\s*(?:하지|되지|하면|되면|된))/);
     if(tail&&!g.some(x=>x.to&&/에서/.test(t.slice(x.e,x.e+4))&&!tail[1])) g.forEach((x,k)=>{ if(!out.includes(x.no)) out.push(x.no);
       if(x.to&&g[k+1]) live.forEach(no=>{ if(raCmp(no,x.no)>0&&raCmp(no,g[k+1].no)<0&&!out.includes(no)) out.push(no); }); });
     g=[]; });
@@ -1778,10 +1792,29 @@ function raDelUnitsApply(A, us){
   if(!String(A.purpose||'').trim()) A.purpose=`${all}${ul} 삭제하려는 것임.`;
   return {n:done.length, del:`${all}${ul}`, notes:[`${all} 삭제`]};
 }
+// 한 문장에 여러 지시(“제12조제2항제1호 삭제하고 제13조도 삭제”·“A를 10일로 하고 B를 200일로”) — 하나씩 나눠 반영하고, 못 한 부분을 말한다
+function raSplitReq(t){
+  t=String(t||''); if(/[:：“”"'‘’「\n]/.test(t.replace(/「[^」]*」/g,''))) return [t];
+  const p=t.split(/\s*(?:(?<=삭제|신설|폐지|변경|조정|인상|인하|상향|하향|완화|강화|확대|축소|(?:으로|로)\s*)하고|(?<=바꾸|고치|늘리|줄이|올리|내리|낮추|높이)고|그리고)\s*,?\s+/).map(x=>x.trim()).filter(x=>x.length>=4);
+  return p.length>1&&p.length<=6&&p.every(x=>/\d|삭제|폐지|신설/.test(x))?p:[t];
+}
 function raRuleApply(A, text){
+  const ps=_raArts?raSplitReq(text):[text]; if(ps.length<2) return raRuleApply1(A,text);
+  const p0=String(A.purpose||''), gen=!p0.trim()||/의 내용을 정비하려는 것임\.$/.test(p0), notes=[], says=[], pps=[], miss=[], logs=[]; let n=0, amb=null, cites=[];
+  ps.forEach(p=>{ if(gen) A.purpose=''; A.valNote=''; A.vqLog=null; const q=/삭제|폐지|신설|(?:으로|로)$/.test(p)?p:/(?:으로|로)\s*\S+$/.test(p)?p:p+' 변경', r=raRuleApply1(A,q);
+    if(r&&r.n){ n+=r.n; notes.push(...raArr(r.notes)); says.push(A.valNote); if(gen&&A.purpose) pps.push(A.purpose); logs.push(...raArr(A.vqLog)); cites.push(...raArr(r.cites)); }
+    else { miss.push(p); if(A.valNote) says.push(A.valNote); if(r&&r.ambiguous) amb=(amb||[]).concat(r.ambiguous); } });
+  if(!n&&!amb){ A.purpose=p0; A.valNote=''; return raRuleApply1(A,text); }
+  A.purpose=gen?(pps.length?pps.map((x,i)=>i<pps.length-1?x.replace(/하려는 것임\.$/,'하고'):x).join(', '):p0):p0;
+  A.vqLog=logs.length?logs:null;
+  A.valNote=says.filter(Boolean).join(' ')+(miss.length?` 다만 ${miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했습니다. 그 부분만 따로 요청하거나 직접 고치세요.`:'');
+  return Object.assign({n, notes}, amb?{ambiguous:amb}:{}, cites.length?{cites}:{});
+}
+function raRuleApply1(A, text){
   const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t), nx=_raArts?raNamedAppx(t):[];
   if(nx.length){ const r=raDelAppx(A,t,nx)||raXvApply(A,t,nx); if(r&&(r.n||r.ambiguous)) return r; }   // 별표를 짚은 지시 — 그 별표의 표에서 칸을 찾는다
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
+  if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t); if(r) return r; }
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
   if(raVqReq(t)){ let r=raVqApply(A,t);
     if(r&&!r.n&&!r.ambiguous&&r.q.old==null){                      // 현행 값을 적은 지시는 raVqOldApply가 범위·후보를 이미 다 정했다
@@ -1893,7 +1926,73 @@ function raAmendManual(){
   A.changes.sort((x,y)=>raCmp(x.no,y.no)); _raSave(); raRerender('amend');
 }
 // “제5조 뒤에 재택근무 조항을 신설해줘” → 제5조의2(재택근무) 칸. 본문은 지어내지 않고 비워 둔다
+// “제25조 제목을 ‘승진 임용’으로 변경” — 조 제목만 바꾼다
+function raTitleApply(A, t){
+  const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:의\s*)?(?:조\s*)?제목\s*(?:을|은|를)?\s*(?:([“"‘'「(])\s*([^”"’'」)\n]{1,40}?)\s*[”"’'」)]|([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·, ]{0,38}?))\s*(?:으로|로)\s*(?:바꾸|바꿔|변경|고치|고쳐|수정|정정|개정|해)/);
+  if(!m) return null; const no=m[1]+(m[2]?`의${m[2]}`:''), o=raOld(no), ttl=String(m[4]||m[5]||'').trim(); if(!o||o.deleted||!ttl||ttl===o.title) return null;
+  let c=A.changes.find(x=>x.no===no); if(c&&c.type==='delete') return null;
+  if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); A.changes.sort((x,y)=>raCmp(x.no,y.no)); }
+  c.title=ttl; c.why=c.why||'지시문대로 조 제목 변경';
+  A.valNote=`지시문대로 ${raLbl(no)}의 제목을 “${o.title||'(없음)'}”에서 “${ttl}”${raJosa(ttl,['으로','로'])} 바꿨습니다. 본문은 그대로입니다.`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${raLbl(no)}의 제목을 “${ttl}”${raJosa(ttl,['으로','로'])} 변경하려는 것임.`;
+  return {n:1, notes:[`${raLbl(no)} 제목 “${o.title}” → “${ttl}”`]};
+}
+// “제20조제3항 신설: …”·“제20조에 항을 추가: …” — 내용을 적어 준 항을 맨 뒤에 붙인다. 가운데 끼우면 뒤 항 번호와 인용이 바뀌므로 안내만 한다
+function raUnitInsApply(A, t){
+  const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)?\s*(?:제\s*(\d+)\s*항|(?:다음\s*)?(?:새\s*|새로운\s*)?항)\s*(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가)(?:하고|하여|해\s*줘|해\s*주세요|한다)?\s*(?:[:：,.\n]|\s-)\s*([\s\S]{6,})$/);
+  if(!m) return null; const no=m[1]+(m[2]?`의${m[2]}`:''), o=raOld(no); if(!o||o.deleted) return null;
+  let c=A.changes.find(x=>x.no===no); if(c&&c.type==='delete') return null; const body=c?c.body:o.body, txt=m[4].trim().replace(/^[①-⑳]\s*/,'').replace(/^[“"]([\s\S]*)[”"]$/,'$1').trim();
+  const us=raUnits(body), last=Math.max(0,...us.map(u=>u.h)), want=+(m[3]||0)||(last||1)+1; if(want>20) return null;
+  if(want!==(last||1)+1){ const lb=`${raLbl(no)}제${want}항`;
+    A.valNote=want<=last?`${lb}은 이미 있습니다. 사이에 끼우면 뒤 항의 번호와 이를 인용하는 곳이 함께 바뀌므로 자동으로 넣지 않았습니다. 맨 뒤(제${last+1}항)로 신설하거나 아래 칸에서 직접 넣으세요.`:`${raLbl(no)}에는 항이 ${last||1}개라 ${lb}을 만들 수 없습니다. 제${(last||1)+1}항으로 다시 요청하세요.`;
+    return {n:0, notes:[], delMiss:A.valNote}; }
+  if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); A.changes.sort((x,y)=>raCmp(x.no,y.no)); }
+  c.body=(last?body:`${RA_HANG[0]} ${body.trim()}`).replace(/\s+$/,'')+`\n${RA_HANG[want-1]} ${txt}`; c.why=c.why||`지시문대로 제${want}항 신설`;
+  A.valNote=`지시문대로 ${raLbl(no)}에 제${want}항을 신설했습니다.`+(last?'':' 항이 없던 조라 현행 본문은 제1항이 됩니다. 이 조를 인용하는 곳을 확인하세요.');
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${raLbl(no)}(${o.title})에 제${want}항을 신설하려는 것임.`;
+  return {n:1, notes:[`${raLbl(no)} 제${want}항 신설`]};
+}
+// 지시문이 짚은 자리(조·항·호)의 단위 → {no,o,c(카드 또는 없음),us(단위 목록),k(그 단위의 순번),lb}
+function raSpot(A, a, b, h, ho){
+  const no=b?`${a}의${b}`:a, o=raOld(no); if(!o||o.deleted) return null; const c=A.changes.find(x=>x.no===no); if(c&&c.type==='delete') return null;
+  const us=raUnits(c?c.body:o.body), hn=+(h||0), hon=+(ho||0), hs=[...new Set(us.map(u=>u.h))];
+  const lb=`${raLbl(no)}${hn?`제${hn}항`:''}${hon?`제${hon}호`:''}`;
+  let k=hon?us.findIndex(u=>u.ho===hon&&u.lv==='ho'&&(hn?u.h===hn:hs.filter(Boolean).length<2)):hn?us.findIndex(u=>u.h===hn&&u.lv==='h'):hs.length===1?0:-1;
+  return {no,o,c,us,k,lb,many:!hn&&hs.length>1};
+}
+function raSpotPut(A, s, why){ const nb=s.us.map(u=>u.text).join('\n'); let c=s.c;
+  if(!c){ A.sel[s.no]=true; c={type:'modify',no:s.no,title:s.o.title,body:s.o.body,why:''}; A.changes.push(c); A.changes.sort((x,y)=>raCmp(x.no,y.no)); }
+  c.body=nb; c.why=c.why||why; }
+const RA_SPOT='제?\\s*(\\d+)\\s*조(?:\\s*의\\s*(\\d+))?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*항)?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*호)?';
+// “제8조제1항 단서 삭제”·“제22조제1항에 단서 추가: 다만, …”
+function raProvisoApply(A, t){
+  const s0=String(t||''), md=s0.match(new RegExp(RA_SPOT+'\\s*(?:의\\s*)?단서\\s*(?:조항|규정|부분)?\\s*(?:을|를|은|는)?\\s*(?:삭제|폐지)')), ma=md?null:s0.match(new RegExp(RA_SPOT+'\\s*(?:에|의)?\\s*(?:다음\\s*)?단서\\s*(?:조항)?\\s*(?:을|를)?\\s*(?:신설|추가)[^:：\\n]{0,12}[:：]\\s*([\\s\\S]{6,})$'));
+  const m=md||ma; if(!m) return null; const s=raSpot(A,m[1],m[2],m[3],m[4]); if(!s) return null;
+  if(s.k<0){ A.valNote=s.many?`${s.lb}에는 항이 여럿이라 어느 항의 단서인지 정하지 않았습니다. 항 번호를 함께 적어 다시 요청하세요(예: “${s.lb}제1항 단서 …”).`:`${s.lb}${raJosa(s.lb,['을','를'])} 찾지 못했습니다. 항·호 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const u=s.us[s.k], has=u.text.match(/(\s|^)(?:다만|단),?\s[^\n]*?(?:다|함|음|것)\.(?=\s|$|[<＜(（\[])/);
+  if(md){ if(!has){ A.valNote=`${s.lb}에는 단서(“다만, …”)가 없습니다. 항 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+    u.text=(u.text.slice(0,has.index)+u.text.slice(has.index+has[0].length)).replace(/[ \t]+$/,''); raSpotPut(A,s,`지시문대로 ${s.lb} 단서 삭제`); }
+  else { if(has){ A.valNote=`${s.lb}에는 이미 단서가 있습니다(“${has[0].trim().slice(0,40)}…”). 두 단서를 어떻게 합칠지 정해 아래 칸에서 고치세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+    const x=m[5].trim().replace(/^[“"]([\s\S]*)[”"]$/,'$1').trim(), L=u.text.split('\n'); L[0]=L[0].replace(/\s+$/,'')+' '+(/^(?:다만|단)[, ]/.test(x)?x:'다만, '+x); u.text=L.join('\n'); raSpotPut(A,s,`지시문대로 ${s.lb} 단서 신설`); }
+  const w=md?'삭제':'신설'; A.valNote=`지시문대로 ${s.lb}의 단서를 ${w}했습니다. 맞는지 확인하세요.`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${s.lb}의 단서를 ${w}하려는 것임.`;
+  return {n:1, notes:[`${s.lb} 단서 ${w}`]};
+}
+// “제27조제1항제2호를 ‘징계처분 기간 중에 있는 자’로 한다”·“제5조제2항을 다음과 같이 한다: …” — 적어 준 글로 그 항·호를 바꾼다
+function raUnitSetApply(A, t){
+  const s0=String(t||''), m=s0.match(new RegExp(RA_SPOT+'\\s*(?:을|를)\\s*(?:[“"‘\'「]([^\\n]{4,}?)[”"’\'」]\\s*(?:으로|로)\\s*(?:한다|하|바꾸|바꿔|변경|고치|고쳐|수정|개정)|다음과\\s*같이\\s*(?:한다|하|바꾸|바꿔|변경|고치|고쳐|수정|개정)[^:：\\n]{0,8}[:：]?\\s*([\\s\\S]{4,})$)'));
+  if(!m||(!m[3]&&!m[4])) return null; const s=raSpot(A,m[1],m[2],m[3],m[4]); if(!s) return null;
+  if(s.k<0){ A.valNote=`${s.lb}${raJosa(s.lb,['을','를'])} 찾지 못했습니다. 항·호 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const u=s.us[s.k], mk=(u.text.match(u.lv==='ho'?/^\d{1,2}\./:/[①-⑳㉑-㉟㊱-㊿]/)||[''])[0], x=(m[5]||m[6]).trim().replace(/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.)\s*/,'');
+  const kids=u.lv==='h'?s.us.filter(y=>y!==u&&y.h===u.h).length:s.us.filter(y=>y!==u&&y.lv==='mk'&&y.h===u.h&&y.ho===u.ho).length;
+  u.text=`${mk} ${x}`.trim(); raSpotPut(A,s,`지시문대로 ${s.lb} 개정`);
+  A.valNote=`지시문대로 ${s.lb}${raJosa(s.lb,['을','를'])} 적어 준 글로 바꿨습니다.`+(kids?` 딸린 호·목 ${kids}개는 그대로 두었으니 문장과 이어지는지 확인하세요.`:'');
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${s.lb}의 내용을 고치려는 것임.`;
+  return {n:1, notes:[`${s.lb} 개정`]};
+}
 function raInsReq(t){
+  const rv=String(t||'').match(/(?:에|에서|규정|규칙|지침|세칙|요령)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9· ]{0,24}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*(?:조항|조문)(?:을|를)?\s*제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:의\s*)?(?:바로\s*)?(?:뒤|다음|아래)\s*(?:에|으로|로)?\s*(?:새로\s*)?(?:신설|추가|삽입|넣어|만들어)/);
+  if(rv) return {base:+rv[2], sub:+(rv[3]||0), title:rv[1].trim()};
   const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:의\s*)?(?:바로\s*)?(?:뒤|다음|아래)\s*(?:에|으로|로)?\s+(?:[“"‘'「]?)([가-힣A-Za-z0-9·][가-힣A-Za-z0-9· ]{0,24}?)[”"’'」]?\s*(?:에\s*(?:관한|대한)|관련|근거)?\s*(?:조항|조문|규정|조)?(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|삽입|넣어|만들어)/);
   if(!m) return null; const title=m[3].trim(); if(/^(?:새|새로운|신설|조|조항|조문|규정|하나)$/.test(title)) return {base:+m[1],sub:+(m[2]||0),title:''};
   return {base:+m[1], sub:+(m[2]||0), title};
