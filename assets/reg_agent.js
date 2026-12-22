@@ -1350,7 +1350,7 @@ function raVqLit(t){
   const m=String(t||'').match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s*(?:을|를|은|는|이|가|의)?\\s+)?(?:현행\\s*)?(${RA_VQ_LITV})\\s*(?:이내|이하|이상)?\\s*(?:(?:에서|을|를|인\\s*것을)\\s*(${RA_VQ_LITV})\\s*(?:이내|이하|이상)?\\s*(?:으로|로)|(?:→|->|⇒|➔)\\s*(${RA_VQ_LITV}))`));
   if(!m) return null;
   const a=m[2].trim(), b=(m[3]||m[4]).trim(), sq=s=>s.replace(/\s+/g,''); if(sq(a)===sq(b)) return null;
-  let key=raVqKeyWord(m[1]); if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행)$/.test(key)) key='';
+  let key=raVqKeyWord(m[1]); if(key.length<2||RA_VQ_GENERIC.test(key)||/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:에서|의|상|에)?$/.test(key)||/^(?:제\d+조|조문|내규|규정|현행)$/.test(key)) key='';
   const body=sq(a).split('').map(c=>c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s*');
   return {key:key||sq(a), val:b, unit:'', old:sq(a), oldStr:a.replace(/\s+/g,' '), keyless:!key, ctx:raVqCtxWords(t,m[2],m[3]||m[4]), lit:`(?<![\\d,.])${body}(?!\\d)`};
 }
@@ -1367,7 +1367,7 @@ function raVqReq(t){
   if(mo){ const nw=mo[3]||mo[4], ou=raVqUnitOf(mo[2]), nu=raVqUnitOf(nw), old=raVqAmt(mo[2]), val=raVqAmt(nw);
     if(ou===nu&&isFinite(old)&&isFinite(val)&&old!==val){
       let key=raVqKeyWord(mo[1]);
-      if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액|(?:신청\s*)?(?:자격|요건|조건|대상|사유))$/.test(key)) key='';
+      if(key.length<2||RA_VQ_GENERIC.test(key)||/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:에서|의|상|에)?$/.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액|(?:신청\s*)?(?:자격|요건|조건|대상|사유))$/.test(key)) key='';
       return {key:key||mo[2].replace(/\s/g,''), val, unit:nu, old, oldStr:mo[2].replace(/\s+/g,''), keyless:!key, ctx:raVqCtxWords(t, mo[2], nw)}; } }
   const li=raVqLit(t); if(li) return li;                             // 분수·단위가 바뀌는 값(“100분의 5를 100분의 3으로”·“180일을 1년으로”)
   const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:이내|이하|이상|한도|범위|전|후)?\\s*(?:으로|로|까지)`));
@@ -1783,8 +1783,9 @@ function raRepReq(t){
   if(!m) m=t.match(new RegExp(`([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z0-9·]{1,20}?)(?:으로|로)\\s*${RA_REP_VERB}`));
   if(!m&&_raArts){                                                   // “배우자를 배우자 및 직계존비속으로 바꿔줘” — 바꿀 말이 띄어 쓴 구절일 때는 앞말이 실제로 원문에 있어야 한다
     m=t.match(new RegExp(`(?:^|\\s)([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z·]+(?:\\s+[가-힣A-Za-z·]+){1,4}?)(?:으로|로)\\s*${RA_REP_VERB}`));
-    if(m&&(!/\s(?:및|또는|이나|와|과|그\s*밖의)\s|^[가-힣·]+(?:와|과|의)\s/.test(m[2])||/(?:을|를|은|는|에서|하게|하도록|해서|다음|아래|같이)(?:\s|$)|기준|방향|수준|정도/.test(m[2])||!raArr(_raArts.articles).some(x=>String(x.body||'').includes(m[1])))) m=null; if(m) m[2]=m[2].replace(/으$/,''); }
+    if(m&&((!/\s(?:및|또는|이나|와|과|그\s*밖의)\s|^[가-힣·]+(?:와|과|의)\s/.test(m[2])&&!(m[2].endsWith(' '+m[1])&&!/^(?:새|새로운|다른|해당|각|모든)\s/.test(m[2])))||/(?:을|를|은|는|에서|하게|하도록|해서|다음|아래|같이)(?:\s|$)|기준|방향|수준|정도/.test(m[2])||!raArr(_raArts.articles).some(x=>String(x.body||'').includes(m[1])))) m=null; if(m) m[2]=m[2].replace(/으$/,''); }
   if(!m) return null;
+  if(!quoted&&/^\s*(?:으로|로)?\s*\S{0,6}(?:할|될|갈음할)\s*수\s*(?:있|없)/.test(t.slice(t.indexOf(m[2],m.index+m[1].length)+m[2].length))) return null;   // “심의를 서면으로 대체할 수 있게” — 규칙을 새로 정하라는 말이지 낱말 바꾸기가 아니다
   const a=m[1].trim(), b=m[2].trim();
   if(!quoted&&/^(?:제목|명칭|이름|내용|문구|표현|용어|본문|문장|조항|조문|항목|규정|순서|번호|부분|전체)$/.test(a)) return null;      // “제2장의 제목을 총칙으로” — ‘제목’은 짚는 말이지 바꿀 낱말이 아니다
   if(!quoted&&/^제\s*\d+\s*[항호]$/.test(a)&&/^제\s*\d+\s*[항호]$/.test(b)) return null;   // “제3항을 제2항으로”는 번호 당기기다 — 다른 조의 인용까지 바꾸지 않는다(raRenumApply)
@@ -2029,6 +2030,8 @@ function raRuleApply1(A, text){
     if(r&&r.same){ A.valNote=`「${A.title}」의 “${r.q.key}” 값은 이미 ${r.same}입니다. 다른 곳을 고치려면 조 번호를 함께 적어 다시 요청하세요.`; return {n:0, notes:[], delMiss:A.valNote, same:true}; }
     if(!/삭제/.test(t)) return r; }                                    // 수치 지시는 낱말 바꾸기로 넘기지 않는다(“일수”를 “20일”로 바꾸는 일이 없게)
   const rp=raRepReq(t);
+  const lostNo=rp&&_raArts?[...t.matchAll(new RegExp(RA_REQ_ART,'g'))].map(x=>x[2]?`${x[1]}의${x[2]}`:x[1]).filter(no=>{ const o=raOld(no); return !o||o.deleted; }):[];
+  if(rp&&lostNo.length&&!named.some(no=>!lostNo.includes(no))){ A.changes=A.changes.filter(c=>!(lostNo.includes(c.no)&&!raChanged(c))); const L=[...new Set(lostNo)].map(raLbl).join(', '); A.valNote=`${L}${raJosa(L,['은','는'])} 현행 「${A.title}」에 없거나 삭제된 조라 바꾸지 않았습니다. 내규 전체에서 바꾸려면 조 번호 없이 요청하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }   // 짚은 조가 없다고 내규 전체를 바꾸지 않는다
   if(rp&&named.length) return raRepNamed(A, rp, named);           // “제15조의 여비를 출장비로” — 적은 조만
   if(rp){ const add=raRuleEnsure(A,rp.a), r=raRepApply(A,rp);
     if(!r.n){ raRuleUndo(A,add); A.valNote=`「${A.title||_raArts&&_raArts.title||''}」에는 “${rp.a}”${raJosa(rp.a,['이','가'])} 따로 쓰인 곳이 없습니다. 여러 내규에 걸친 명칭이면 “더 보기 → 일괄 정비”로 모든 내규에서 찾으세요.`; return {n:0, notes:[], rep:rp, missing:true}; }

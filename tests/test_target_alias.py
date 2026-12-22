@@ -110,3 +110,12 @@ def test_instruction_without_any_topic_asks_for_the_regulation(monkeypatch):
     p = {"reasoning": []}
     RA._resolve_targets(p, "인사규정 제5조부터 제7조까지 삭제해줘")
     assert p["reg"]["title"] == "인사규정"
+
+
+def test_missing_name_prefers_the_closest_title(monkeypatch):
+    regs = _regs(("직원 복무관리지침", [("1", "복무", "복무한다.")]), ("복무관리규정", [("1", "근무", "근무한다.")]))
+    monkeypatch.setattr(RA, "all_regs", lambda: regs)
+    monkeypatch.setattr(RA, "similar_search", lambda *a, **k: {"semantic": False, "regs": [{"slug": regs[0]["slug"], "articles": [{"no": "1", "score": 1.0}]}]})
+    p = {"reasoning": []}
+    RA._resolve_targets(p, "복무규정을 개정하고 싶어")
+    assert p["reg"]["title"] == "복무관리규정" and p["reg_missing"] == "복무규정"
