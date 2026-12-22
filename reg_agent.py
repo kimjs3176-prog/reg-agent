@@ -1490,6 +1490,8 @@ def _syn(word: str) -> list:
 def _strip_josa(w: str) -> str:
     """끝 조사를 뗀다. 다만 “연차휴가”·“성과평가”처럼 끝 글자가 조사꼴인 낱말은 원문에 그 꼴로 나오면 그대로 둔다."""
     w2 = _JOSA_TAIL.sub("", w) if len(w) > 2 else w
+    if w2 != w and w in _onto_words():              # “경조휴가”의 ‘가’는 조사가 아니다
+        return w
     if w2 != w and re.fullmatch(r"[가-힣]+", w):
         corpus = _corpus_text()
         n_full, n_stem = corpus.count(w), corpus.count(w2)
@@ -1510,8 +1512,62 @@ def _tokens(q: str) -> list:
     return out[:14]
 
 
-def similar_search(query: str, exclude: str = "", limit: int = 8) -> dict:
+# 고칠 내규를 고를 때 대상을 가리키지 않는 말 — 고치는 동작(“확대·늘려줘”)과 값(“3년·12만원”)은 빼고, 어디에나 있는 말(“기간·한도”)은 가볍게 본다
+_TGT_ACT = re.compile(r"(?:확대|축소|인상|인하|연장|단축|조정|추가|삭제|신설|완화|강화|상향|하향|변경|수정|개정|개선|정비|반영)(?:해|하|시|되)?[가-힣]{0,4}"
+                      r"|(?:늘려|늘리|줄여|줄이|바꿔|바꾸|바꿀|올려|올리|내려|내리|낮춰|낮추|높여|높이|고쳐|고치|넣어|없애|빼줘|만들)[가-힣]{0,4}")
+_TGT_VAL = re.compile(r"\d[\d.,]*[가-힣%]{0,4}")
+_TGT_WEAK = {"업종", "항목", "내용", "조항", "기간", "기한", "일수", "횟수", "금액", "한도", "비율", "기준", "대상", "범위", "절차", "방법", "직원", "상한", "하한", "제한", "지급", "사용", "신청"}
+
+
+def _tgt_weight(t: str) -> float:
+    return 0.0 if _TGT_ACT.fullmatch(t) or _TGT_VAL.fullmatch(t) else 0.35 if t in _TGT_WEAK else 1.0
+
+
+def _tgt_text(txt: str) -> str:
+    """“기간제(근로자)”는 ‘기간’이 아니다 — “육아휴직 기간”이 「기간제근로자 관리세칙」을 끌어오지 않게."""
+    return txt.replace("기간제", "계약제")
+
+
+_ONTO_SYN: dict = {}
+
+
+def _onto_words() -> dict:
+    """용어 사전(ontology.json): 낱말 → 같은 뜻의 말."""
+    if not _ONTO_SYN:
+        _ONTO_SYN[""] = []
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ontology.json"), encoding="utf-8") as f:
+                for c in json.load(f)["concepts"]:
+                    ts = [c["label"]] + list(c.get("synonyms") or [])
+                    out = [t for t in ts if t not in (c.get("input_only") or [])]
+                    for t in ts:
+                        _ONTO_SYN.setdefault(t, [x for x in out if x != t and t not in x])
+        except Exception as e:                       # 사전이 없어도 낱말 검색은 한다
+            print(f"[reg-agent] 용어 사전 읽기 실패: {e}")
+    return _ONTO_SYN
+
+
+def _onto_syn(word: str) -> list:
+    """같은 뜻의 말 가운데 이 기관 내규에 나오는 것."""
+    corpus = _corpus_text()
+    return [t for t in _onto_words().get(word, []) if re.sub(r"\s+", "", t) in corpus]
+
+
+def similar_search(query: str, exclude: str = "", limit: int = 8, target: bool = False) -> dict:
+    """target: 고칠 내규를 고르는 검색(위 규칙을 쓴다)."""
     toks = _tokens(query)
+    if target and "기간제" in (query or ""):
+        target = False                              # 기간제 내규를 말한 요청이면 그대로 찾는다
+    if target:
+        toks = [t for t in toks if _tgt_weight(t)] or toks
+        corpus = _corpus_text()
+        toks = [x for t in toks for x in ([t[:2], t[2:]] if re.fullmatch(r"[가-힣]{4}", t) and t not in corpus and t not in _onto_words()
+                                          and t[:2] in corpus and t[2:] in corpus else [t])]     # 붙여 쓴 말(“징계시효” ↔ 징계사유의 시효)
+        for t in list(toks):                        # 규정 용어로도(용어 사전) — “경조휴가” → 특별휴가·청원휴가
+            if _tgt_weight(t) == 1.0:
+                toks += [s for s in _onto_syn(t) if s not in toks]
+    heavy = [t.lower() for t in toks if _tgt_weight(t) == 1.0] if target else []
+    whole = re.sub(r"[^가-힣]", "", "".join(toks)) if target else ""
     toks += [s for t in list(toks) for s in _syn(t) if s not in toks]     # “출장비” → 여비
     regs = all_regs()
     docs = []
@@ -1521,22 +1577,30 @@ def similar_search(query: str, exclude: str = "", limit: int = 8) -> dict:
         for a in r["articles"]:
             if a["deleted"] or reg_chunks.is_boilerplate(a["title"], a["body"]):
                 continue
-            docs.append((r, a, (a["title"] + " " + a["body"]).lower()))
+            txt = (a["title"] + " " + a["body"]).lower()
+            docs.append((r, a, _tgt_text(txt) if target else txt))
     n = max(1, len(docs))
     import math
     df = {t: sum(1 for d in docs if t.lower() in d[2]) for t in toks}
-    idf = {t: math.log(1 + n / (1 + df[t])) for t in toks}
+    idf = {t: math.log(1 + n / (1 + df[t])) * (_tgt_weight(t) or 1.0 if target else 1.0) for t in toks}
     scored = {}
+    top = max(idf.values(), default=0.0)
     for r, a, txt in docs:
+        if heavy and not any(t in txt or t in r["title"].lower() for t in heavy):
+            continue                                # “일수·한도”만 맞는 조문은 후보가 아니다
         s = 0.0
+        rt = _tgt_text(r["title"].lower()) if target else r["title"].lower()
         for t in toks:
             tl = t.lower()
             if tl in txt:
                 s += idf[t] * (1 + min(txt.count(tl), 4) * 0.25)
                 if tl in a["title"].lower():
                     s += idf[t] * 1.2
-            if tl in r["title"].lower():
+            if tl in rt:
                 s += idf[t] * 0.9
+        at = re.sub(r"[^가-힣]", "", re.sub(r"\(.*?\)", "", a["title"])) if target else ""
+        if len(at) >= 4 and at in whole:            # “육아휴직 기간” ↔ 제30조(휴직기간), “징계 시효” ↔ 제99조(징계시효)
+            s += top * 3
         if s > 0:
             scored[(r["slug"], a["no"])] = [s, r, a, "kw"]
     # 의미 검색 결합(키·색인이 있을 때)
@@ -5675,7 +5739,9 @@ def _resolve_targets(plan: dict, req: str):
     if not reg and plan.get("reg_hint") and not lost:
         reg = find_reg("", plan["reg_hint"])
     q = " ".join(x for x in [plan.get("intent") or req, req] if x)[:600]
-    sim = similar_search(q, "", 15)
+    if lost:                                        # 없는 이름은 주제로 — “여비규정” → 여비를 다룬 내규를 찾는다
+        q += " " + " ".join(re.sub(_REG_NAME_SUFFIX + r"$", "", n) for n in lost)
+    sim = similar_search(q, "", 15, target=True)
     if not reg and sim["regs"]:
         reg = find_reg(sim["regs"][0]["slug"])
         if lost:
@@ -5693,6 +5759,9 @@ def _resolve_targets(plan: dict, req: str):
         return
     plan["reg"] = {"slug": reg["slug"], "title": reg["title"], "category": reg["category"]}
     nos = [re.sub(r"\s+", "", x).replace("제", "").replace("조", "") for x in re.findall(_REQ_ART, req)]
+    if nos and plan.get("reg_missing"):             # 없는 내규의 조 번호를 다른 내규에 갖다 대지 않는다(여비규정 제9조 → 예산지침 제9조(예산의 이월))
+        plan["reasoning"].append(f"요청한 {', '.join(art_label(n) for n in nos)}는 「{plan['reg_missing']}」의 조 번호라 쓰지 않고 내용이 맞는 조문을 찾았습니다(확인 필요)")
+        nos = []
     asked = nos
     nos = [n for n in nos if any(a["no"] == n and not a["deleted"] for a in reg["articles"])]
     missing = [n for n in asked if n not in nos]
@@ -5703,7 +5772,7 @@ def _resolve_targets(plan: dict, req: str):
     if not nos:
         g = next((g for g in sim["regs"] if g["slug"] == reg["slug"]), None)
         if not g:
-            g = (similar_search(q + " " + reg["title"], "", 15)["regs"] or [{}])
+            g = (similar_search(q + " " + reg["title"], "", 15, target=True)["regs"] or [{}])
             g = next((x for x in g if x.get("slug") == reg["slug"]), None)
         if g:
             top = g["articles"][0]["score"] if g["articles"] else 0
