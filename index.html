@@ -6558,8 +6558,10 @@ function _isRegHeadLine(line, name){
 function _stripRegHead(s, name){
   const ls=String(s||'').split('\n');
   const revAt=ls.findIndex(l=>{ const t=l.trim(); return t && _isRegHeadLine(t,'') && /제정|개정|변경|폐지/.test(t); });
-  return ls.filter((l,i)=>{ const t=l.trim(); return t && !_isRegHeadLine(t,name) && !(revAt>0 && i<revAt && t.length<=80); })
+  const out=ls.filter((l,i)=>{ const t=l.trim(); return t && !_isRegHeadLine(t,name) && !(revAt>0 && i<revAt && t.length<=80); })
     .map(l=>l.trim()).join('\n');
+  // 제정·개정 날짜만 늘어놓은 표는 머리말이 아니다 — 규정 이름으로 찾았을 때 첫 조문 대신 날짜 표가 나오지 않게
+  return /[가-힣A-Za-z]/.test(out.replace(/<[^>]*>/g,' ').replace(/제\s*정|(?:전부|일부|전면|타규정|타법)?\s*개\s*정|변경|폐지|시행|규정|규칙|제\s*\d+\s*[호차]|연혁|년|월|일/g,' ')) ? out : '';
 }
 // 별표·별지·붙임(서식) 블록 머리 줄 → {kind:'별표'|'별지', no, rest, deleted}. 서버 reg_attach._parse_head 와 같은 규칙이라
 // 번호가 서버 목록과 같다('〔별지 제6호의2 서식〕' → 6의2, '[별지 제9호 서식2]' → 9서식2, '❲별지 제12호 서식❳', 긴 '〈…관련〉' 근거,
@@ -6600,6 +6602,8 @@ function _bodyArts(body, kwL, name){
   const has=s=>!kwL || s.toLowerCase().includes(kwL);
   const arts=[];
   const push=s=>{
+    const cut=s.replace(/(?:\n\s*제\s*\d+\s*[편장절관](?:의\s*\d+)?(?:\s[^\n.]{0,40})?)+\s*$/,'');   // 조문 끝에 붙은 다음 장·절 제목
+    if(cut!==s && cut.trim() && has(cut)) s=cut;
     // '제5조', '제5조의2', '제38의2조'(일부 규정 표기) 모두 인식
     const m=!_AMEND_LINE_RE.test(s) && s.match(/^제\s*(\d+)\s*(?:의\s*(\d+)\s*)?조(?:\s*의\s*(\d+))?\s*(?:\(([^)]*)\))?/);
     const sub=m&&(m[2]||m[3]);

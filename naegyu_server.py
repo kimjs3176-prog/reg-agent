@@ -6649,6 +6649,19 @@ def _ask_subgroup(title: str, q: str) -> float:
     return 0.7 if m and m.group(0) not in re.sub(r"\s+", "", q or "") else 1.0
 
 
+_ASK_DAYS_Q = re.compile(r"며칠|몇\s*일|일수|얼마나\s*쉬")
+_ASK_DAYS_A = re.compile(r"\d+\s*일(?:의|간|을|로|이내|\s)")
+
+
+def _ask_days_boost(q: str, art_title: str, text: str) -> float:
+    """일수를 묻는 질문이면 일수를 정한 조문을 위로 — 돈을 묻지 않았으면 수당·보상 조문은 뒤로('연차 며칠' → 연차수당보다 연차유급휴가)."""
+    if not _ASK_DAYS_Q.search(q or ""):
+        return 1.0
+    if re.search(r"수당|보상|급여", art_title or "") and not re.search(r"수당|보상|급여|돈|금액", q):
+        return 0.7
+    return 1.3 if _ASK_DAYS_A.search(text or "") else 1.0
+
+
 _ASK_OFF_ANCHOR = 0.3                              # 핵심어가 없는 조문의 점수 배수
 
 
@@ -6693,6 +6706,7 @@ def _ask_related(q: str, n: int = 8) -> list:
         if sc:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
             sc *= _ask_subgroup(title, q)
+            sc *= _ask_days_boost(q, at, text)
             if anchors and not any(a in text or a in head for a in anchors):
                 sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))

@@ -789,7 +789,8 @@ def register(app, A):
             out.append({"id": f"{x['reg']}#{lab}", "reg": x["reg"], "label": lab + (f"({x['art_title']})" if x["art_title"] else ""),
                         "text": body, "full": False, "revision": m.get("revision", ""),
                         "link": _link(f"{x['reg']} {lab}"), "src": x.get("src", ""),
-                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]) * off(x["reg"], x["art_title"], x["text"]) * A._ask_subgroup(x["reg"], q),
+                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]) * off(x["reg"], x["art_title"], x["text"]) * A._ask_subgroup(x["reg"], q)
+                        * A._ask_days_boost(q, x["art_title"], x["text"]),
                         "annex_refs": refs})
         for sc, r in _annex_hits(q, terms, idf, n=max(3, limit // 3)):   # limit 를 올리면 별표·별지도 더
             kd = r.get("kind", "별표")
