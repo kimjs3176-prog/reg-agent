@@ -109,3 +109,21 @@ test('내규명은 분류번호·띄어쓰기를 빼고 견준다',()=>{
   assert.equal(c.__k('복무 규정(3200)'),c.__k('복무규정')); assert.notEqual(c.__k('임원 복무규정(3400)'),c.__k('복무규정'));
   assert.equal(c.__p('복무규정시행세칙(3210)'),'복무규정(3200)');
 });
+test('조 제목을 통째로 말하면 그 조만 고친다',()=>{
+  const T=[['4','등록 신청','보완이 필요하면 공단은 10일 이내의 기간을 정하여 보완을 요청한다. <개정 2020. 1. 1.>'],['6','변경','변경 신청은 30일 이내에 하여야 한다.'],
+    ['7','폐업','폐업 신청은 30일 이내에 한다.'],['9','대부의 종류','매년 1회 실시하고 5일 이내에 3일간 연장한다.'],['12','이의신청','통보를 받은 날부터 30일 이내에 불복 사유를 적어 낸다.']];
+  const a=run('등록 예규에서 등록 신청 기준을 20일로',T); assert.match(a.b('4'),/공단은 20일 이내/); assert.ok(!/20일/.test(a.b('6')||'')&&!/20일/.test(a.b('7')||'')); assert.match(a.M.valNote,/제4조[^/]*10일/);
+  const b=run('대부의 종류 기준을 7일로',T); assert.equal(b.r.n,0); assert.match(b.M.valNote,/5일·3일 값이 있지만/);
+  const d=run("복무규정에서 이의신청 기준을 60일로",T); assert.match(d.b("12"),/날부터 60일 이내/); assert.match(d.M.valNote,/하나뿐인 30일을 60일로/);
+});
+test('폐지안: 문서는 폐지로 쓰고, 조문 폐지와 헷갈리지 않는다',()=>{
+  const c={console,setTimeout,clearTimeout,localStorage:{getItem:()=>null,setItem(){}},sessionStorage:{getItem:()=>null,setItem(){}},document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[]},window:{},escHtml:s=>String(s),argAttr:s=>String(s),getAiSettings:()=>({})};
+  vm.createContext(c); vm.runInContext(src+"\n;globalThis.__f={said:raRepealSaid,build:()=>raDocsBuild('amend'),names:()=>raDocList('amend').map(x=>x[1]),chk:B=>raSubmitCheck('amend',B),gate:()=>raWizGate('amend',2),rt:()=>raRoundTrip()}; globalThis.__set=(a,o,org)=>{_raArts=a;RA_ORG=org;Object.assign(RA.amend,o);};",c);
+  const f=c.__f; assert.ok(f.said('여비규정을 폐지해줘','여비규정(4200)')); assert.ok(f.said('이 규정 폐지','여비규정')); assert.ok(!f.said('여비규정 제5조 폐지','여비규정')); assert.ok(!f.said('임금피크제 폐지','여비규정'));
+  c.__set({articles:[{no:'1',title:'목적',body:'여비를 정한다.'},{no:'9',title:'부칙 적용',body:'따로 정한다.'}],appendix:[{id:'별표 1',head:'[별표 1]',body:'표'}]},
+    {title:'여비규정(4200)',slug:'여비규정',repeal:true,purpose:'「인사규정」으로 통합하려는 것임.',repealRefs:[{reg:'복무규정(3200)',count:2,arts:['12']}]},JSON.parse(fs.readFileSync(new URL('../../org_config.json',import.meta.url),'utf8')));
+  const B=f.build(); assert.match(B.law,/^여비규정 폐지\(안\)\n\n여비규정을 폐지한다\.\n\n부\s+칙\n/); assert.equal(B.cmp.length,1); assert.equal(B.cmp[0][3],'<폐 지>');
+  for(const k of ['request','agenda','report','reason']){ assert.match(B[k],/폐지/); assert.ok(!/일부개정|undefined/.test(B[k]),k); }
+  assert.match(B.agenda,/「복무규정」 제12조/); assert.ok(f.names().includes('폐지안')&&!f.names().some(x=>/개정/.test(x))); assert.equal(f.gate(),''); assert.equal(f.rt(),null);
+  assert.ok(!f.chk(B).some(x=>x.st==='err'));
+});

@@ -22,7 +22,7 @@
       regulation: RA.amend.title,
       amendment_text: raDocLaw(raDocCtx('amend')),
       comparison_table: rows,
-      verification: rt ? { ok: !!rt.ok, articles: rt.n, appendices: rt.nx, diffs: (rt.diffs || []).slice(0, 5), errors: (rt.errors || []).slice(0, 5) } : null,
+      verification: RA.amend.repeal ? { ok: true, repeal: true } : rt ? { ok: !!rt.ok, articles: rt.n, appendices: rt.nx, diffs: (rt.diffs || []).slice(0, 5), errors: (rt.errors || []).slice(0, 5) } : null,
     };
   }
 
@@ -67,7 +67,7 @@
       conclusion: G.done ? { title: oneLine(G.done.title), detail: oneLine(G.done.sub) } : null,
       steps: (G.steps || []).map(s => ({ step: s.t, status: s.st, detail: oneLine(s.d).slice(0, 400) })),
     };
-    const changed = mode === 'amend' && (raEffChanges().length + raEffAppx().length) > 0;
+    const changed = mode === 'amend' && (raEffChanges().length + raEffAppx().length > 0 || !!RA.amend.repeal);
     if (changed) Object.assign(out, amendResult());
     if (mode === 'enact' && RA.enact.draft) out.draft = { title: RA.enact.title, text: RA.enact.draft.text, addenda: RA.enact.draft.addenda || '' };
     if (mode === 'bulk' && RA.bulk.res) out.bulk = { old: RA.bulk.res.old, new: RA.bulk.res.new, regulations: RA.bulk.res.reg_count, places: RA.bulk.res.total,
@@ -184,11 +184,19 @@
       if (!ox) { errors.push(d.pasted ? `${x.id}: 원문으로 받은 규정은 별표·서식 개정을 아직 지원하지 않습니다(조문만).` : `${x.id}가 「${d.title}」에 없습니다.`); continue; }
       appx.push({ type: 'modify', id: ox.id, head: x.head != null ? String(x.head) : ox.head, body: mdBody(x.body, ox, errors) });
     }
-    if (errors.length && !changes.length && !appx.length) return { error: errors.join(' ') };
+    if (errors.length && !changes.length && !appx.length && !inp.repeal) return { error: errors.join(' ') };
     Object.assign(RA.amend, { src: d.pasted ? 'paste' : 'reg', pasted: !!d.pasted, pasteText: d.pasted ? src : '', pasteLoaded: d.pasted ? src : '',
       slug: d.slug, title: d.title, lawStyle: 'fine', fullRev: false, abbr: true, sel: {}, selx: {}, mv: {},
       changes, appx, addenda: String(inp.addenda || ''), purpose: String(inp.reason || ''), main: [], effective: String(inp.effective || ''), intent: String(inp.reason || ''),
-      alioRefs: refsIn(inp.references, 'amend') });
+      repeal: !!inp.repeal, repealRefs: [], alioRefs: refsIn(inp.references, 'amend') });
+    if (inp.repeal) {                                                    // 폐지: 폐지안·이유서·심의안건서 + 이 규정을 인용하는 다른 내규
+      const refs = await raRepealFind(), r = Object.assign({ warnings: errors }, amendResult(), { repeal: true, doc_ready: true });
+      if (!RA.amend.purpose) { RA.amend.purpose = `「${raPlainTitle(d.title)}」${raEul(raPlainTitle(d.title))} 폐지하려는 것임.`; r.warnings.push('폐지 이유(reason)를 주지 않아 이유서에 이유를 적지 못했습니다. 이유를 확인해 다시 부르세요.'); }
+      if (refs.length) r.citation_impact = { summary: `이 규정을 인용하는 다른 규정 ${refs.length}개 — 함께 정비해야 합니다`, other_regulations: refs.slice(0, 20).map(raRepealRefLine) };
+      if (refsOut('amend').length) r.references = refsOut('amend');
+      if (inp.docs) { await raResearch('amend'); r.doc = docPayload('amend'); }
+      return r;
+    }
     const out = Object.assign({ warnings: errors }, amendResult());
     // 화면의 “조문 점검”과 같은 입력(문서에 실리는 부칙 포함). 오류는 어느 조든 보여 주고, 주의·표기 제안은 고친 조만
     const full = raAmendFullText();
