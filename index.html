@@ -356,7 +356,7 @@ body.dark .cpat-b.reg{background:color-mix(in oklab,var(--color-ok) 16%,transpar
   border-radius:5px;padding:2px 7px;white-space:nowrap;}
 /* 2단 결과 레이아웃 (넓은 화면에서 주 결과 | 교차 결과) */
 .res-split{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;}
-.res-split:not(.two) #internalResults{order:-1;}   /* 1열: 교차 안내(없음·로딩)를 결과 위 한 줄로 */
+.res-split:not(.two):not(.references-only) #internalResults{order:-1;}   /* 1열: 교차 안내(없음·로딩)를 결과 위 한 줄로 */
 .res-split:not(.two) #internalResults:empty{display:none;}
 @media(min-width:1180px){
   .res-split.two{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);}
@@ -1012,7 +1012,7 @@ body.dark .ltype-int{color:var(--color-accent-ink);background:color-mix(in oklab
 .reg-rev{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 18px 10px;}
 .reg-rev-item{font-size:12px;color:var(--mu);}
 .reg-rev-item b{color:var(--tx);font-weight:600;}
-.reg-hist-toggle{cursor:pointer;color:var(--g);font-weight:600;user-select:none;}
+.reg-hist-toggle{border:0;background:none;padding:0;font-family:inherit;cursor:pointer;color:var(--g);font-weight:600;user-select:none;}
 .reg-hist-toggle:hover{text-decoration:underline;}
 .reg-hist-list{flex-basis:100%;display:none;gap:5px;flex-wrap:wrap;margin-top:2px;}
 .reg-hist-chip{font-size:11px;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:999px;padding:2px 9px;}
@@ -2054,6 +2054,9 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
   /* 찾기 칸은 남는 자리만(기준 0) — 기준 110px 이면 360·375 폭에서 ✕ 가 셋째 줄로 밀렸다 */
   .ws-pane-filter{flex:1 1 0;order:2;min-width:56px;width:auto;max-width:none;}
   .ws-pane-head .ws-icon{order:3;}
+  /* 닫기는 제목 줄 오른쪽 끝에 — 둘째 줄에 두면 도구가 많은 내규 창에서 혼자 셋째 줄로 밀린다 */
+  .ws-pane .ws-pane-head .ws-pane-title.ws-pane-title{flex:1 1 calc(100% - 108px);max-width:none;}
+  .ws-pane.ws-pane .ws-pane-head .ws-icon[aria-label="닫기"]{order:1;}
 }
 @media(max-width:380px){
   .ws-pane-head{column-gap:4px;padding:8px 10px;}
@@ -2753,7 +2756,6 @@ body:not(.is-searching) #savedRow.no-saved{display:none!important;}
 .reference-links{display:flex;flex-wrap:wrap;gap:8px;}
 :root body .reference-links .int-law-chip{border:0;border-radius:0;background:transparent;box-shadow:none;padding:4px 0;text-align:left;line-height:1.6;}
 :root body .res-split.references-only:not(.two){display:flex;flex-direction:column;}
-.res-split.references-only:not(.two) #internalResults{order:-1;}
 /* 세로 쌓기에서 align-items:start 가 남아 참조 문서 칸이 글자 폭으로 줄던 것 — 결과 폭을 다 쓰게 */
 .res-split.references-only:not(.two)>*{align-self:stretch;}
 :root body .res-boot{min-height:180px;}
@@ -3264,6 +3266,41 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
 @media (max-width:640px){
   :root body .rulefmt :is(.rf-art-body,.rf-p,.rf-hang,.rf-num,.rf-ho,.rf-bul,.rf-dash){font-size:15.5px;line-height:1.8;}
   :root body .rulefmt .rf-art{margin-top:22px;}
+}
+
+/* ── 화면 정리: 작업 영역 먼저 · 터치 영역 · 조회 화면과 같은 모양 ── */
+body.mode-agent.ra-sub #hero{display:none;}
+body.mode-agent.ra-sub #agentView{padding-top:28px;}
+@media (min-width:1180px){
+  body[data-app="internal"].is-searching:not(.mode-agent):not(.ws-open) .main-content:has(#results>.empty):not(:has(.rr-sec:not([hidden]))){grid-template-columns:0 minmax(0,1fr);column-gap:0;}
+}
+:root body .agent-shell :is(.ra-in,.ra-ta,.ra-ag-box){border-color:var(--color-border-strong);}
+:root body .agent-shell :is(.ra-in,.ra-ta):hover{border-color:var(--color-faint);}
+:root body .agent-shell .ra-ag-box{border-radius:14px;padding:6px;}
+:root body .agent-shell .ra-wiz-n{border-radius:50%;}
+:root body .agent-shell :is(.ra-chip.btn,.ra-pill):not(.on):not(.ra-help-btn){border-color:var(--color-border-strong);}
+@media (max-width:640px){
+  body.mode-agent #agentView{padding-top:0;}
+  body.mode-agent.ra-sub #agentView{padding-top:16px;}
+  :root body.mode-agent .search-intro.hero{padding:20px 0 16px;}
+  :root body.mode-agent .hero h1{font-size:26px;margin-bottom:0;}
+  :root body.mode-agent .hero :is(.search-eyebrow,#heroSub){display:none;}
+  /* 다음 할 일 막대: 한 줄(지금 위치 · 단추). 잠겨 있을 때만 위치 대신 이유를 보인다 */
+  body.mode-agent .agent-main{padding-bottom:96px;}
+  :root body .agent-main .ra-next{grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:8px 8px 8px 14px;}
+  :root body .agent-main .ra-next-dots,:root body .agent-main .ra-next:not(.lock):not(.busy) .ra-next-hint{display:none;}
+  :root body .agent-main .ra-next:is(.lock,.busy) .ra-next-where{display:none;}
+  :root body .agent-main .ra-next-crumb{overflow:hidden;}
+  :root body .agent-main .ra-next-crumb b{overflow:hidden;text-overflow:ellipsis;}
+  :root body .agent-main .ra-next-acts{flex-wrap:nowrap;}
+  :root body .agent-main .ra-next-acts .svc-btn.yes{flex:0 0 auto;}
+}
+/* 손가락으로 누르는 화면: 보이는 크기는 두고 누르는 영역만 44px 안팎으로 넓힌다 */
+@media (max-width:640px),(pointer:coarse){
+  :where(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x){position:relative;}
+  :is(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x)::after{
+    content:"";position:absolute;left:50%;top:50%;width:100%;height:44px;min-width:36px;transform:translate(-50%,-50%);}
+  .rf-art-tools>button{min-width:36px;}
 }
 </style>
 </head>
@@ -4807,12 +4844,25 @@ function _artTitleHit(a, T){
   const t=String(a['조문제목']||'').replace(/\s+/g,'').toLowerCase();
   if(!t) return 0;
   const Tn=T.map(x=>String(x).replace(/\s+/g,'').toLowerCase()).filter(Boolean);
-  if(Tn.some(x=>t.includes(x))) return 2;
+  if(Tn.some(x=>t.includes(x)||_gapHit(t,x))) return 2;
   return (t.length>=2 && Tn.some(x=>x.includes(t))) ? 1 : 0;
+}
+// 붙여 쓴 검색어 사이에 다른 낱말이 끼어든 제목인가('연차휴가' → '연차유급휴가'). 앞뒤 두 글자 이상씩, 사이는 네 글자까지
+function _gapHit(t, x){
+  if(!/^[가-힣]{4,10}$/.test(x)) return false;
+  for(let i=2;i<=x.length-2;i++) if(new RegExp(x.slice(0,i)+'[가-힣]{1,4}'+x.slice(i)).test(t)) return true;
+  return false;
 }
 // 검색어가 든 조문(문서 순서)에서 제목이 맞는 조문을 앞으로 — 8개로 자르고 total 에 전체 수
 function _artsForKw(content, kw, name){
-  const all=extractRuleArticles(content, kw, Infinity, name);
+  let all=extractRuleArticles(content, kw, Infinity, name);
+  // 본문에 검색어가 그대로 없어도 제목이 그 말인 조문은 넣는다(제10조 연차유급휴가 ← '연차휴가')
+  const x=String(kw||'').replace(/\s+/g,'');
+  if(!all.byLine && /^[가-힣]{4,10}$/.test(x)){
+    const key=a=>String(a['조문번호'])+'|'+String(a['조문제목']||''), have=new Set(all.map(key));
+    const more=extractRuleArticles(content,'',Infinity,name).filter(a=>!_artExtra(a) && _gapHit(String(a['조문제목']||'').replace(/\s+/g,''),x) && !have.has(key(a)));
+    if(more.length){ const real=all.filter(a=>!_artExtra(a)), ext=all.filter(_artExtra); all=more.concat(real,ext); }
+  }
   const T=[String(kw||'').toLowerCase()];
   return _artsPack(all.map((a,i)=>({a,i,h:_artTitleHit(a,T)})).sort((x,y)=>(y.h-x.h)||(x.i-y.i)).map(x=>x.a), all.byLine);
 }
@@ -4963,8 +5013,23 @@ function _extractRevInfo(item, arts){
   const uniq=[...new Set(ymd)].sort();
   return {시행일:(시행일||'').replace(/-/g,'.'), latest: uniq.length?uniq[uniq.length-1]:'', history:uniq};
 }
+// 원문 머리(첫 조문 앞)에 적힌 제·개정 줄 → [{kind,date}] — 전문 화면의 ‘제·개정 이력 N건’과 같은 줄을 센다
+function _headRevs(content){
+  const t=String(content||''), at=t.search(/^\s*제\s*\d+\s*조/m), out=[];
+  if(at<=0) return out;
+  for(const ln of t.slice(0,at).split('\n')){
+    const s=ln.replace(/\s+/g,' ').trim(); if(!s) continue;
+    const many=_revHistRows(s);
+    if(many && many.length>1){ many.forEach(r=>out.push({kind:r.kind==='미표기'?'':r.kind,date:r.date})); continue; }
+    const m=s.match(_REVH_RE); if(m) out.push({kind:m[1].replace(/\s+/g,''),date:m[2]+'.'+(+m[3])+'.'+(+m[4])+'.'});
+  }
+  return out;
+}
+function _revHistToggle(b){ const l=b.nextElementSibling, on=l.style.display!=='flex'; l.style.display=on?'flex':'none'; b.setAttribute('aria-expanded',on); }
 function _buildRevMeta(item, arts, i){
   const rv=_extractRevInfo(item, arts);
+  const heads=_headRevs(_intDocCache[(item&&(item.name||item['법령명한글']))||'']);
+  if(heads.length>=2) rv.history=heads.map(r=>[r.kind,r.date].filter(Boolean).join(' '));
   if(!rv.latest && !rv.시행일 && !rv.history.length) return '';
   const bits=[];
   if(rv.시행일) bits.push(`<span class="reg-rev-item">시행 <b>${escHtml(rv.시행일)}</b></span>`);
@@ -4976,11 +5041,11 @@ function _buildRevMeta(item, arts, i){
     const list=detail.slice().reverse().map(h=>
       `<span class="reg-hist-chip">${escHtml(h.rev)}${h.date?` <span class="reg-hist-date">· ${escHtml(h.date)} 개정</span>`:''}</span>`
     ).join('');
-    histBtn=`<span class="reg-rev-item reg-hist-toggle" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='flex'?'none':'flex'">이전 개정본 ${detail.length}건 ▾</span>
+    histBtn=`<button type="button" class="reg-rev-item reg-hist-toggle" aria-expanded="false" onclick="_revHistToggle(this)">이전 개정본 ${detail.length}건 ▾</button>
       <span class="reg-hist-list" style="display:none;">${list}</span>`;
   } else if(rv.history.length){
     const list=rv.history.slice().reverse().map(dt=>`<span class="reg-hist-chip">${escHtml(dt)}</span>`).join('');
-    histBtn=`<span class="reg-rev-item reg-hist-toggle" onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='flex'?'none':'flex'">개정이력 ${rv.history.length}건 ▾</span>
+    histBtn=`<button type="button" class="reg-rev-item reg-hist-toggle" aria-expanded="false" onclick="_revHistToggle(this)">개정이력 ${rv.history.length}건 ▾</button>
       <span class="reg-hist-list" style="display:none;">${list}</span>`;
   }
   return `<div class="reg-rev">${bits.join('')}${histBtn}</div>`;
@@ -5831,6 +5896,9 @@ function formatRuleText(raw){
   // 1) 한 글자씩 띄어쓴 줄 압축: "관 할 구 역" → "관할구역", "구 분" → "구분"
   lines=lines.map(l=>{
     const t=l.trim();
+    // 장·절 제목은 번호와 이름을 띄운다: "제 1 장 총 칙" → "제1장 총칙"
+    const ch=t.match(/^제\s*(\d+)\s*([편장절관])(\s*의\s*\d+)?\s+(\S.{0,40})$/);
+    if(ch){ const w=ch[4].split(/\s+/); return `제${ch[1]}${ch[2]}${(ch[3]||'').replace(/\s+/g,'')} `+(w.length>1&&w.every(x=>[...x].length===1)?w.join(''):ch[4]); }
     const toks=t.split(/\s+/);
     if(toks.length>=2 && toks.length<=8 && /[가-힣]/.test(t)
        && toks.every(x=>[...x].length===1 && /[가-힣0-9]/.test(x))){
@@ -7192,7 +7260,7 @@ function renderInternalResults(d, q){
   // 용어 사전: 검색어의 대표어·같은 말·상위·하위·관련 개념 바로가기
   if(d.concept){
     const res=document.getElementById('results');
-    if(res) res.insertAdjacentHTML('afterbegin', _ontoBarHtml(d.concept));
+    if(res) res.insertAdjacentHTML('beforeend', _ontoBarHtml(d.concept));   // 결과를 먼저 보이게 뒤에 둔다
   }
   // 교차: 관련 법령 chips
   renderRelatedLaws(raw + ' ' + JSON.stringify(d.structured||''), q);
@@ -8496,6 +8564,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261222b', d:'2026-12-22', t:'화면을 정리했습니다. 휴대폰 에이전트의 작업 영역이 넓어지고, 검색 결과가 더 위에서 시작하며, ‘연차휴가’로 ‘연차유급휴가’ 조문도 찾습니다'},
   {id:'u20261222a', d:'2026-12-22', t:'첫 화면 ‘최근 개정된 내규’에 더보기를 추가했습니다. 개정된 내규만 달별로 모아 보고 기간(6개월·1년·3년·전체)을 바꿀 수 있습니다'},
   {id:'u20261216b', d:'2026-12-16', t:'올린 파일 형식의 호환성(높음·보통·낮음)을 알려 줍니다. 스캔 PDF·구버전 HWP처럼 읽기 어려운 형식은 이유와 조치 방법을 업로드 결과와 내규 목록에서 안내합니다'},
   {id:'u20261216a', d:'2026-12-16', t:'내규 에이전트 › 인용 관계: 법령과 내규를 잇는 관계망 그림을 추가했습니다. 법령을 고르면 그 법령을 인용·준용하는 내규가, 내규를 고르면 기대는 법령이 보입니다'},
@@ -13269,6 +13338,10 @@ window.raHostNav=function(N){
 //  · 기능을 바꿔 들어올 때(_raEntering)는 옮기지 않고 그쪽 첫 화면으로 맞춘다
 function _hostOpenRegAgent(orig){
   const f=function(tab){
+    try{ return go(tab); }
+    finally{ if(typeof RA!=='undefined' && RA) document.body.classList.toggle('ra-sub', !['agent','advise'].includes(RA.tab)); }   // 첫 화면이 아니면 큰 문구를 접는다
+  };
+  const go=function(tab){
     if(typeof RA!=='undefined' && RA && typeof RA_ORG!=='undefined' && RA_ORG){
       if(tab) RA.tab=tab;
       if(!_raLookup && (_RA_LOOKUP.includes(RA.tab) || RA.tab==='regs')){

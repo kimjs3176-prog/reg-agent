@@ -120,7 +120,7 @@ const ART_CONSTS = ["_ADDENDA_RE", "_AMEND_LINE_RE"].map(n => {
 });
 const ART_FNS = ["_wantsAddenda", "_cutAddenda", "_isRevNoteOnly", "_dedupeArts", "_artSegs", "_isRegHeadLine", "_stripRegHead",
   "_apxHead", "_apxStart", "_bodyArts", "_addendaArts", "_apxName", "_attLabel", "_apxArts", "extractRuleArticles",
-  "_artTitleHit", "_artExtra", "_artsPack", "_artsByTerms", "_artsLead", "_artsForKw"];
+  "_artTitleHit", "_gapHit", "_artExtra", "_artsPack", "_artsByTerms", "_artsLead", "_artsForKw"];
 
 console.log("6) 검색 카드 매칭 조문");
 {

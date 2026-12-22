@@ -6546,7 +6546,7 @@ def glossary() -> dict:
                 txt = _def_text(body, m)
                 put(t, dict(base, kind="def", text=txt, key=_def_key(txt.split("\n")[0])))
             for m in _ABBR_DEF.finditer(body):
-                fm = re.search(r"([^\s,.(（「」]{2,20}(?:\s[^\s,.(（「」]{1,12}){0,3})\s*$", body[max(0, m.start() - 60):m.start()])
+                fm = re.search(r"([^\s,.()（）「」]{2,20}(?:\s[^\s,.()（）「」]{1,12}){0,3})\s*$", body[max(0, m.start() - 60):m.start()])
                 full = re.sub(r"^(?:및|또는|그|이|각|등|의)\s+", "", fm.group(1)).strip() if fm else ""
                 put(m.group(1), dict(base, kind="abbr", text=f"{full}(약칭)" if full else "약칭", key="", full=full))
                 if full and full != m.group(1):

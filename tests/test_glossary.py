@@ -49,3 +49,13 @@ def test_ontology_export(client):
     assert r.status_code == 200 and d["@type"] == "skos:ConceptScheme"
     c = next(x for x in d["skos:hasTopConcept"] if x["skos:prefLabel"]["@value"] == "임직원")
     assert len(c["skos:definition"]) == 5 and "skos:note" in c
+
+
+def test_abbr_full_name_skips_broken_parenthesis(monkeypatch):
+    """괄호 약칭이 잇따르면('…(이하 “갑”이라 한다)의 상근임원 및 직원(이하 “을”이라 한다)') 앞 괄호 꼬리를 정식 명칭에 넣지 않는다."""
+    body = "제1조(목적) 이 규정은 진흥원(이하 “갑원”이라 한다)의 상근임원 및 직원(이하 “을직원”이라 한다)에게 적용한다."
+    reg = {"title": "시험규정", "slug": "시험규정", "articles": [{"no": "1", "title": "목적", "body": body, "deleted": False}]}
+    monkeypatch.setattr(ra, "all_regs", lambda: [reg])
+    monkeypatch.setattr(ra, "_GLOSS", {"key": None, "v": None})
+    full = ra.glossary()["terms"]["을직원"]["full"]
+    assert all(")" not in x and "한다" not in x for x in full)
