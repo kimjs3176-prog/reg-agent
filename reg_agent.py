@@ -6519,6 +6519,20 @@ def _user_syn(extra) -> dict:
     return out
 
 
+_FULL_CUT = re.compile(r"(?:따라|따른|위하여|위해|의거하여|의하여|대하여|밖에|이란|^장을|(?<=[가-힣]{2})(?:은|는|을|를|에|에게|에서|으로|에는))\s+")
+_FULL_DESC = re.compile(r"(?:[하되]는|한|된|당한|받은|받아|있는|없는|않는|(?<![위의대거])하여)\s|(?:^|\s)(?:자|등|사항|방법|경우|것|바|때)$|다$|^같은\s|[<＜]|^\S?$")
+
+
+def _abbr_full(s: str) -> str:
+    """“제7조에 의거하여 정보통신산업진흥원(이하 “산업진흥원”…)” → 정보통신산업진흥원. ‘…하는 자’ 같은 설명 구절은 정식 명칭이 아니므로 빈 값."""
+    s = re.sub(r"^[①-⑳\s“”\"'‘’]+", "", s or "")
+    if _FULL_DESC.search(s):                    # 자르기 전에 본다 — “상담업무를 담당하는 직원”이 ‘직원’이 되지 않게
+        return ""
+    s = re.sub(r"^제\s*\d+\s*조(?:\s*(?:의\s*\d+|제\s*\d+\s*[항호]))*\s*(?:의|및)\s+", "", _FULL_CUT.split(s)[-1])
+    s = re.sub(r"^(?:(?:및|또는|그|이|각|의|등[의과을에]?|내의|호의)\s+)+", "", s).strip()
+    return "" if _FULL_DESC.search(s) else s
+
+
 def glossary() -> dict:
     """{terms: {용어: {term, defs:[{reg, slug, no, title, kind, text, key}], full:[정식 명칭], conflict, groups}}}"""
     regs = all_regs()
@@ -6550,7 +6564,9 @@ def glossary() -> dict:
             for m in _ABBR_DEF.finditer(body):
                 fm = re.search(r"([^\s,.()（）「」]{2,20}(?:\s[^\s,.()（）「」]{1,12}){0,3})\s*$", body[max(0, m.start() - 60):m.start()])
                 full = re.sub(r"^(?:및|또는|그|이|각|등|의)\s+", "", fm.group(1)).strip() if fm else ""
-                put(m.group(1), dict(base, kind="abbr", text=f"{full}(약칭)" if full else "약칭", key="", full=full))
+                nm = _abbr_full(full)
+                put(m.group(1), dict(base, kind="abbr", text=f"{nm or full}(약칭)" if full else "약칭", key="", full=nm or full))
+                full = nm
                 if full and full != m.group(1):
                     e = terms.get(re.sub(r"\s+", " ", m.group(1)).strip())      # “○○사” 같은 자리표시는 put 이 담지 않는다
                     if e is not None and full not in e["full"]:

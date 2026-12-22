@@ -1515,3 +1515,8 @@ body.dark .ra-scope{--ln-k0:#338ced;--ln-k1:#e76624;--ln-k2:#00a888;}
 .ra-scope .ra-cp-fix{color:var(--color-ink);}
 .ra-scope .ra-cp-n{margin-top:var(--space-2xs);font-size:12.5px;line-height:1.9;}
 .ra-scope .ra-cp-l .ra-det{padding:var(--space-2xs) 0 0;border-top:none;}
+/* 칸 수가 홀수면 마지막 칸을 넓혀 회색 빈칸이 남지 않게 */
+@media (max-width:640px){.ra-scope .ra-kpis:not(.ra-pk):not(:has(>.hero))>.ra-kpi:last-child:nth-child(odd){grid-column:span 2;}
+.ra-scope .ra-kpis.ra-pk{background:var(--color-sheet);}}
+/* 손가락으로 누르는 화면: 글자 링크의 누르는 높이를 28px 안팎으로(줄 높이는 그대로) */
+@media (max-width:640px),(pointer:coarse){.ra-scope .ra-link{display:inline-block;padding-block:6px;margin-block:-6px;}}
