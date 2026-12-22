@@ -1332,7 +1332,7 @@ body.dark .ra-scope.svc-btn:not([disabled]):hover{box-shadow:inset 0 0 0 999px o
 .ra-scope .ra-flow li.ra-flow-h{font-weight:600;color:var(--color-ink-2);}
 .ra-scope .ra-flow li.ra-flow-h::after{content:':';margin-left:1px;}
 .ra-scope .ra-flow li.ra-flow-h+li::before{display:none;}
-.ra-scope .ra-help-btn{border-color:var(--color-accent);color:var(--color-accent);}
+.ra-scope .ra-help-btn{border-color:var(--color-accent);color:var(--color-accent-2);}
 .ra-scope .ra-intro{border-color:var(--color-accent);background:var(--color-accent-wash);}
 .ra-scope .ra-intro-top{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-sm);margin-bottom:var(--space-md);}
 .ra-scope .ra-intro-top h2{font-size:var(--text-title);margin:0;}

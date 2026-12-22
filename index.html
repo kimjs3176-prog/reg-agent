@@ -380,11 +380,10 @@ body.dark .cpat-b.reg{background:color-mix(in oklab,var(--color-ok) 16%,transpar
 /* 조문 클릭 미리보기 */
 .reg-art.art-click{cursor:pointer;border-radius:var(--radius-ctl);transition:background .12s,box-shadow .12s;}
 .reg-art.art-click:hover{background:var(--gl);}
-.reg-art.art-click:focus-visible{outline:2px solid var(--g);outline-offset:1px;}
 .reg-art.art-click.on{background:var(--gl);}
-.art-go{margin-left:auto;font-size:11px;color:var(--mu);opacity:0;transition:opacity .12s;white-space:nowrap;}
-.reg-art.art-click:hover .art-go{opacity:1;}
-@media(max-width:820px){.art-go{display:none;}}
+.art-go{margin-left:auto;padding:0;border:0;background:none;font:inherit;font-size:11px;color:var(--mu);opacity:0;transition:opacity .12s;white-space:nowrap;cursor:pointer;}
+.reg-art.art-click:hover .art-go,.art-go:focus-visible{opacity:1;}
+@media(max-width:820px){.art-go:not(:focus-visible){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}}
 /* 교차 패널 안의 규정 카드 */
 .cross-cards{margin-top:8px;}
 .cross-cards .reg-card{box-shadow:none;background:var(--bg);}
@@ -2080,7 +2079,6 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
   .reg-arts{padding:2px 12px 14px;}
   .reg-art{padding:9px 11px 11px;}
   .reg-art-b{font-size:15px;line-height:1.75;}
-  .art-go{display:none;}
 }
 /* 이용 통계 */
 .st-foot{display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0 8px;font-size:12px;color:var(--mu);}
@@ -3591,7 +3589,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
       <span class="gnav-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9l3 3v14H6z"/><path d="M9.5 10h5M9.5 13.5h5M9.5 17h3"/></svg></span>
       <span class="gnav-word">내규똑똑</span>
     </a>
-    <button type="button" class="org-pick" id="orgBtn" onclick="openOrgPicker()" title="기관 바꾸기 — ALIO 에 공시한 기관 내규로 봅니다" aria-label="기관 바꾸기(지금: {{ORG_SHORT}})" aria-haspopup="dialog"><span class="gnav-org" id="orgBtnName">{{ORG_BRAND}}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="org-pick" id="orgBtn" onclick="openOrgPicker()" title="기관 바꾸기 — ALIO 에 공시한 기관 내규로 봅니다" aria-label="{{ORG_BRAND}} — 기관 바꾸기" aria-haspopup="dialog"><span class="gnav-org" id="orgBtnName">{{ORG_BRAND}}</span><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="기능 선택">
       <span class="ms-thumb" aria-hidden="true"></span>
       <button type="button" class="ms-tab on" id="msInternal" role="tab" aria-selected="true" aria-controls="mainArea" data-mode="internal" onclick="setAppMode('internal',{push:true})">내규 조회</button>
@@ -3600,9 +3598,9 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
     </div>
     <div class="gnav-util">
       <button type="button" class="gnav-btn upd-badge" id="updBadge" onclick="openUpdates()" title="주요 업데이트 내역" aria-label="주요 업데이트 내역 보기" aria-haspopup="dialog"><span data-icon="bell"></span><b class="upd-n" id="updBadgeN" hidden></b></button>
-      <button class="gnav-btn tree-toggle list-badge" id="listBadge" onclick="openInternalTree()" title="내규 전체 목록 — 단계별·체계도" aria-label="내규 목록 열기" aria-haspopup="dialog"><span data-icon="tree"></span><span class="gnav-bl">목록</span><b class="lb-n" id="listBadgeN" hidden></b></button>
+      <button class="gnav-btn tree-toggle list-badge" id="listBadge" onclick="openInternalTree()" title="내규 전체 목록 — 단계별·체계도" aria-label="목록 — 내규 전체 보기" aria-haspopup="dialog"><span data-icon="tree"></span><span class="gnav-bl">목록</span><b class="lb-n" id="listBadgeN" hidden></b></button>
       <span class="tb-tools"><button class="gnav-btn tb-tool" id="tbFav" onclick="toggleFavTab()" title="즐겨찾기" aria-label="즐겨찾기"><span class="tb-ic" data-icon="fav"></span><span class="gnav-bl tb-tl">즐겨찾기</span><span id="tbFavCount" class="tb-cnt"></span></button></span>
-      <button type="button" class="gnav-btn mcp-btn" id="mcpBtn" onclick="openMcpGuide()" title="MCP 사용 안내 — Claude·ChatGPT에 내규똑똑 연결하기" aria-label="MCP 사용 안내" aria-haspopup="dialog"><span data-icon="link"></span><span class="gnav-bl">MCP 안내</span></button>
+      <button type="button" class="gnav-btn mcp-btn" id="mcpBtn" onclick="openMcpGuide()" title="MCP 사용 안내 — Claude·ChatGPT에 내규똑똑 연결하기" aria-label="MCP 안내 — 연결 방법 보기" aria-haspopup="dialog"><span data-icon="link"></span><span class="gnav-bl">MCP 안내</span></button>
       <details class="gnav-more" id="gnavMore">
         <summary class="gnav-btn" title="도구" aria-label="도구"><span data-icon="apps"></span><span class="gnav-bl">도구</span></summary>
         <div class="gnav-pop tb-sub" id="tbSub" role="menu" aria-label="도구">
@@ -3796,7 +3794,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
   </div>
 
   <!-- 검색 상태 메시지 -->
-  <h2 class="sr-only" id="resultsH">검색 결과</h2>
+  <h1 class="sr-only" id="resultsH">검색 결과</h1>
   <!-- 결과 머리 한 줄: 왼쪽 검색 요약 · 오른쪽 정렬·CSV(좁으면 아래로 접힘) -->
   <div class="res-head" id="resHead">
   <div id="status" role="status" aria-live="polite" style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mu);margin-bottom:8px;min-height:20px;"></div>
@@ -4925,11 +4923,10 @@ function buildRegCards(items, kw, kind){
               : a._form ? (fm ? `${a._form.label}에 나오는 곳입니다. 누르면 그 ${fm.kind==='별지'?'서식':'별표'}를 바로 봅니다` : '별표·서식에 나오는 곳입니다. 누르면 전문에서 봅니다')
               : '클릭하면 전문에서 이 조문을 바로 봅니다';
       const go=fm ? (fm.kind==='별지'?'서식 보기 →':'별표 보기 →') : '전문에서 보기 →';
-      return `<div class="reg-art art-click" role="button" tabindex="0"
+      return `<div class="reg-art art-click"
               title="${escHtml(tip)}"
-              onclick="if(event.target.closest('.art-xref,.law-ref'))return;${act}"
-              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${act};}">
-        <div class="reg-art-h">${tag?`<span class="art-no art-no-tag">${escHtml(tag)}</span>`:(no?`<span class="art-no">${escHtml(no)}</span>`:'')}<span class="reg-art-t">${highlightKwsSafe(escHtml(title||no||'조문'),_kwList(kw))}</span>${a._sem?'<span class="art-sem-badge" title="키워드가 달라도 의미가 비슷한 조문">의미</span>':''}${a._match?`<span class="art-sem-badge art-match-badge" title="검색한 문장과 이 조문의 일치도(띄어쓰기·문장부호 무시)">${a._match==='exact'?'문장 일치':'유사 '+escHtml(a._match)}</span>`:''}<span class="art-go">${go}</span></div>
+              onclick="if(event.target.closest('.art-xref,.law-ref'))return;${act}">
+        <div class="reg-art-h">${tag?`<span class="art-no art-no-tag">${escHtml(tag)}</span>`:(no?`<span class="art-no">${escHtml(no)}</span>`:'')}<span class="reg-art-t">${highlightKwsSafe(escHtml(title||no||'조문'),_kwList(kw))}</span>${a._sem?'<span class="art-sem-badge" title="키워드가 달라도 의미가 비슷한 조문">의미</span>':''}${a._match?`<span class="art-sem-badge art-match-badge" title="검색한 문장과 이 조문의 일치도(띄어쓰기·문장부호 무시)">${a._match==='exact'?'문장 일치':'유사 '+escHtml(a._match)}</span>`:''}<button type="button" class="art-go" aria-label="${escHtml((tag||no||title||'조문'))} ${escHtml(go)}">${go}</button></div>
         ${content?`<div class="reg-art-b">${artBodyFrom(a,content,{lawName:name,abbrevMap,kws:_kwList(kw),stripHead:tag?!!a._addNo:!!(no||title)})}</div>`:''}
       </div>`;
     }).join('') : `<div class="reg-none">키워드 매칭 미리보기가 없습니다. 전문에서 확인하세요.</div>`;
@@ -6418,7 +6415,7 @@ async function loadInternalTree(force){
 }
 let _internalSource='';
 function _listBadgeCount(n){ const b=document.getElementById('listBadgeN'); if(!b||!n) return; b.textContent=n; b.hidden=false;
-  const lb=document.getElementById('listBadge'); if(lb) lb.setAttribute('aria-label',`내규 목록 열기 — 전체 ${n}건`); }
+  const lb=document.getElementById('listBadge'); if(lb) lb.setAttribute('aria-label',`목록 — 내규 전체 ${n}건 보기`); }
 setTimeout(()=>{ _intListGet().then(d=>_listBadgeCount(((d&&d.items)||(d&&d.names)||[]).length)).catch(()=>{}); }, 300);
 function renderInternalTree(items){
   const body=document.getElementById('internalTreeBody');
@@ -8610,6 +8607,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223i', d:'2026-12-23', t:'검색 결과의 조문을 키보드와 화면 낭독기로도 열 수 있습니다. 조문 안의 인용 링크도 따로 고를 수 있습니다'},
   {id:'u20261223h', d:'2026-12-23', t:'에이전트가 더 많은 지시를 바로 고칩니다. 항 신설, 단서 추가·삭제, 조 제목 변경, “100분의 5를 100분의 3으로” 같은 분수, 한 문장에 여러 지시를 처리하고, 못 한 부분은 따로 알려 줍니다'},
   {id:'u20261223g', d:'2026-12-23', t:'제목에 “통제 조직”처럼 ‘제 조’가 들어간 조문이 목록에서 빠지던 문제를 고치고, 건강검진의 잘못된 지적(다른 규정 조문을 자기 조문으로 본 것, 표의 등급별 수치 등)을 크게 줄였습니다'},
   {id:'u20261223f', d:'2026-12-23', t:'에이전트가 별표의 금액·비율도 한 문장으로 고칩니다. 예) “여비규정 별표 1 식비 25,000원을 30,000원으로”. 어느 칸인지 분명하지 않으면 바꾸지 않고 후보 칸을 알려 줍니다'},

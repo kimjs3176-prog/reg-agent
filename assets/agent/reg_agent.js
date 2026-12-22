@@ -270,7 +270,7 @@ function raStack(segs, label){
 function raBars(rows, unit, label){
   const tot=r=>r.parts?r.parts.reduce((s,p)=>s+p.n,0):r.n;
   const mx=Math.max(1,...rows.map(tot));
-  return `<div class="ra-bars" role="img" aria-label="${_e(label||'')}">`+rows.map(r=>{
+  return `<div class="ra-bars" role="${rows.some(r=>r.go)?'group':'img'}" aria-label="${_e(label||'')}">`+rows.map(r=>{
     const parts=r.parts||[{n:r.n,tone:r.tone||'acc'}];
     return `<div class="ra-bar"${r.go?` role="button" tabindex="0" onclick="${r.go}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"`:''}><span class="ra-bar-l" title="${_e(r.l)}">${_e(r.l)}</span>`+
       `<span class="ra-bar-t">${parts.filter(p=>p.n).map(p=>`<i class="t-${p.tone}" style="width:${p.n/mx*100}%"${p.l?` title="${_e(p.l)} ${p.n}"`:''}></i>`).join('')}</span><span class="ra-bar-n">${tot(r)}${unit||''}</span></div>`; }).join('')+`</div>`;
