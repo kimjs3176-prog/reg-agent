@@ -33,6 +33,7 @@ from flask import Blueprint, Response, has_request_context, jsonify, request
 
 import alio
 import notation
+import reg_talk
 import reg_chunks
 import reg_lines
 
@@ -6010,12 +6011,22 @@ def _leave_term(w: str, q: str) -> list:
     return ["휴직기간"] if re.fullmatch(r"[가-힣]{1,6}휴직", w or "") and _DUR_Q.search(q or "") else []
 
 
+def _adv_phrase(q: str):
+    """풀어 말한 표현을 내규 용어로 바꾼 질의와 같은 말 표 — “부모님 돌아가시면 휴가 며칠” → “경조사 휴가 며칠”."""
+    corpus = _corpus_text()
+    q, said = reg_talk.to_terms(q, lambda t: re.sub(r"\s+", "", t) in corpus)
+    return q, {ts[0]: ts[1:] for ts in said}
+
+
 def _adv_query(q: str, user_syn=None):
     """질의 → (검색 문장, 검색어, 어디에도 없는 검색어, 낱말 묶음). 묻는 말을 빼고, 본문에 없는 4자 이상 복합어는 두 글자씩 나눠 본다
     (“연차휴가” → 연차·휴가: 원문은 “연차유급휴가”). 일상어는 내규 용어를 더한다(“출장비” → 여비).
     낱말 묶음 [{w, alts, generic, syn}]은 근거 조문이 질의의 핵심 낱말을 함께 다루는지 볼 때 쓴다."""
     corpus = _corpus_text()
-    usyn = _user_syn(user_syn)
+    usyn = dict(_user_syn(user_syn))
+    q, said = _adv_phrase(q)
+    for k, v in said.items():
+        usyn[k] = list(dict.fromkeys(v + list(usyn.get(k, []))))
     words, miss = [], []
     for w in re.findall(r"[가-힣A-Za-z0-9]+", q or ""):
         w2 = _ADV_HA.sub("", w) if len(w) > 3 and len(_ADV_HA.sub("", w)) >= 2 else w
@@ -6058,6 +6069,22 @@ _ADV_WEAK_TITLE = re.compile(r"^(?:목적|정의|용어의\s*정의|기타|적�
 
 
 _ADV_SUBGROUP = re.compile(r"공무정규직|공무직|무기계약|기간제|계약직|비정규직|촉탁|파견|휴직자|임원|전문위원|민간전문가|해외사무소|연구소|인턴")
+
+
+def _said_reg(q: str, regs):
+    """질의에 이름을 통째로 적은 내규(분류번호·띄어쓰기 무시) — 여럿이면 가장 긴 이름. 두 내규를 함께 물으면 None."""
+    k = _nk(q or "")
+    hit = sorted((r for r in regs if len(_nk(r["title"])) >= 4 and _nk(r["title"]) in k), key=lambda r: -len(_nk(r["title"])))
+    if not hit:
+        return None
+    left = k.replace(_nk(hit[0]["title"]), " ")
+    return None if any(_nk(r["title"]) in left for r in hit[1:]) else hit[0]
+
+
+def _said_rest(q: str, title: str) -> str:
+    """질의에서 그 내규명을 뺀 나머지."""
+    pat = r"[\s·ㆍ]*".join(map(re.escape, _nk(title)))
+    return re.sub(r"[「」]", " ", re.sub(pat, " ", q or "", count=1)).strip()
 
 
 def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
@@ -6105,6 +6132,21 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
                 sc_a.append((k, a["no"]))
         for k, no in sorted(sc_a, key=lambda x: -x[0])[:2]:
             flat.append((top0 * (1.1 + 0.1 * k), r["slug"], no))
+    named = _said_reg(q, regs.values()) if not slug else None  # “고충처리 운영요령에서 고충 상담은” — 내규명을 통째로 적었으면 그 내규의 조문을 먼저
+    if named:
+        rest = _said_rest(q, named["title"])
+        rq = re.sub(r"\s+", "", rest)
+        rg = [g for g in _adv_query(rest, syn)[3] if not g["generic"]] if len(rq) >= 2 else []
+        sc_a = []
+        for a in named["articles"]:
+            tt, bt = re.sub(r"[\s·ㆍ,]+", "", a["title"]), re.sub(r"\s+", "", a["body"])
+            if a["deleted"]:
+                continue
+            k = 6 if len(tt) >= 2 and tt in re.sub(r"[·ㆍ,]+", "", rq) else 0
+            k += sum(2 if any(re.sub(r"\s+", "", x) in tt for x in g["alts"]) else 1 if any(re.sub(r"\s+", "", x) in bt for x in g["alts"]) else 0 for g in rg)
+            if k:
+                sc_a.append((k, a["no"]))
+        flat += [(top0 * (3 + 0.2 * k), named["slug"], no) for k, no in sorted(sc_a, key=lambda x: -x[0])[:3]]
     if slug and not flat and slug in regs:                    # 범위를 정했는데 검색어가 안 맞으면 낱말이 나오는 조문이라도
         for a in regs[slug]["articles"]:
             if not a["deleted"] and any(t in re.sub(r"\s+", "", a["title"] + a["body"]) for t in toks):
@@ -6117,7 +6159,7 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     qn = re.sub(r"\s+", "", q or "")
     for (sl, no), sc in best.items():
         m = _ADV_SUBGROUP.search(re.sub(r"\s+", "", regs[sl]["title"])) if sl in regs and sc < 1e6 and not slug else None
-        if m and m.group(0) not in qn:
+        if m and m.group(0) not in qn and not (named and sl == named["slug"]):
             best[(sl, no)] = sc * 0.7
     if core >= 2:                                             # 질의의 핵심 낱말을 함께 다룬 조문을 앞으로(“연차휴가 이월” — 예산 이월 조문은 뒤로)
         for (sl, no), sc in best.items():

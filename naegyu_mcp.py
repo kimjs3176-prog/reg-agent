@@ -792,11 +792,16 @@ def register(app, A):
             except ToolError as e:                       # 없는 번호('여비규정 별표99')
                 _note(f"※ {str(e).rstrip('. ')}{miss}")
         man = {A._norm_key(m.get("title", "")): m for m in A._load_reg_manifest()}
-        terms = A._ask_search_terms(q)
         picks = A._ask_related(q, n=limit)
+        q, said = A._ask_talk(q)                         # '부모님 돌아가시면 휴가' → '경조사 휴가'(이 기관 내규에 있는 용어로)
+        terms = A._ask_search_terms(q)
+        terms += [t for t in said if t not in terms]
+        if said:
+            _note(f"※ 풀어 쓴 말을 내규 용어 '{said[0]}'{_josa(said[0], '으로', '로')} 바꿔 찾았습니다.")
         idf = {t: w * A._ask_syn_weight(t, q) for t, w in _idf(terms).items()}
         # 가장 드문 낱말(핵심어)이 없는 조문은 낮춘다 — '재택근무 신청 방법'에 아무 '신청' 조문이 앞서지 않게
         anchors = A._ask_anchors(terms, {t: _DF["df"].get(t, 0) for t in terms}, max(1, len(A._ask_chunks()) + len(_annex_rows())))
+        anchors |= set(said) if anchors & set(said) else set()
         off = lambda *ts: 1.0 if not anchors or any(A._ask_count(a, t) for a in anchors for t in ts) else A._ASK_OFF_ANCHOR
         gone = A._absent_words(q)
         if gone and any(idf.values()):                # 없는 말을 빼고 찾았으면 밝힌다(다른 낱말의 결과를 그 말의 근거로 읽지 않게)

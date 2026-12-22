@@ -7338,7 +7338,7 @@ function renderInternalResults(d, q){
   const totalArts = items.reduce((s,it)=>s+(it.matched_count||0),0);
   const nmNote = nm.length?`, 이름이 맞는 규정 ${nm.length}개`:'';
   if(d.article_ref) setStatus(`${d.article_ref.note?'※ '+escHtml(d.article_ref.note)+' · ':''}「${escHtml(d.article_ref.title)}」 제${escHtml(String(d.article_ref.no).replace('의','조의'))}${/의/.test(d.article_ref.no)?'':'조'} — 조문을 누르면 전문에서 바로 봅니다`);
-  else if(d.fallback==='terms') setStatus(`${(d.absent||[]).length?`${d.absent.map(t=>'‘'+escHtml(t)+'’').join('·')} — 이 기관 내규에 없는 말이라 나머지 낱말로 찾았습니다`:'문장을 낱말로 나눠 찾았습니다'}: ${(d.terms||[]).map(t=>'<b>'+escHtml(t)+'</b>').join(' · ')} · 내규 ${items.length}개 규정`);
+  else if(d.fallback==='terms') setStatus(`${d.talk?`풀어 쓴 말을 내규 용어 ‘${escHtml(d.talk)}’(으)로 바꿔 찾았습니다`:(d.absent||[]).length?`${d.absent.map(t=>'‘'+escHtml(t)+'’').join('·')} — 이 기관 내규에 없는 말이라 나머지 낱말로 찾았습니다`:'문장을 낱말로 나눠 찾았습니다'}: ${(d.terms||[]).map(t=>'<b>'+escHtml(t)+'</b>').join(' · ')} · 내규 ${items.length}개 규정`);
   else{
     const viaNote=(d.expanded||[]).length?`. 같은 뜻의 말 ${d.expanded.map(t=>'<b>'+escHtml(t)+'</b>').join(', ')}도 함께 찾았습니다`:'';
     setStatus(`“${escHtml(q)}” 검색 결과: 규정 ${items.length}개, 조문 ${totalArts}건${nmNote}${viaNote}`);
@@ -8636,6 +8636,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223s', d:'2026-12-23', t:'평소 말로 물어도 맞는 조문을 찾습니다 — “부모님 돌아가시면 휴가 며칠”, “다른 일 겸해도 되나요”, “징계받고 억울하면”, “회사 그만두려면”처럼 물으면 그 기관 내규에 있는 용어(경조사·겸직·재심·의원면직)로 바꿔 찾습니다. 내규 이름을 적은 질문은 그 내규의 조문부터 보여 줍니다. 검색·답변·자문·MCP에 모두 적용됩니다'},
   {id:'u20261223r', d:'2026-12-23', t:'내규 폐지안을 만듭니다 — 에이전트에 “여비규정 폐지해줘”라고 쓰거나 개정 화면의 “이 내규 폐지”를 누르면 폐지안·폐지 이유서·심의안건서를 만들고, 그 내규를 인용하고 있어 함께 고쳐야 할 다른 내규를 알려 줍니다. MCP의 개정 도구에서도 됩니다'},
   {id:'u20261223q', d:'2026-12-23', t:'에이전트가 조 제목을 말한 지시(“등록 신청 기준을 20일로”)를 그 조에서만 찾아 고칩니다 — 비슷한 낱말이 든 다른 조를 건드리지 않고, 값이 여럿이면 물어봅니다. “드론 안전관리 규정 신설”·“AI 활용 가이드라인 제정”처럼 새 내규를 만드는 요청도 바르게 알아듣습니다'},
   {id:'u20261223p', d:'2026-12-23', t:'이름에 분류번호가 붙은 내규(“여비규정(4200)”)도 그 조를 인용한 다른 내규를 빠짐없이 찾습니다 — 개정 영향 분석과 상위 규정 찾기, 제·개정 절차 정리에 모두 적용됩니다. 한 줄로 이어 붙여 넣은 원문은 조·항·호마다 나누어 읽고, 맞는 서식이 없으면 비슷한 서식을 알려 줍니다'},
