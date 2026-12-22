@@ -129,7 +129,7 @@
     {"id": "family_care", "label": "가족돌봄휴가", "synonyms": ["돌봄휴가", "자녀돌봄휴가"], "broader": "leave"},
     {"id": "moving", "label": "이전비", "synonyms": ["이사비", "부임여비", "이주비"], "broader": "travel_expense", "related": ["transfer"]},
     {"id": "housing", "label": "사택", "synonyms": ["관사", "직원숙소", "임차사택"]},
-    {"id": "whistle", "label": "공익신고", "synonyms": ["공익제보", "내부고발", "내부제보", "내부신고"], "broader": "integrity", "related": ["code_conduct"]},
+    {"id": "whistle", "label": "공익신고", "synonyms": ["공익제보", "내부고발", "내부제보", "내부신고", "부패신고", "부패행위신고", "공익신고자", "내부고발자"], "broader": "integrity", "related": ["code_conduct"]},
     {"id": "standby", "label": "직위해제", "synonyms": ["대기발령"], "broader": "hr", "related": ["discipline"]},
     {"id": "probation", "label": "수습", "synonyms": ["수습기간", "수습직원", "시보"], "broader": "recruit", "related": ["appoint"]},
     {"id": "reinstate", "label": "복직", "synonyms": [], "broader": "hr", "related": ["absence"]},
@@ -139,6 +139,15 @@
     {"id": "disqualify", "label": "결격사유", "synonyms": ["임용결격"], "broader": "recruit"},
     {"id": "health_leave", "label": "보건휴가", "synonyms": ["생리휴가"], "broader": "leave"},
     {"id": "grievance", "label": "고충처리", "synonyms": ["고충상담", "고충심사"], "broader": "hr", "related": ["harassment", "sexual_misconduct"]},
-    {"id": "interview", "label": "면접", "synonyms": ["면접시험", "면접전형", "면접심사"], "broader": "recruit"}
+    {"id": "interview", "label": "면접", "synonyms": ["면접시험", "면접전형", "면접심사"], "broader": "recruit"},
+    {"id": "delay_damages", "label": "지체상금", "synonyms": ["지체상금률", "지체배상금"], "broader": "contract"},
+    {"id": "cctv", "label": "영상정보처리기기", "synonyms": ["CCTV", "폐쇄회로텔레비전", "감시카메라"], "broader": "security", "related": ["privacy"]},
+    {"id": "accident_comp", "label": "재해보상", "synonyms": ["산재보상", "산업재해보상", "업무상재해", "산재"], "input_only": ["산재"], "related": ["safety"]},
+    {"id": "checkup", "label": "건강검진", "synonyms": ["건강진단", "종합검진"], "related": ["safety"]},
+    {"id": "background_check", "label": "신원조사", "synonyms": ["신원조회"], "broader": "recruit"},
+    {"id": "advance_pay", "label": "선금", "synonyms": ["선급금", "선금급"], "broader": "contract"},
+    {"id": "id_card", "label": "신분증", "synonyms": ["사원증", "직원증", "공무원증"], "related": ["security"]},
+    {"id": "resort", "label": "휴양시설", "synonyms": ["콘도", "휴양소", "콘도미니엄", "휴양콘도"]},
+    {"id": "child_tuition", "label": "자녀학자금", "synonyms": ["자녀학비보조", "학비보조수당", "자녀학비보조수당"]}
   ]
 }

@@ -5652,6 +5652,12 @@ def _terms_excerpt(body: str, at: int, size: int = 20000) -> str:
 _INT_THIN = 3                                      # 여러 낱말 검색어인데 결과가 이보다 적으면 낱말로도 찾는다
 
 
+def _absent_words(q: str) -> list:
+    """질문 낱말 가운데 이 기관 내규에 (같은 뜻의 말까지) 한 번도 나오지 않는 것 — 빼고 찾았으면 웹·MCP 모두 밝힌다."""
+    return [w for w in _int_terms(q) if re.fullmatch(r"[가-힣]{2,}|[A-Za-z]{3,}", w) and w not in _ASK_STOP and w not in _ASK_FILLER
+            and _ASK_VERB_TAIL.sub("", w) == w and not any(_word_in_regs(v.lower()) for v in _int_term_group(w))]
+
+
 def _int_enrich(resp: dict, query: str) -> dict:
     """검색 결과가 비었거나 적을 때 여러 낱말·문장형 질문을 낱말로 나눠 다시 찾는다.
     · 비었을 때: 낱말 검색 결과로 바꾼다.
@@ -5685,6 +5691,9 @@ def _int_enrich(resp: dict, query: str) -> dict:
         resp["structured"] = hits
         resp["terms"] = terms                      # 화면은 이 낱말들로 조문을 골라 보여 준다
         resp["fallback"] = "terms"
+        gone = _absent_words(query)
+        if gone:
+            resp["absent"] = gone[:3]
         flat = [v for t in terms for v in _int_term_group(t)]
         if len(flat) > len(terms):
             resp["expand_terms"] = flat            # 같은 뜻의 말까지 강조·조문 고르기에 쓴다
