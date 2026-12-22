@@ -1641,10 +1641,11 @@ const RA_REP_VERB='(?:(?:일괄|모두|전부|전체)\\s*)?(?:바꾸|바꿔|바�
 function raRepReq(t){
   t=String(t||'');
   let m=t.match(/[“"‘']([^”"’']{1,30})[”"’']\s*(?:을|를|은|는)?\s*[“"‘']([^”"’']{1,30})[”"’']\s*(?:으로|로)/);
+  const quoted=!!m;                                                  // 따옴표로 짚은 말은 “금액”처럼 흔한 말이라도 그 낱말을 바꾸라는 뜻이다
   if(!m) m=t.match(new RegExp(`([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z0-9·]{1,20}?)(?:으로|로)\\s*${RA_REP_VERB}`));
   if(!m) return null;
   const a=m[1].trim(), b=m[2].trim();
-  if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||(RA_VQ_GENERIC.test(a)&&!(/^(?:매월|매년|연간|이상|이하|미만|초과|이내)$/.test(a)&&/제\s*\d+\s*조/.test(t)))) return null;
+  if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||(!quoted&&RA_VQ_GENERIC.test(a)&&!(/^(?:매월|매년|연간|이상|이하|미만|초과|이내)$/.test(a)&&/제\s*\d+\s*조/.test(t)))) return null;
   return {a, b};
 }
 // 낱말을 바꾸고 바로 뒤 조사를 새 낱말에 맞춘다(“여비를” → “출장비를”, “본부는” → “본부는”). 앞이 한글이면(합성어 안쪽) 건드리지 않는다
@@ -1793,12 +1794,33 @@ function raDelUnitsApply(A, us){
   return {n:done.length, del:`${all}${ul}`, notes:[`${all} 삭제`]};
 }
 // 한 문장에 여러 지시(“제12조제2항제1호 삭제하고 제13조도 삭제”·“A를 10일로 하고 B를 200일로”) — 하나씩 나눠 반영하고, 못 한 부분을 말한다
+// “‘원장’을 ‘이사장’으로, ‘직원’을 ‘임직원’으로” — 바꾸기 쌍을 모두 뽑는다. 새 말이 다른 쌍의 옛말이면 그 쌍을 먼저 바꿔 두 번 바뀌지 않게 한다
+function raRepPairs(t){
+  const Q='[“"‘\'「]', E='[”"’\'」]', re=new RegExp(`(?:${Q}([^”"’'」\\n]{1,30})${E}\\s*(?:을|를)?\\s*${Q}([^”"’'」\\n]{1,30})${E}|(?<![가-힣A-Za-z0-9·])([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z·][가-힣A-Za-z0-9·]{1,20}?))\\s*(?:으로|로)(?=\\s*(?:[,，]|및|그리고|하고|바꾸|바꿔|변경|수정|고치|고쳐|일괄|모두|전부|각각|$))`,'g');
+  let ms=[...t.matchAll(re)].map(m=>({a:(m[1]||m[3]).trim(),b:(m[2]||m[4]).trim(),i:m.index})); if(ms.length<2||ms.some(m=>/\d/.test(m.b)||/^제\s*\d+\s*조/.test(m.a)||m.a===m.b)) return null;
+  const head=t.slice(0,ms[0].i), out=[]; let left=ms.slice();
+  while(left.length){ const k=left.findIndex(x=>!left.some(y=>y!==x&&y.a===x.b)); if(k<0) return null; out.push(left.splice(k,1)[0]); }
+  return out.map(x=>`${head}“${x.a}”${raJosa(x.a,['을','를'])} “${x.b}”${raJosa(x.b,['으로','로'])} 변경`);
+}
 function raSplitReq(t){
-  t=String(t||''); if(/[:：“”"'‘’「\n]/.test(t.replace(/「[^」]*」/g,''))) return [t];
+  t=String(t||''); const rp=raRepPairs(t); if(rp) return rp; if(/[:：“”"'‘’「\n]/.test(t.replace(/「[^」]*」/g,''))) return [t];
   const p=t.split(/\s*(?:(?<=삭제|신설|폐지|변경|조정|인상|인하|상향|하향|완화|강화|확대|축소|(?:으로|로)\s*)하고|(?<=바꾸|고치|늘리|줄이|올리|내리|낮추|높이)고|그리고)\s*,?\s+/).map(x=>x.trim()).filter(x=>x.length>=4);
   return p.length>1&&p.length<=6&&p.every(x=>/\d|삭제|폐지|신설/.test(x))?p:[t];
 }
+// “2027년 1월 1일부터 시행”·“시행일은 2027. 1. 1.로” — 부칙의 시행일로 넣고 나머지 지시만 돌려준다
+function raEffReq(t){
+  const D='(20\\d{2})\\s*(?:년|[.\\-/])\\s*(\\d{1,2})\\s*(?:월|[.\\-/])\\s*(\\d{1,2})\\s*(?:일|\\.)?', m=String(t||'').match(new RegExp(`[,，]?\\s*(?:부칙\\s*(?:의\\s*)?)?시행일\\s*(?:자)?\\s*(?:을|를|은|는)?\\s*${D}\\s*(?:으로|로|부터)?\\s*(?:한다|하고|해\\s*줘|변경|지정|설정|정해\\s*줘)?|[,，]?\\s*${D}\\s*(?:부터|에|자로|자)\\s*시행(?:한다|하고|하도록|되게|해\\s*줘|함)?`));
+  if(!m) return null; const y=+(m[1]||m[4]), mo=+(m[2]||m[5]), d=+(m[3]||m[6]), dt=new Date(y,mo-1,d); if(dt.getMonth()!==mo-1||dt.getDate()!==d) return null;
+  return {eff:`${y}. ${mo}. ${d}.`, rest:(t.slice(0,m.index)+' '+t.slice(m.index+m[0].length)).replace(/\s+/g,' ').replace(/(?:하고|,)\s*$/,'').trim()};
+}
 function raRuleApply(A, text){
+  A.valNote='';                                                      // 못 알아들은 지시 뒤에 앞 지시의 안내문이 남지 않게
+  const ef=_raArts?raEffReq(text):null; if(!ef) return raRuleApplyN(A,text);
+  A.effective=ef.eff; A.valNote=''; const r=ef.rest?raRuleApplyN(A,ef.rest):null, msg=`부칙의 시행일을 ${ef.eff}로 정했습니다.`;
+  if(r&&(r.n||r.ambiguous)){ A.valNote=`${String(A.valNote||'').trim()} ${msg}`.trim(); if(r.n) r.notes=raArr(r.notes).concat(`시행일 ${ef.eff}`); return r; }
+  A.valNote=`${msg} ${String(A.valNote||'').trim()||'함께 고칠 조문 내용은 지시문에서 찾지 못했으니 아래 칸에서 고치세요.'}`; return Object.assign({n:0,notes:[]},r||{},{delMiss:A.valNote});
+}
+function raRuleApplyN(A, text){
   const ps=_raArts?raSplitReq(text):[text]; if(ps.length<2) return raRuleApply1(A,text);
   const p0=String(A.purpose||''), gen=!p0.trim()||/의 내용을 정비하려는 것임\.$/.test(p0), notes=[], says=[], pps=[], miss=[], logs=[]; let n=0, amb=null, cites=[];
   ps.forEach(p=>{ if(gen) A.purpose=''; A.valNote=''; A.vqLog=null; const q=/삭제|폐지|신설|(?:으로|로)$/.test(p)?p:/(?:으로|로)\s*\S+$/.test(p)?p:p+' 변경', r=raRuleApply1(A,q);
@@ -1816,6 +1838,7 @@ function raRuleApply1(A, text){
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
   if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t); if(r) return r; }
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
+  if(_raArts){ const r=raNewArtApply(A,t); if(r) return r; }
   if(raVqReq(t)){ let r=raVqApply(A,t);
     if(r&&!r.n&&!r.ambiguous&&r.q.old==null){                      // 현행 값을 적은 지시는 raVqOldApply가 범위·후보를 이미 다 정했다
       if(named.length){ named.forEach(no=>{ if(!A.changes.some(c=>c.no===no)){ const o=raOld(no); A.sel[no]=true; A.changes.push({type:'modify',no,title:o.title,body:o.body,why:''}); } }); raAppxForArts(named); r=raVqApply(A,t); }   // 지정한 조와 그 조의 별표 안에서만
@@ -1831,7 +1854,7 @@ function raRuleApply1(A, text){
     const ro=raJosa(rp.b,['으로','로']), extra=add.arts.filter(([no])=>r.where.includes(raLbl(no))).length+add.xs.filter(([id])=>r.where.includes(id)).length, left=raRepLeft(rp.a);
     A.valNote=`지시문대로 “${rp.a}”${raJosa(rp.a,['을','를'])} “${rp.b}”${ro} 바꿨습니다(${r.where.length}개 조·별표 ${r.n}곳: ${raWhere(r.where)}). `+
       (extra?`고르지 않았어도 그 말이 든 조문·별표 ${extra}곳을 함께 찾아 담았습니다. `:'')+
-      (left.length?`다른 말에 붙은 “${rp.a}”(${left.slice(0,6).join(', ')}${left.length>6?' 외':''})는 뜻이 다를 수 있어 그대로 두었습니다. `:'')+'뒤 조사도 맞췄으니 문장이 자연스러운지 확인하세요.';
+      (left.length?`다른 말에 붙은 “${rp.a}”(${left.slice(0,6).join(', ')}${left.length>6?' 외':''})${raJosa(rp.a,['은','는'])} 뜻이 다를 수 있어 그대로 두었습니다. `:'')+'뒤 조사도 맞췄으니 문장이 자연스러운지 확인하세요.';
     if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`“${rp.a}”${raJosa(rp.a,['을','를'])} “${rp.b}”${ro} 변경하려는 것임.`;
     return {n:r.n, notes:[`“${rp.a}” → “${rp.b}” ${r.where.length}개 조·별표 ${r.n}곳(${raWhere(r.where)})`+(left.length?` · 다른 말에 붙은 곳 ${left.length}곳은 그대로`:'')], rep:rp}; }
   const dels=_raArts?raDelArts(t).filter(no=>{ const o=raOld(no); return o&&!o.deleted; }):[];
@@ -1844,6 +1867,7 @@ function raRuleApply1(A, text){
         if(A.changes.some(y=>y.no===x.no)) return; A.sel[x.no]=true; A.changes.push({type:'modify',no:x.no,title:x.title,body:x.body,cite:no,why:`삭제한 ${raLbl(no)}를 인용 — “${x.hit}” 부분을 고치세요`}); }));
       A.changes.sort((x,y)=>raCmp(x.no,y.no));
       A.valNote=`지시문대로 ${dels.map(no=>`${raLbl(no)}(${raOld(no).title})`).join(', ')}를 삭제로 바꿨습니다. `+(cites.length?`이 조를 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')}${raJosa(raLbl(cites[cites.length-1].no),['을','를'])} 수정안 칸에 함께 담았으니 인용 부분(“${cites[0].hit}” 등)을 고치세요.`:'같은 내규 안에 이 조를 인용하는 곳은 없습니다. 다른 내규의 인용은 확인·검토 단계의 인용 영향에서 확인하세요.');
+      if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${dels.map((no,i)=>`${raLbl(no)}(${raOld(no).title})`).join(', ')}${raJosa(dels.length>1||!raOld(dels[0]).title?'조':raLbl(dels[0]),['을','를'])} 삭제하려는 것임.`;
       return {n:1, notes:[`${dels.map(raLbl).join(', ')} 삭제`+(cites.length?` · 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')} 함께 담음`:'')], cites:cites.map(x=>x.no)}; }
   return raVqReq(t)?{q:raVqReq(t), n:0, notes:[]}:null;
 }
@@ -1969,7 +1993,7 @@ function raProvisoApply(A, t){
   const s0=String(t||''), md=s0.match(new RegExp(RA_SPOT+'\\s*(?:의\\s*)?단서\\s*(?:조항|규정|부분)?\\s*(?:을|를|은|는)?\\s*(?:삭제|폐지)')), ma=md?null:s0.match(new RegExp(RA_SPOT+'\\s*(?:에|의)?\\s*(?:다음\\s*)?단서\\s*(?:조항)?\\s*(?:을|를)?\\s*(?:신설|추가)[^:：\\n]{0,12}[:：]\\s*([\\s\\S]{6,})$'));
   const m=md||ma; if(!m) return null; const s=raSpot(A,m[1],m[2],m[3],m[4]); if(!s) return null;
   if(s.k<0){ A.valNote=s.many?`${s.lb}에는 항이 여럿이라 어느 항의 단서인지 정하지 않았습니다. 항 번호를 함께 적어 다시 요청하세요(예: “${s.lb}제1항 단서 …”).`:`${s.lb}${raJosa(s.lb,['을','를'])} 찾지 못했습니다. 항·호 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
-  const u=s.us[s.k], has=u.text.match(/(\s|^)(?:다만|단),?\s[^\n]*?(?:다|함|음|것)\.(?=\s|$|[<＜(（\[])/);
+  const u=s.us[s.k], has=u.text.match(/(\s|^)(?:다만|단),?\s[^\n]*?(?:다|함|음|것)\s*\.(?=\s|$|[<＜(（\[])/);
   if(md){ if(!has){ A.valNote=`${s.lb}에는 단서(“다만, …”)가 없습니다. 항 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
     u.text=(u.text.slice(0,has.index)+u.text.slice(has.index+has[0].length)).replace(/[ \t]+$/,''); raSpotPut(A,s,`지시문대로 ${s.lb} 단서 삭제`); }
   else { if(has){ A.valNote=`${s.lb}에는 이미 단서가 있습니다(“${has[0].trim().slice(0,40)}…”). 두 단서를 어떻게 합칠지 정해 아래 칸에서 고치세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
@@ -2005,6 +2029,18 @@ function raInsApply(A, q){
   A.valNote=`${raLbl(at)} 다음에 ${raLbl(no)}${q.title?`(${q.title})`:''} 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었으니 개정안 칸에 쓰세요.`;
   if(q.title&&(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose))) A.purpose=`${q.title}에 관한 사항을 신설하려는 것임.`;
   return {n:1, ins:no, title:q.title, notes:[`${raLbl(no)}${q.title?`(${q.title})`:''} 신설 칸`]};
+}
+// 위치를 적지 않은 “육아기 근로시간 단축 조항 신설” — 제목이 비슷한 조가 있으면 그 다음, 없으면 맨 뒤에 빈 칸을 만든다
+function raNewArtApply(A, t){
+  if(/제?\s*\d+\s*조/.test(t)) return null;
+  const m=String(t||'').match(/(?:^|(?:규정|규칙|지침|세칙|요령|정관|기준|강령)(?:\s*\([^)]*\))?\s*(?:에|에다|의|에서)?\s+)([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*(?:조항|조문)(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|만들어|넣어)/); if(!m) return null;
+  const title=m[1].replace(/^.*(?:규정|규칙|지침|세칙|요령|정관|기준|강령)\s*(?:에|에다|의|에서)\s+/,'').trim(), sq=s=>String(s||'').replace(/\s+/g,''), live=_raArts.articles.filter(a=>!a.deleted); if(!title||/^(?:새|새로운|신규|관련|해당)$/.test(title)||!live.length) return null;
+  const ws=title.split(/\s+/).filter(w=>w.length>=3), near=live.filter(a=>sq(a.title).includes(sq(title))||ws.some(w=>sq(a.title).includes(w))), used=new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]);
+  const b=near[near.length-1], last=Math.max(..._raArts.articles.map(a=>raKey(a.no)[0])), k=b?raKey(b.no):null; let no=b?raInsNo(k[0],k[1]||0,used):String(last+1); while(used.has(no)) no=String(+no+1);
+  A.changes.push({type:'insert',no,title,body:'',why:b?`${raLbl(b.no)}(${b.title}) 다음에 신설`:'맨 뒤에 신설'}); A.changes.sort((x,y)=>raCmp(x.no,y.no));
+  A.valNote=(b?`${near.slice(-3).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ')}에 비슷한 내용이 있어 그 다음에 `:'넣을 자리를 적지 않아 맨 뒤에 ')+`${raLbl(no)}(${title}) 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었습니다. 다른 자리에 넣으려면 “제○조 다음에”를 함께 적어 다시 요청하세요.`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${title}에 관한 사항을 신설하려는 것임.`;
+  return {n:1, ins:no, title, notes:[`${raLbl(no)}(${title}) 신설 칸`]};
 }
 function raAddInsert(){
   const A=RA.amend; if(!_raArts){ _toast('먼저 내규를 불러오세요.'); return; }
@@ -2793,7 +2829,7 @@ function raApplyAmend(arts, text, appendix){
 // 왕복 비교용 정규화 — 띄어쓰기와 따옴표 모양 차이, 끝 항을 지운 것과 “삭제”로 남긴 것은 같은 개정으로 본다
 function raRtNorm(a){
   if(!a||a.deleted) return 'X';
-  const n=t=>String(t||'').replace(/[“”‘’']/g,'"').replace(/\s+/g,' ').trim();   // 개정문은 인용 속 “ ”를 ‘ ’로 바꿔 쓰므로 따옴표 종류는 같게 본다
+  const n=t=>String(t||'').replace(/[“”‘’']/g,'"').replace(/\s+/g,' ').replace(/ \./g,'.').trim();   // 개정문은 인용 속 “ ”를 ‘ ’로 바꿔 쓰므로 따옴표 종류는 같게 본다
   const us=raUnits(a.body).map(u=>({lv:u.lv, t:n(u.text)}));
   const D=RA_DELMARK;
   for(let i=us.length-1;i>=0;i--){ const u=us[i], nx=us[i+1];       // 조 끝의 항, 각 항 끝의 호(다음 항이 이어져도)
@@ -3755,7 +3791,7 @@ async function raAgentRun(){
     const d=await raPost('/api/regagent/plan',{request:G.req,...raAi()});
     if(!d.success) stop(s,d.error||'계획을 세우지 못했습니다.');
     const P=G.plan=d.plan;
-    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
+    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing||P.others?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
     const wm=raAgWorkMsg(P.mode);                                // 진행 중인 작업을 덮어쓰기 전에 묻는다
     if(wm&&!confirm(wm)) stop(step('작업 시작'),'진행 중인 작업을 지키려고 멈췄습니다. 해당 탭에서 작업을 마치거나 백업한 뒤 다시 실행하세요.');
     if(P.mode==='amend') await raAgAmend(P,step,fin,stop);

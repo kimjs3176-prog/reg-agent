@@ -5514,7 +5514,8 @@ def heuristic_plan(req: str) -> dict:
         plan.update(mode="check", title=ck["title"], reg={"slug": ck["slug"], "title": ck["title"]})
         plan["reasoning"].append(f"「{ck['title']}」{_josa(ck['title'], ('을', '를'))} 고치지 않고 점검만 하는 요청으로 판단")
         return plan
-    if ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
+    impact = re.search(r"(?:법|시행령|시행규칙)」?\s*(?:제\s*\d+\s*조\S{0,6}\s*)?(?:이|가|은|는|을|를)?\s*(?:개정|바뀌|변경)[^?？]{0,20}영향", t)   # “근로기준법 개정되면 영향받는 내규 알려줘”
+    if not impact and ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
         plan["reasoning"].append("내규 해석·적용을 묻는 질의로 판단 — 근거 조문을 찾아 회신")
         return plan
@@ -5653,6 +5654,12 @@ def _resolve_targets(plan: dict, req: str):
     named = _named_regs(req)
     hits = [(n, _named_match(n, regs)) for n in named]
     reg = next((r for _, r in hits if r), None)
+    oth = [r["title"] for n, r in hits if r and r is not reg]
+    if oth and re.search(_REG_NAME_SUFFIX + r"」?\s*(?:과|와|및|이랑|,|·)\s*「?[가-힣A-Za-z0-9·]{2,30}" + _REG_NAME_SUFFIX, req):   # “직제규정과 인사규정에서 …”
+        oth = list(dict.fromkeys(oth))
+        plan["others"] = oth
+        plan["reasoning"].append(f"한 번에 {ORG['reg_word']} 하나씩 고칩니다. 이번에는 「{reg['title']}」만 고치니, "
+                                 + ", ".join(f"「{x}」" for x in oth) + f"{_josa(oth[-1], ('은', '는'))} 이어서 따로 요청하세요(확인 필요)")
     if reg and _nk(reg["title"]) not in _nk(req):
         n = next(n for n, r in hits if r is reg)
         plan["reasoning"].append(f"요청의 「{n}」{_josa(n, ('을', '를'))} 「{reg['title']}」{_josa(reg['title'], ('으로', '로'))} 찾았습니다")
