@@ -141,6 +141,12 @@ def _catalog():
     return _get("/api/regagent/catalog").get("regs", [])
 
 
+def _name_key(t):
+    t = re.sub(r"^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])", "", str(t or ""))
+    t = re.sub(r"\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$", "", t)
+    return re.sub(r"[\s·ㆍ․‧･_]", "", t)
+
+
 def _find(name):
     """내규명(일부만 적어도 됨) 또는 slug → 내규 하나. 없으면 비슷한 이름 후보."""
     name = str(name or "").strip().strip("「」 ")
@@ -148,8 +154,12 @@ def _find(name):
     for r in cat:
         if name in (r["slug"], r["title"]):
             return r, []
-    key = name.replace(" ", "")
-    hits = [r for r in cat if key and key in r["title"].replace(" ", "")]
+    # 분류 번호(“복무규정(3200)”·“709. …”)와 띄어쓰기·가운뎃점을 빼고 같은 이름이면 그 규정 — 조회 도구와 같은 기준
+    key = _name_key(name)
+    same = [r for r in cat if key and _name_key(r["title"]) == key]
+    if len(same) == 1:
+        return same[0], []
+    hits = same or [r for r in cat if key and key in _name_key(r["title"])]
     if len(hits) == 1:
         return hits[0], []
     return None, [r["title"] for r in hits][:8]                # 여러 개면 고르게 후보를 준다
@@ -282,7 +292,7 @@ def t_check_regulation(regulation="", text="", title="", alio_id="", org=None, s
     if text:
         ext = bool(alio_id) or isinstance(org, dict) and any(str(org.get(k) or "").strip() for k in ORG_KEYS)
         hdr = engine.ra_ctx(ext, org if isinstance(org, dict) else None)
-        d = _post("/api/regagent/lint", {"text": text, "title": title or "검토안"}, headers={"X-RA-Ctx": hdr} if hdr else None)
+        d = _post("/api/regagent/lint", {"text": _text_lines(text), "title": title or "검토안"}, headers={"X-RA-Ctx": hdr} if hdr else None)
     else:
         if not regulation:
             return {"error": "regulation(내규명)이나 text(조문 글, source_text 도 됨) 중 하나를 주세요."}
@@ -824,6 +834,15 @@ def _lines(body):
     return split_clauses(body)
 
 
+def _text_lines(text):
+    """붙여 넣은 규정 전문 — “… 한다. 제2조(정의) ① … ② …”처럼 한 줄로 이어 쓴 글을 줄로 나눈다(그대로면 조가 하나로 읽힌다)."""
+    try:
+        from reg_lines import split_text
+    except ImportError:
+        return text
+    return split_text(text)
+
+
 def _norm_changes(changes):
     """고칠 조문: 조 번호를 엔진 꼴로(“제13조의2”·“제13의2조” → 13의2), 같은 조가 두 번이면 마지막 것만(알림), 본문 길이 상한."""
     if isinstance(changes, dict):
@@ -889,6 +908,9 @@ def clean_input(op, inp):
     for k in _KEYS[op]:
         if k in _CAP and inp.get(k) is not None:
             out[k] = str(inp[k])[:_CAP[k]]
+    for k in ("text", "source_text"):                 # 한 줄로 이어 쓴 전문은 조·항·호마다 줄로
+        if out.get(k):
+            out[k] = _text_lines(out[k])
     if op == "amend":
         out["changes"], warn = _norm_changes(inp.get("changes"))
         out["appendix_changes"] = _norm_appx(inp.get("appendix_changes"))

@@ -34,6 +34,7 @@ from flask import Blueprint, Response, has_request_context, jsonify, request
 import alio
 import notation
 import reg_chunks
+import reg_lines
 
 bp = Blueprint("reg_agent", __name__)
 _CTX: dict = {}
@@ -790,6 +791,11 @@ _NK_NO = re.compile(r"^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])")   # 이름 �
 _NK_NO_END = re.compile(r"\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$")   # 이름 뒤 규정 번호(“인사규정(3100)”·“휴직자 복무관리 지침(3230-2)”)
 
 
+def _plain_title(t: str) -> str:
+    """분류 번호를 뗀 규정 이름(“여비규정(4200)” → “여비규정”) — 이름 끝이 규정·세칙인지 볼 때 쓴다."""
+    return _NK_NO_END.sub("", _NK_NO.sub("", str(t or ""))).strip()
+
+
 def _nk(s: str) -> str:
     return _NK_RE.sub("", _NK_NO_END.sub("", _NK_NO.sub("", s or ""))).lower()
 
@@ -1047,7 +1053,10 @@ def external_reg_refs(text: str, title: str):
     """본문에서 「title」 제N조 / title 제N조 인용 → [(조 번호, 표기, 위치)]. 조 번호가 없으면 ''.
     “「직제규정」 제3조, 제4조, 제6조”처럼 나열·범위로 이어진 조도 함께 읽는다. 「인사규정 시행세칙」 안의 ‘인사규정’은 「인사규정」 인용이 아니다."""
     out = []
-    t = re.escape(title).replace(r"\ ", r"\s*")
+    # 분류 번호(“여비규정(4200)”)는 본문에 적지 않고, 띄어쓰기는 규정마다 다르다(“임직원행동강령” = “임직원 행동강령”)
+    t = r"\s*".join(re.escape(ch) for ch in _plain_title(title) if not ch.isspace())
+    if not t:
+        return []
     pat = re.compile(r"「\s*" + t + r"\s*(?:\([^)]{0,40}\))?\s*」|(?<![가-힣])" + t + r"(?![가-힣」])(?!\s*(?:시행세칙|시행규칙|운영세칙|세칙))")
     for m in pat.finditer(text or ""):
         refs = _enum_refs(text, m.end())
@@ -1074,10 +1083,10 @@ def _reg_aliases(title: str, bodies) -> dict:
         k = _nk(m.group(1))
         if k in names and k != _nk(title) and m.group(2) not in out:
             out[m.group(2)] = names[k]
-    nm = re.match(r"^(.*?)\s*(?:시행세칙|시행규칙|운영세칙|세칙)$", title or "")
+    nm = re.match(r"^(.*?)\s*(?:시행세칙|시행규칙|운영세칙|세칙)$", _plain_title(title))
     if nm and _nk(nm.group(1)) in names:
         base = names[_nk(nm.group(1))]
-        word = next((w for w in ("규정", "규칙", "지침") if base.endswith(w)), "")
+        word = next((w for w in ("규정", "규칙", "지침") if _plain_title(base).endswith(w)), "")
         if word and word not in out:
             out[word] = base
     return out
@@ -2899,8 +2908,11 @@ def ra_lint():
 @bp.route("/api/regagent/parse", methods=["POST"])
 def ra_parse():
     b = _body()
-    p = parse_text(b.get("text") or "", clean=bool(b.get("clean")))
-    return jsonify({"success": True, **p})
+    text = str(b.get("text") or "")
+    if b.get("clean"):                                  # 붙여 넣은 원문 — 한 줄로 이어 쓴 글이면 조·항·호마다 나눈 글도 돌려준다
+        text = reg_lines.split_text(text)
+    p = parse_text(text, clean=bool(b.get("clean")))
+    return jsonify({"success": True, **p, **({"text": text} if b.get("clean") else {})})
 
 
 @bp.route("/api/regagent/draft", methods=["POST"])
@@ -7220,7 +7232,7 @@ def entities() -> dict:
         if c["generic"]:
             continue
         r2 = next((r for r in regs if r["slug"] != c["slug"] and _nk(c["name"]) in _nk(r["title"])
-                   and re.search(r"운영\s*(?:규칙|규정|지침|세칙)$", r["title"])), None)
+                   and re.search(r"운영\s*(?:규칙|규정|지침|세칙)$", _plain_title(r["title"]))), None)
         if not r2:
             continue
         c["rules"] = {"reg": r2["title"], "slug": r2["slug"]}

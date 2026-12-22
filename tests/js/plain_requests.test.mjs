@@ -103,3 +103,9 @@ test('별표 번호만 바뀌면 “별표”까지 짚고, 문서 이름에는 
   const d=c.__s('2주일 이내에 6개월로 한다.','2주일 이내에 3개월로 한다.'); assert.equal(d.a+'→'+d.b,'6개월→3개월');
   assert.equal(c.__t('여비규정(4200)'),'여비규정'); assert.equal(c.__t('709. 장외발매소의개설등에관한규정'),'장외발매소의개설등에관한규정'); assert.equal(c.__t('인사규정(안)'),'인사규정(안)');
 });
+test('내규명은 분류번호·띄어쓰기를 빼고 견준다',()=>{
+  const c={console,setTimeout,clearTimeout,localStorage:{getItem:()=>null,setItem(){}},sessionStorage:{getItem:()=>null,setItem(){}},document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[]},window:{}};
+  vm.createContext(c); vm.runInContext(src+"\n;_raCatalog=[{title:'임원 복무규정(3400)'},{title:'복무규정(3200)'}]; globalThis.__k=raRegKey; globalThis.__p=raParentOf;",c);
+  assert.equal(c.__k('복무 규정(3200)'),c.__k('복무규정')); assert.notEqual(c.__k('임원 복무규정(3400)'),c.__k('복무규정'));
+  assert.equal(c.__p('복무규정시행세칙(3210)'),'복무규정(3200)');
+});
