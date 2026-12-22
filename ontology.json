@@ -4,7 +4,7 @@
   "concepts": [
     {"id": "leave", "label": "휴가", "synonyms": [], "related": ["service", "absence"]},
     {"id": "annual_leave", "label": "연차휴가", "synonyms": ["연차", "연가", "연차유급휴가"], "broader": "leave"},
-    {"id": "sick_leave", "label": "병가", "synonyms": ["병결", "질병휴가"], "broader": "leave"},
+    {"id": "sick_leave", "label": "병가", "synonyms": ["병결", "질병휴가", "인병휴가"], "broader": "leave"},
     {"id": "special_leave", "label": "특별휴가", "synonyms": ["경조휴가", "경조사휴가", "청원휴가"], "broader": "leave"},
     {"id": "official_leave", "label": "공가", "synonyms": [], "broader": "leave"},
     {"id": "maternity_leave", "label": "출산휴가", "synonyms": ["출산전후휴가", "산전후휴가", "분만휴가", "산후휴가"], "broader": "leave", "related": ["childcare_leave"]},

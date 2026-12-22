@@ -780,7 +780,7 @@ def register(app, A):
             except ToolError as e:                       # 없는 번호('여비규정 별표99')
                 _note(f"※ {str(e).rstrip('. ')}{miss}")
         man = {A._norm_key(m.get("title", "")): m for m in A._load_reg_manifest()}
-        terms = A._ask_terms(q)
+        terms = A._ask_search_terms(q)
         picks = A._ask_related(q, n=limit)
         idf = {t: w * A._ask_syn_weight(t, q) for t, w in _idf(terms).items()}
         # 가장 드문 낱말(핵심어)이 없는 조문은 낮춘다 — '재택근무 신청 방법'에 아무 '신청' 조문이 앞서지 않게

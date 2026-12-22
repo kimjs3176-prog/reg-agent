@@ -6669,6 +6669,18 @@ _ASK_FILLER = {"있나", "쓰나", "받나", "내나", "하나", "되나", "무�
                "얼마나", "며칠", "몇일", "몇년", "언제", "어느", "어떤", "누구", "뭔가요", "뭐예요"}
 
 
+_LEAVE_DUR_Q = re.compile(r"몇\s*(?:년|개월|달|일)|며칠|최대|얼마나|기간|언제까지")
+
+
+def _ask_search_terms(q: str) -> list:
+    """찾을 때 쓰는 낱말 — '육아휴직은 몇 년'이면 '휴직기간'도 찾는다. 휴직기간 조는 '제53조제2항제4호에 따른 휴직기간은'이라고만
+    적어 '육아휴직'이라는 말이 없다."""
+    terms = _ask_terms(q)
+    if "휴직기간" not in terms and _LEAVE_DUR_Q.search(q or "") and any(re.fullmatch(r"[가-힣]{1,6}휴직", t) for t in terms):
+        terms = terms + ["휴직기간"]
+    return terms
+
+
 def _ask_terms(q: str) -> list:
     """질문 문장 → 검색 낱말. 내규 검색과 같은 기준(_int_terms: 조사·어미 떼기, 의미 없는 말 빼기)에
     동사 꼴·묻는 말을 더 걸러 내고, 용어 사전의 같은 뜻의 말을 더한다. 규정에서 다른 뜻으로도 쓰이는
@@ -6746,6 +6758,8 @@ def _ask_title_fit(q: str, art_title: str, text: str = "", reg: str = "") -> flo
     loose = lambda s: re.sub(r"의(?=[가-힣]{2})|등$", "", s)
     if loose(at) == loose(nq):
         return 2.0
+    if at == "휴직기간" and re.search(r"[가-힣]휴직", nq) and _LEAVE_DUR_Q.search(nq):
+        return 2.0
     if _ASK_PENALTY.search(nq) and not re.search(r"해임건의|정직(?:하|성)", nq) and _ASK_PENALTY_ART.search(at) and _ASK_PENALTY.search(nq).group(0) in (text or ""):
         return 1.8
     if len(words) >= 2 and all(_ask_norm(w) in at for w in words):
@@ -6774,14 +6788,14 @@ def _ask_anchors(terms: list, dfs: dict, n_all: int) -> set:
     if not anchor or dfs[anchor] > n_all * 0.03:     # 가장 드문 말도 흔하면(3% 넘게) 기준으로 쓰지 않는다
         return set()
     c = _onto_concept(anchor)                        # 용어 사전의 같은 뜻 낱말도 핵심어로 인정(퇴직급여 ↔ 퇴직금)
-    return {anchor} | ({c["label"], *c.get("synonyms", [])} if c else set())
+    return {anchor} | ({c["label"], *c.get("synonyms", [])} if c else set()) | ({"휴직기간"} & set(terms))
 
 
 def _ask_related(q: str, n: int = 8) -> list:
     """질문 → 관련 조문 [{reg, art, art_title, text, src}] (드문 낱말 가중 키워드 + 의미 검색)."""
     import math
     chunks = _ask_chunks()
-    terms = _ask_terms(q)
+    terms = _ask_search_terms(q)
     n_all = max(1, len(chunks))
     idf, dfs = {}, {}                                # dfs: 이 요청에서 쓸 값(공용 캐시는 읽고 채우기만 — 사이에 비워져도 무관)
     for t in terms:
