@@ -66,3 +66,16 @@ def test_health_counts_mismatch(monkeypatch):
     row = ra.health_row(regs[0], {}, "20261027")
     c = [i for i in row["issues"] if i["code"] == "conflict"]
     assert c and "100000원" in c[0]["msg"] and c[0]["other"] == "p2" and row["counts"]["conflict"] == 1
+
+
+def test_board_sizes_of_other_boards_are_not_compared(monkeypatch):
+    """위원회마다 정하는 위원 수·임기는 견주지 않는다. 규정과 그 시행세칙이 같은 위원회를 달리 적은 것은 알린다."""
+    n = "① 위원회는 위원장 1명을 포함한 {}명 이내의 위원으로 구성한다."
+    t = "② 당연직 위원이 아닌 위원의 임기는 {}년으로 하며 연임할 수 있다."
+    regs = [_reg("a", "가위원회 운영규칙", [("3", "구성", n.format(5)), ("4", "임기", t.format(1))]),
+            _reg("b", "나위원회 운영규칙", [("3", "구성", n.format(9)), ("4", "임기", t.format(2))]),
+            _reg("p", "인사규정", [("8", "인사위원회", n.format(7))]),
+            _reg("p2", "인사규정 시행세칙", [("2", "인사위원회", n.format(11))])]
+    _use(monkeypatch, regs)
+    v = ra.conflicts()
+    assert v["differ"] == [] and [{c["a"]["slug"], c["b"]["slug"]} for c in v["mismatch"]] == [{"p", "p2"}]

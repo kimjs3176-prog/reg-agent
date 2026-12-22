@@ -27,7 +27,7 @@ def test_template_uses_outline_and_refs(ra):
     assert "○○" in by["비행 승인"]["body"] and "가공사" not in by["비행 승인"]["body"]   # 본문을 옮겨 쓰지 않는다
     assert [s["title"] for s in d["sources"]] == ["운영책임자", "비행 승인", "보험 가입", "사고 보고", "안전점검"]
     plain = ra.template_enact({"title": "업무용 드론 운영지침", "purpose": "x"})
-    assert plain["sources"] == [] and len(plain["articles"]) == 4
+    assert plain["sources"] == [] and not any(a.get("src") for a in plain["articles"])   # 표준 조에는 다른 기관 출처가 없다
 
 
 def test_ai_enact_gets_outline_and_drops_invented_sources(ra, monkeypatch):
@@ -64,7 +64,7 @@ def test_template_purpose_from_title(ra):
     assert ra._purpose_of("기록물 관리에 관한 규정") == "기록물 관리"
     assert ra._purpose_of("규정") == "○○" and ra._purpose_of("○○ 운영규칙") == "○○"
     d = ra.template_enact({"title": "업무용 드론 운영지침"})
-    txt = "\n".join(a["body"] for a in d["articles"] if a["title"] != "정의")
+    txt = "\n".join(a["body"] for a in d["articles"] if a["title"] in ("목적", "적용범위", "세부사항"))
     assert "○○" not in txt and "업무용 드론 운영에 필요한 사항" in txt
     assert d["reason"]["purpose"].startswith("업무용 드론 운영에 필요한")
     assert ra.template_enact({"title": "업무용 드론 운영지침", "purpose": "드론 안전"})["articles"][0]["body"].count("드론 안전") == 1   # 적은 목적이 우선

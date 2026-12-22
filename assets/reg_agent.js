@@ -439,7 +439,7 @@ const RA_NEXT_TAB={regs:['amend','개정하기'],advise:['amend','개정으로 �
 function raNextModel(){
   const t=RA.tab, lbl=(RA_TABS.find(x=>x[0]===t)||[])[1]||'';
   if(t==='amend'||t==='enact'){
-    const W=RA_WIZ[t], i=raWizStep(t), nx=W[i+1], gate=nx?raWizGate(t,i+1):'';
+    const W=raWizSteps(t), i=raWizStep(t), nx=W[i+1], gate=nx?raWizGate(t,i+1):'';
     return {dock:'.ra-wiz-nav', crumb:[lbl,`${i+1}/${W.length} ${W[i].t}`], dots:W.map((w,k)=>({t:w.t,on:k===i,done:raWizDone(t,k)})),
       hint:nx?(gate?gate:`다음은 “${nx.t}” — ${nx.d}`):`마지막 단계입니다. ${W[i].d}`, lock:!!gate,
       prev:i>0?{l:'이전',js:`raWizGo('${t}',${i-1})`,title:`이전: ${W[i-1].t}`}:null,
@@ -646,6 +646,8 @@ const RA_WIZ={
     {t:'문서 받기', d:'개정문·대비표·이유서·공고문을 한글(hwpx)로 저장합니다.'},
   ],
 };
+// 폐지안이면 단계 설명만 바꾼다
+function raWizSteps(mode){ return mode==='amend'&&RA.amend.repeal?[RA_WIZ.amend[0],{t:'폐지 이유',d:'폐지하는 이유와 시행일을 적습니다.'},{t:'확인·검토',d:'대비표와 함께 고칠 다른 내규를 확인합니다.'},{t:'문서 받기',d:'폐지안·대비표·이유서를 한글(hwpx)로 저장합니다.'}]:RA_WIZ[mode]; }
 // 단계마다 들어갈 수 있는지(빈 문자열이면 가능, 아니면 그 이유)·끝났는지
 function raWizGate(mode, i){
   if(mode==='enact'){ const E=RA.enact;
@@ -674,7 +676,7 @@ function raStaleNote(mode){
     ` <button class="ra-link" onclick="raBasisOk('${mode}')">이대로 쓰기</button></div>`;
 }
 function raBasisOk(mode){ if(mode==='enact'){ if(RA.enact.draft) RA.enact.draft.basis=raBasis('enact'); } else RA.amend.basis=raBasis('amend'); _raSave(); raRerender(mode); }
-function raWizStep(mode){ const S=RA[mode], n=RA_WIZ[mode].length; let i=+S.step||0; if(i<0||i>=n) i=0; while(i>0&&raWizGate(mode,i)) i--; return i; }
+function raWizStep(mode){ const S=RA[mode], n=raWizSteps(mode).length; let i=+S.step||0; if(i<0||i>=n) i=0; while(i>0&&raWizGate(mode,i)) i--; return i; }
 function raWizGo(mode, i){
   const why=raWizGate(mode,i); if(why){ _toast(why); return; }
   if(mode==='enact'&&i===1) raEnactAlioPre();          // 규정명만 적고 바로 넘어와도 다른 기관 사례를 찾아 둔다
@@ -727,7 +729,7 @@ function raCheckSummary(){
 }
 function raChkSumRefresh(){ const b=document.getElementById('raChkSum'); if(b) b.innerHTML=raCheckSummary(); }
 function raWizBar(mode, i){
-  const W=RA_WIZ[mode];
+  const W=raWizSteps(mode);
   return `<nav class="ra-wiz" id="raWiz" aria-label="진행 단계"><ol>`+W.map((w,k)=>{ const g=raWizGate(mode,k), done=raWizDone(mode,k);
       const sr=k===i?'현재 단계':done?'완료':g?`잠김: ${g}`:'';
       return `<li class="${k===i?'on':''}${done?' done':''}${g?' lock':''}"><button onclick="raWizGo('${mode}',${k})" ${k===i?'aria-current="step"':''}${g?' aria-disabled="true"':''} title="${_e(g||w.d)}">`+
@@ -735,7 +737,7 @@ function raWizBar(mode, i){
     (raProcOn()?`<button class="ra-wiz-side${RA.ui&&RA.ui.side?' on':''}" onclick="raSideToggle()" title="절차 진행 보기" aria-pressed="${!!(RA.ui&&RA.ui.side)}">${raIc('proc')}<span>절차</span></button>`:'')+`</nav>`;
 }
 function raWizNav(mode, i){
-  const W=RA_WIZ[mode], cur=W[i], nx=W[i+1], gate=nx?raWizGate(mode,i+1):'';
+  const W=raWizSteps(mode), cur=W[i], nx=W[i+1], gate=nx?raWizGate(mode,i+1):'';
   const fast=mode==='enact'&&i===0?`<button class="svc-btn yes" onclick="raEnactFast()" title="다른 기관 사례를 찾아 담고 조문 초안까지 만든 뒤 초안 화면에서 보여 줍니다">${raIc('spark')}초안까지 한 번에</button>`:'';
   return `<div class="ra-wiz-nav">${i>0?`<button class="svc-btn ghost" onclick="raWizGo('${mode}',${i-1})">이전: ${W[i-1].t}</button>`:'<span></span>'}`+
     (nx?`<span class="ra-wiz-why">${gate?_e(gate):''}</span>${fast}<button class="svc-btn ${gate||fast?'':'yes'}" ${gate?'disabled':''} onclick="raWizGo('${mode}',${i+1})">${cur.opt&&!raWizDone(mode,i)?'건너뛰고 ':''}다음: ${nx.t}</button>`
@@ -749,7 +751,7 @@ function raWizSync(mode){
   const h=document.getElementById('raSelHint'); if(h) h.innerHTML=raSelHint();
 }
 function raWiz(mode, body){
-  const W=RA_WIZ[mode], i=raWizStep(mode), cur=W[i];
+  const W=raWizSteps(mode), i=raWizStep(mode), cur=W[i];
   return raWizBar(mode,i)+`<section class="ra-sec ra-wiz-card${_raBusy.runAll?' running':''}"><div class="ra-wiz-head"><div><h2 tabindex="-1">${cur.t}${cur.opt?' <span class="ra-chip">선택</span>':''}</h2><p>${cur.d}</p></div></div>`+
     `<div class="ra-sec-b">${body[i]()}</div>${raWizNav(mode,i)}</section>`;
 }
@@ -3013,7 +3015,7 @@ function raAbBuild(mode){
     :`이 ${kind} 시행 당시 종전의 규정에 따라 한 처분·절차, 그 밖의 행위는 이 ${kind}의 개정규정에 따라 한 것으로 본다.`]]);
   if(B.other&&mode==='amend'){
     const O=raAbOther();
-    if(O.length) items.push([`다른 ${RA_ORG.reg_word||'내규'}의 개정`, O.flatMap((o,i)=>[`${O.length>1?RA_HANG[i]+' ':''}${o.reg} 일부를 다음과 같이 개정한다.`, ...o.lines])]);
+    if(O.length) items.push([`다른 ${RA_ORG.reg_word||'내규'}의 개정`, O.flatMap((o,i)=>[`${O.length>1?RA_HANG[i]+' ':''}${raPlainTitle(o.reg)} 일부를 다음과 같이 개정한다.`, ...o.lines])]);
   }
   if(items.length===1) return items[0][1][0];
   return items.map(([t,ls],i)=>`제${i+1}조(${t}) ${ls[0]}`+(ls.length>1?'\n'+ls.slice(1).join('\n'):'')).join('\n');
@@ -3422,8 +3424,8 @@ function raReportBlocks(c, mode){
     if(ch.length>4) A.push(`  ○ 그 밖에 ${ch.length-4}개 조`);
     xs.slice(0,3).forEach(x=>{ const o=raOldX(x.id), v=vq(x.id,true,x.body); A.push(`  ○ 현행 ${x.id}${o?`(${raAppxTitle(o)})`:''}${v?': '+vqLine(v):''}`); });
     if(!ch.length&&!xs.length) A.push('  ○ ○○'); }
-  else A.push(R.own.length?`  ○ ${c.title}에 해당하는 ${W}가 없고, 관련 사항이 ${R.own.slice(0,3).map(g=>`「${g.reg}」`).join('·')} 등에 흩어져 있어 기준이 분명하지 않음`:`  ○ ${c.title}에 관한 ${W}가 없어 업무 기준이 분명하지 않음`);
-  A.push('','3. 자료조사 결과',`  가. 우리 기관 관련 ${W}`,...(R.own.length?R.own.map(g=>`    - 「${g.reg}」 ${g.arts.length?g.arts.map(a=>`${raLbl(a.no)}(${a.title})`).join(', '):g.fam?'(같은 업무의 '+W+' — 함께 고칠 곳이 있는지 확인)':''}`.trimEnd()):['    - 관련 '+W+' 없음']),
+  else A.push(R.own.length?`  ○ ${c.title}에 해당하는 ${W}가 없고, 관련 사항이 ${R.own.slice(0,3).map(g=>`「${raPlainTitle(g.reg)}」`).join('·')} 등에 흩어져 있어 기준이 분명하지 않음`:`  ○ ${c.title}에 관한 ${W}가 없어 업무 기준이 분명하지 않음`);
+  A.push('','3. 자료조사 결과',`  가. 우리 기관 관련 ${W}`,...(R.own.length?R.own.map(g=>`    - 「${raPlainTitle(g.reg)}」 ${g.arts.length?g.arts.map(a=>`${raLbl(a.no)}(${a.title})`).join(', '):g.fam?'(같은 업무의 '+W+' — 함께 고칠 곳이 있는지 확인)':''}`.trimEnd()):['    - 관련 '+W+' 없음']),
     '  나. 관련 법령',...(R.laws.length?R.laws.map(l=>`    - 「${l.name}」(${isA?'현행 '+W:'관련 '+W}에서 ${l.n}회 인용)`):['    - 인용된 법령 없음(근거 법령 확인 필요)']),
     '  다. 다른 기관 사례',...(R.alio.length?R.alio.map(r=>`    - ${raAlioRefLine(r)}`):[`    - ${R.alioNote||'조회한 사례 없음'}`]));
   if(isA&&S.impact&&S.impact.summary){ const m=S.impact.summary; A.push('  라. 인용 영향',`    - 같은 ${W} 안 인용 ${m.inner}건, 다른 ${W}의 조문 인용 ${m.outer}건, ${W}명 인용 ${m.mention_regs}개`); }
@@ -4676,7 +4678,7 @@ function raBulkOpen(el, slug){
 }
 const RA_BULK_DOCS=[['amend','내규별 개정문'],['addenda','“다른 내규의 개정” 부칙'],['cmp','통합 신구조문대비표'],['reason','정비 이유서']];
 function raBulkDocs(){
-  const U=RA.bulk, R=U.res, regs=R.regs.filter(g=>U.sel[g.slug]);
+  const U=RA.bulk, R=U.res, regs=R.regs.filter(g=>U.sel[g.slug]).map(g=>({...g,reg:raPlainTitle(g.reg)}));   // 문서에는 분류번호를 뺀 이름으로
   // 내규별 개정문은 따로 떼어 써도 완결되게 제목·부칙(시행일)까지 갖춘다
   const amend=regs.map(g=>{ const k=raKind(g.reg).replace('시행세칙','세칙'); return `${g.reg} 일부개정(안)\n\n${g.amend_text}\n\n부    칙\n이 ${k}${raJosa(k)} 발령한 날부터 시행한다.`; }).join('\n\n\n');
   const addenda=`제○조(다른 ${RA_ORG.reg_word}의 개정) `+(regs.length===1?regs[0].amend_text:regs.map((g,i)=>`${RA_HANG[i]||(i+1)+'.'} ${g.amend_text.replace(/\n/g,'\n   ')}`).join('\n'));   // 별표 문장까지 모든 줄을 그 항 안으로
@@ -5534,7 +5536,7 @@ function raProcStepsView(mode, compact){
   if(!steps.length) return '<div class="ra-empty">기관 프로필(org_config.json)에 절차 단계가 없습니다.</div>';
   const done=steps.filter(s=>s.done).length;
   const names=mode?Object.fromEntries(raDocList(mode)):{};
-  const ready=mode&&!raWizGate(mode,RA_WIZ[mode].length-1);
+  const ready=mode&&!raWizGate(mode,raWizSteps(mode).length-1);
   return `<div class="ra-prog"><i style="width:${Math.round(done/steps.length*100)}%"></i></div><div class="ra-meta">${done}/${steps.length} 단계 완료${st.live.length>steps.length?`${RA_VR}미정 ${st.live.length-steps.length}`:''}</div><ol class="ra-steps">`+
     steps.map(s=>{ const isN=st.next&&st.next.id===s.id;
       return `<li class="${s.done?'done':''}${isN?' next':''}${s.locked?' locked':''}"><label${s.locked?` title="먼저: ${_e(s.block.map(x=>x.t).join(', '))}"`:''}><input type="checkbox" ${s.done?'checked':''} ${s.locked?'disabled':''} onchange="raProcCheck('${_a(s.id)}',this.checked)"><span class="ra-st-t">${s.locked?raIc('lock'):''}${_e(s.t)}</span></label>`+
@@ -5542,7 +5544,7 @@ function raProcStepsView(mode, compact){
       (compact&&!isN?'':`<div class="ra-st-d">${_e(s.desc)}</div>`)+
       (ready&&s.docs.length?`<div class="ra-st-docs">${s.docs.filter(d=>names[d]).map(d=>`<button class="ra-chip btn" onclick="raGoDoc('${mode}','${d}')">${raIc('doc')}${_e(names[d])}</button>`).join('')}</div>`:'')+`</li>`; }).join('')+`</ol>`;
 }
-function raGoDoc(mode, d){ const last=RA_WIZ[mode].length-1, why=raWizGate(mode,last); RA[mode].docTab=d;
+function raGoDoc(mode, d){ const last=raWizSteps(mode).length-1, why=raWizGate(mode,last); RA[mode].docTab=d;
   if(why){ _raSave(); _toast(why); return; }
   RA[mode].step=last; _raSave(); raRerender(mode); setTimeout(raWizTop,60); }
 function raProcSide(mode){

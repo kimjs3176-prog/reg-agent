@@ -6689,7 +6689,7 @@ function _apxName(h, lines, artTitle){
   // 날짜와 개정 말만 든 괄호('(19.10.11.개정)'·'(신설 ‘23.6.30.)'), 이름이 아닌 줄(옮긴 내력·비고·표 머리 칸) — 서버 _REV_PAREN·_NOT_TITLE 과 같다
   const RV='[\\d\\s.,，․·\\-’‘\'`´′]|전부|전문|일부|제정|개정|신설|삭제|시행';
   const RVP=new RegExp('[(（<＜](?=[^)）>＞]*\\d)(?:'+RV+')+[)）>＞]','g'), RVO=new RegExp('[(（<＜](?:'+RV+')*$'), RVC=new RegExp('^(?:'+RV+')+([)）>＞])?');
-  const NOT=/^(?:[\[〔(<]?\s*(?:종전\s*)?별\s*[표지].{0,40}이\s*동|[^\s:：]{0,8}\s*번\s*호\s*[:：]|[※*□■○◎●▣◦☞]|구\s*분(?:\s|$)|(?:연|순|일련)\s*번(?:\s|$|호)|접\s*수\s*(?:번\s*호|일\s*자|연\s*월\s*일|일(?:\s|$)|$)|관리\s*번호|직\s*급\s*(?:직\s*위|$)|(?:수\s*신|발\s*신|성\s*명|소\s*속|부\s*서\s*명|사\s*업\s*명|담\s*당\s*자?|년\s*월\s*일|일\s*자|신\s*고\s*자|인\s*도\s*자|처\s*리\s*기\s*간|제\s*호)$)/;
+  const NOT=/^(?:[\[〔(<]?\s*(?:종전\s*)?별\s*[표지].{0,40}이\s*동|[^\s:：]{0,8}\s*번\s*호\s*[:：]|[※*□■○◎●▣◦☞]|구\s*분(?:\s|$)|(?:연|순|일련)\s*번(?:\s|$|호)|접\s*수\s*(?:번\s*호|일\s*자|연\s*월\s*일|일(?:\s|$)|$)|관리\s*번호|직\s*급\s*(?:직\s*위|$)|(?:수\s*신|발\s*신|성\s*명|소\s*속|부\s*서\s*명|사\s*업\s*명|담\s*당\s*자?|년\s*월\s*일|일\s*자|신\s*고\s*자|인\s*도\s*자|처\s*리\s*기\s*간|제\s*호|차\s*량\s*번\s*호|차\s*종)$|정보공개\s*시스템\s*[(（]|.{8,}(?:습니다|십시오|바랍니다)[.\s]*$)/;
   const GEN=/^(구분|항목|내용|번호|순번|연번|비고|종류|분류|대상|생략|단위)$/;
   const sp=x=>String(x||'').replace(/\s+/g,' ').trim();
   const sq=c=>{ const tk=c.split(' ');   // '표 준 계 약 서' → '표준계약서'(글자마다 띄운 제목)
@@ -6718,7 +6718,7 @@ function _apxName(h, lines, artTitle){
       if((t.match(/[가-힣]/g)||[]).length>=2 && t.length<=60 && !NOT.test(t)) nm=sq(t);
       break; } }
   for(const cand of nm?[]:[rest, ...nx]){
-    let c=sp(String(cand).replace(/\s*[(（]\s*[)）]$/,'').replace(REV,' ').replace(RVP,' ')).replace(/^[:：.·\s]+/,'');
+    let c=sp(String(cand).replace(/([가-힣)])\s*※.*$/,'$1').replace(/\s*[(（]\s*[)）]$/,'').replace(REV,' ').replace(RVP,' ')).replace(/^[:：.·\s]+/,'');
     if(/[\]〕]$/.test(c) && !/[\[〔(（]/.test(c)) c=c.slice(0,-1).trim();
     if(h.kind==='별표' && GEN.test(c.replace(/\s+/g,''))) break;
     if((c.match(/[가-힣]/g)||[]).length>=2 && c.length<=60 && !c.slice(-4).includes('관련') && !/^[<＜(\d\[]/.test(c) && !NOT.test(c) && !/[:：]\s*$/.test(c)
@@ -8636,6 +8636,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223t', d:'2026-12-23', t:'서식을 다른 이름으로 불러도 찾습니다 — “사직서”는 사직원·퇴직원, “해외출장 서류”는 국외출장 계획서처럼 그 기관이 쓰는 서식 이름으로 바꿔 보여 줍니다. AI 키 없이 새 내규를 만들 때도 위원회·물품 관리·신청 절차에 맞는 표준 조문을 채워 줍니다. 내규 사이 수치 비교는 위원회마다 다른 위원 수·임기를 빼고 실제로 맞춰 볼 곳만 보여 주며, 건강검진은 법령이나 다른 내규의 조를 “없는 조”로 잘못 알리지 않습니다'},
   {id:'u20261223s', d:'2026-12-23', t:'평소 말로 물어도 맞는 조문을 찾습니다 — “부모님 돌아가시면 휴가 며칠”, “다른 일 겸해도 되나요”, “징계받고 억울하면”, “회사 그만두려면”처럼 물으면 그 기관 내규에 있는 용어(경조사·겸직·재심·의원면직)로 바꿔 찾습니다. 내규 이름을 적은 질문은 그 내규의 조문부터 보여 줍니다. 검색·답변·자문·MCP에 모두 적용됩니다'},
   {id:'u20261223r', d:'2026-12-23', t:'내규 폐지안을 만듭니다 — 에이전트에 “여비규정 폐지해줘”라고 쓰거나 개정 화면의 “이 내규 폐지”를 누르면 폐지안·폐지 이유서·심의안건서를 만들고, 그 내규를 인용하고 있어 함께 고쳐야 할 다른 내규를 알려 줍니다. MCP의 개정 도구에서도 됩니다'},
   {id:'u20261223q', d:'2026-12-23', t:'에이전트가 조 제목을 말한 지시(“등록 신청 기준을 20일로”)를 그 조에서만 찾아 고칩니다 — 비슷한 낱말이 든 다른 조를 건드리지 않고, 값이 여럿이면 물어봅니다. “드론 안전관리 규정 신설”·“AI 활용 가이드라인 제정”처럼 새 내규를 만드는 요청도 바르게 알아듣습니다'},
@@ -9503,7 +9504,15 @@ function _revAck(k,cur){ const o=_revWatchGet(); if(o[k]){ o[k].seenRev=cur; _re
 function _revRemove(k){ const o=_revWatchGet(); delete o[k]; _revWatchSet(o); _revWatchRefreshBadge(); openRevWatch(); }
 
 // ── ⑥ 서식(별표·별지) 라이브러리 ────────────────────────────────────
-let _formsCache=null;
+let _formsCache=null, _formsAsk=0;
+// 이름으로 못 찾으면 서버가 같은 서식의 다른 이름('사직서' → '퇴직원')으로 찾아 준다
+function _formsNear(q){
+  const my=++_formsAsk;
+  setTimeout(async()=>{ if(my!==_formsAsk) return; let d=null;
+    try{ d=await (await fetch('/api/internal/forms?q='+encodeURIComponent(q))).json(); }catch(e){}
+    const inp=document.getElementById('formsQ'); if(my!==_formsAsk || !inp || inp.value!==q || !d || !(d.forms||[]).length) return;
+    _formsRender(q, d); },350);
+}
 async function openForms(){
   const body=_wpModal('formsModal','서식 라이브러리 (별표·별지)', `<div class="assist-loading"><div class="spinner"></div><span>서식 목록 불러오는 중...</span></div>`, true);
   if(!_formsCache){ try{ const r=await fetch('/api/internal/forms'); const d=await r.json(); _formsCache=(d&&d.forms)||[]; }catch(e){ _formsCache=[]; } }
@@ -9514,14 +9523,15 @@ async function openForms(){
   _formsRender('');
   const inp=document.getElementById('formsQ'); if(inp) inp.focus();
 }
-function _formsRender(q){
+function _formsRender(q, near){
   const list=document.getElementById('formsList'), cnt=document.getElementById('formsCount'); if(!list) return;
   const ql=(q||'').replace(/\s+/g,'').toLowerCase();
   const toks=(q||'').toLowerCase().split(/\s+/).filter(t=>t&&!['서식','양식','별지','별표'].includes(t));
   const all=_formsCache||[];
-  const items=ql?all.filter(f=>_formTokOk(f, toks.length?toks:[ql])):all;
-  if(cnt) cnt.textContent=`${items.length}건${ql?` (전체 ${all.length}건 중)`:''}`;
-  if(!items.length){ list.innerHTML=`<div class="fav-empty">검색 결과가 없습니다.</div>`; return; }
+  const items=near?near.forms:ql?all.filter(f=>_formTokOk(f, toks.length?toks:[ql])):all;
+  if(!near) _formsAsk++;
+  if(cnt) cnt.textContent=`${near&&near.said?`이름이 같은 서식은 없어 ‘${near.said}’ 서식을 찾았습니다 · `:''}${items.length}건${ql?` (전체 ${all.length}건 중)`:''}`;
+  if(!items.length){ list.innerHTML=`<div class="fav-empty">검색 결과가 없습니다.</div>`; if(ql.length>=2) _formsNear(q); return; }
   list.innerHTML=items.slice(0,300).map(f=>`<div class="form-item">`+
     `<div class="form-main"><span class="form-title">${escHtml(f.title||f.label)}</span>`+
     `<span class="form-sub"><span class="form-label">${escHtml(f.label)}</span>${f.basis?` (${escHtml(f.basis)})`:''} · ${escHtml(f.reg)}</span></div>`+

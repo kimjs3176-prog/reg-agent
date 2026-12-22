@@ -466,7 +466,9 @@ _CITE_PREV = re.compile(r"(?:」|』|[가-힣](?:(?<![방불편문용])법|(?<![
 _CITE_TAIL = re.compile(r"\s*(?:제\s*\d+\s*[항호]|에\s*따|에\s*의|에서|의\s|및|또는|부터|까지|각\s*호|단서|본문)")
 # parse_text 가 줄마다 쓰는 정규식
 _PT_SPLIT_HEAD = re.compile(r"(?:^|\s)(제\s*\d+\s*조(?:\s*의\s*\d+)?)$")
-_PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))")
+_PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s*제(?![가-힣]))"
+                        # 제목 없이 개정 표기만 남은 조가 앞 조 끝에 붙은 것 — “… 성립한다.(96.3.11.개정) 제 179 조 ① (93.5.18.개정)(96.3.11.삭제)”
+                        r"|(?<=[)）가-힣.])\s*(?=제\s*\d+\s*조(?:\s*의\s*\d+)?\s*①\s*(?:및\s*②\s*)?[(（][\d.,\s’'‘]+(?:신설|개정|삭\s*제)[)）])")
 _PT_END_DOT = re.compile(r"[.。]$")
 _PT_WS = re.compile(r"\s+")
 # 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
@@ -948,6 +950,40 @@ _SELF_BEFORE = re.compile(                   # “직원이 규정 제24조”�
 _ADD_BEFORE = re.compile(r"부\s*칙\s*(?:[<＜(（][^>＞)）\n]{0,40}[>＞)）])?\s*$")
 
 
+_CHAIN_SENT = re.compile(r"다[.。]\s|\n")
+_CHAIN_JOIN = re.compile(r"(?:및|또는|,|·|ㆍ|와|과|에서|부터)\s*$")
+_CHAIN_NAME = re.compile(r"」\s*(?:에|시행령|시행규칙|의)?\s*」?\s*$")
+
+
+def _drop_tail_paren(t: str) -> str:
+    """끝에 붙은 괄호(안에 괄호·낫표·마침표가 있어도)를 떼어 낸다 — “「…기준」(「…예규」를 말한다. 이하 같다)” → “「…기준」”."""
+    t = t.rstrip()
+    if t[-1:] not in (")", "）"):
+        return t
+    d = 0
+    for k in range(len(t) - 1, max(-1, len(t) - 160), -1):
+        d += (t[k] in ")）") - (t[k] in "(（")
+        if d == 0:
+            return t[:k].rstrip()
+    return t
+
+
+def _ext_chain(text: str, pos: int) -> bool:
+    """이 내규에 없는 조를 가리키는 인용이 실은 앞에 적은 법령·다른 내규의 조인지 — “「복무규정」 제16조에 의한 … 및 제16조의3에 의한”,
+    “「…집행기준」(「…예규」를 말한다) 제70조의4”. 같은 문장에서 이어진 것만 본다."""
+    lo = max(0, pos - 260)
+    cuts = [m.end() for m in _CHAIN_SENT.finditer(text, lo, pos)]
+    b = text[max(lo, cuts[-1] if cuts else lo):pos]
+    if _SELF_BEFORE.search(b):
+        return False
+    if _CHAIN_NAME.search(_drop_tail_paren(text[lo:pos])):
+        return True
+    if not _CHAIN_JOIN.search(b):
+        return False
+    refs = [m for m in _REF.finditer(b)]
+    return any(_ref_is_external(b, m.start()) for m in refs) and not any(_SELF_BEFORE.search(b[:m.start()]) for m in refs)
+
+
 def _ref_is_external(text: str, pos: int) -> bool:
     """pos 위치의 '제N조'가 다른 법령·내규 인용인지(바로 앞 문맥 기준)."""
     before = text[max(0, pos - 100):pos]      # 긴 법령명(「국가를 당사자로 하는 … 시행령(이하 “…”)」)도 낫표째 본다
@@ -1263,17 +1299,19 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
 
     names = {}
     for a in arts:
-        k = art_key(a["no"])
-        names.setdefault(k, []).append(a)
+        if not a.get("deleted"):          # “제7조 <삭제>” 줄이 새 제7조 곁에 남은 것은 번호 중복이 아니다
+            names.setdefault(art_key(a["no"]), []).append(a)
     # (1) 조 번호: 중복·순서·결번
     prev = None
     for a in arts:
         k = art_key(a["no"])
+        if a.get("deleted") and k in names:
+            continue
         if len(names.get(k, [])) > 1 and names[k][0] is a:
             add("error", "dup", a["no"], f"{art_label(a['no'])}가 {len(names[k])}번 나옵니다.")
         if _L_BRANCH0.fullmatch(str(a["no"] or "")):          # “제1조의0”은 제1조로 읽히지 않게 따로 알린다
             add("error", "branch0", a["no"], f"제{k[0]}조의0은 없는 가지 번호입니다. 가지 조는 ‘의2’부터 붙입니다.")
-        if prev and k <= prev:
+        if prev and k <= prev and len(names.get(k, [])) < 2:      # 같은 번호가 둘이면 '중복'으로만 알린다
             add("error", "order", a["no"], f"{art_label(a['no'])}가 앞 조문보다 번호가 작거나 같습니다(순서 확인).")
         if prev and k[1] == 0 and k[0] > prev[0] + 1:
             miss = f"제{prev[0] + 1}조" + (f"~제{k[0] - 1}조" if k[0] - 1 > prev[0] + 1 else "")
@@ -1330,6 +1368,8 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
             ends = re.findall(r"제\s*(\d+)\s*조", raw)
             if re.search(r"부터|내지", raw) and (art_key(rno) in gone or art_key(rno)[0] not in map(int, ends)):
                 continue                      # “제17조부터 제26조까지” 사이에 삭제된 조가 끼어도 틀린 인용이 아니다
+            if art_key(rno) not in have and _ext_chain(body, pos):
+                continue                      # 앞에 적은 법령·다른 내규의 조에 이어진 인용
             if art_key(rno) not in have and rno not in seen:
                 seen.add(rno)
                 add("error", "ref", no, f"{lbl}에서 인용한 {art_label(rno)}가 이 내규에 없습니다: “{raw.strip()}”", term=raw.strip())
@@ -1983,6 +2023,43 @@ def _purpose_of(title: str) -> str:
     return t if len(t) >= 2 and not re.search(r"[○△□]", t) else "○○"
 
 
+def _thing_obj(subj: str) -> str:
+    """“공용 전기자전거 관리” → “공용 전기자전거를”."""
+    t = re.sub(r"\s*(?:및\s*)?(?:관리|운영|운용|이용|사용|활용|대여)(?:\s*(?:및|·)\s*(?:관리|운영|운용|이용|사용|활용|대여))*$", "", subj).strip() or subj
+    return t + _josa(t, ("을", "를"))
+
+
+def _std_articles(title: str, purpose: str, kind: str, head_ga: str) -> list:
+    """담을 내용을 적지 않은 제정안의 표준 조 [(제목, 본문)] — 위원회·물건 관리·신청 절차에 따라 고른다. 정할 값은 ○○으로 비워 둔다."""
+    s = title + " " + purpose
+    subj = _purpose_of(title)
+    if re.search(r"(?:위원회|협의회|심의회)", title):
+        w = re.search(r"([가-힣·]*(?:위원회|협의회|심의회))", title).group(1)
+        c = re.search(r"(?:위원회|협의회|심의회)$", w).group(0)
+        return [("설치 및 기능", f"{w}(이하 “{c}”라 한다)는 다음 각 호의 사항을 심의한다.\n1. ○○에 관한 사항\n2. ○○에 관한 사항\n3. 그 밖에 위원장이 필요하다고 인정하는 사항"),
+                ("구성", f"① {c}는 위원장 1명을 포함한 ○명 이내의 위원으로 구성한다.\n② 위원장은 ○○이 되고, 위원은 {head_ga} 지명하거나 위촉한다.\n③ {c}의 사무를 처리하기 위하여 간사 1명을 두며, 간사는 ○○부서의 장이 된다."),
+                ("임기", "위촉한 위원의 임기는 ○년으로 하며, ○차례만 연임할 수 있다."),
+                ("회의", f"① 위원장은 {c}의 회의를 소집하고 그 의장이 된다.\n② 회의를 소집하려면 회의 개최 ○일 전까지 일시·장소와 안건을 위원에게 알려야 한다.\n③ 회의는 재적위원 과반수의 출석으로 개의하고, 출석위원 과반수의 찬성으로 의결한다."),
+                ("위원의 제척·기피·회피", f"① 위원이 안건과 직접 이해관계가 있으면 그 안건의 심의·의결에서 제척된다.\n② 당사자는 위원에게 공정한 심의를 기대하기 어려운 사정이 있으면 {c}에 기피를 신청할 수 있다.\n③ 위원이 제1항의 사유에 해당하면 스스로 그 안건의 심의·의결에서 회피하여야 한다."),
+                ("회의록", "간사는 회의 일시·장소, 출석위원, 심의 내용과 의결 결과를 적은 회의록을 작성하여 보관하여야 한다."),
+                ("수당", "회의에 출석한 외부 위원에게는 예산의 범위에서 수당과 여비를 지급할 수 있다.")]
+    thing = re.search(r"차량|자전거|킥보드|드론|장비|기기|물품|비품|시설|회의실|숙소|관사|사택|노트북|도서|열쇠|카드", s)
+    apply = thing or re.search(r"신청|승인|허가|지원|대여|이용|사용|활용|동반|근무|휴가|파견|연수", s)
+    core = re.sub(r"\s*(?:운영|관리)$", "", subj) or subj
+    out = [("담당부서", f"① {subj}에 관한 업무는 ○○부서가 담당한다.\n② ○○부서의 장은 {subj}의 현황을 파악하고 필요한 조치를 하여야 한다.")]
+    if apply:
+        who = (f"{_thing_obj(subj)} 사용하려는" if thing else f"{core}{_josa(core, ('을', '를'))} 하려는")
+        out += [("신청", f"{who} 직원은 ○일 전까지 다음 각 호의 사항을 적어 ○○부서의 장에게 신청하여야 한다.\n1. 신청인의 소속과 성명\n2. {'사용 ' if thing else ''}목적과 기간\n3. 그 밖에 필요한 사항"),
+                ("승인", "① ○○부서의 장은 제5조에 따른 신청을 받으면 ○일 이내에 승인 여부를 정하여 신청인에게 알려야 한다.\n② ○○부서의 장은 신청한 내용이 사실과 다르거나 승인한 목적과 다르게 쓰인 때에는 승인을 취소할 수 있다.")]
+    out.append(("준수사항", "직원은 다음 각 호의 사항을 지켜야 한다.\n1. ○○\n2. ○○\n3. ○○"))
+    if thing:
+        out += [("기록 관리", "○○부서의 장은 사용 현황을 관리대장에 기록하고 ○년간 보관하여야 한다."),
+                ("분실·훼손", "① 사용 중 분실하거나 훼손한 직원은 지체 없이 ○○부서의 장에게 알려야 한다.\n② 고의 또는 중대한 과실로 분실하거나 훼손한 경우에는 변상하게 할 수 있다.")]
+    else:
+        out.append(("점검", f"○○부서의 장은 {core} 상황을 연 ○회 이상 점검하고, 그 결과에 따라 필요한 조치를 하여야 한다."))
+    return out
+
+
 def template_enact(b: dict) -> dict:
     """AI 없이 쓰는 표준 조문 골격."""
     title = (b.get("title") or "○○ 운영규칙").strip()
@@ -1992,7 +2069,8 @@ def template_enact(b: dict) -> dict:
     eun = _josa(kind)
     purpose = (b.get("purpose") or "").strip().rstrip(".") or _purpose_of(title)   # 비우면 내규명에서(“업무용 드론 운영지침” → 업무용 드론 운영)
     # “안전관리에 관한 사항을 정함” → “안전관리” (뒤에 “에 필요한 사항”을 붙이므로 겹치지 않게)
-    purpose = re.sub(r"\s*(?:에\s*관한|에\s*필요한)\s*사항(?:\s*을\s*정함|\s*을\s*정한다)?$|\s*을\s*정함$", "", purpose) or "○○"
+    purpose = re.sub(r"\s*(?:을|를)?\s*(?:정|규정|마련)(?:함|한다|하기\s*위함|하기\s*위하여|하기\s*위해|하려는\s*것임|하고자\s*함|하려\s*함)(?:을\s*목적으로\s*(?:함|한다))?$", "", purpose)
+    purpose = re.sub(r"\s*(?:에\s*관한|에\s*필요한)\s*사항$", "", purpose).strip() or "○○"
     dels = b.get("delegations") or []
     basis = ""
     if dels:
@@ -2031,6 +2109,10 @@ def template_enact(b: dict) -> dict:
                     f"\n1. ○○\n2. ○○")
         arts.append({"no": str(n), "title": t or "○○", "body": body})
         n += 1
+    if n == 4 and not parent and not dels and not (b.get("outline") or b.get("refs")):   # 담을 내용을 적지 않았으면 내규 성격에 맞는 표준 조로 채운다
+        for t, body in _std_articles(title, purpose, kind, head_ga):
+            arts.append({"no": str(n), "title": t, "body": body})
+            n += 1
     # 다른 기관 규정의 조 구성: 주요 내용에 없는 조를 같은 문형으로 더하고 출처를 남긴다(본문은 ○○ — 옮겨 쓰지 않는다)
     def same(a, k):
         h = _outline_norm(a["title"])
@@ -3783,7 +3865,7 @@ def ra_bulk():
     for g in regs_out:
         sen = [_bulk_sentence([pr for a in g["articles"] for pr in a.pop("pairs")], old, new)] if g["articles"] else []
         sen += [_bulk_appx_sentence(x, old, new) for x in g["appx"]]                    # 별표·서식: “별표 9 중 “기획조정실”을 각각 “경영기획실”로 한다.”
-        g["amend_text"] = f"{g['reg']} 일부를 다음과 같이 개정한다.\n" + "\n".join(sen)
+        g["amend_text"] = f"{_plain_title(g['reg'])} 일부를 다음과 같이 개정한다.\n" + "\n".join(sen)
     return jsonify({"success": True, "old": old, "new": new, "total": total,
                     "reg_count": len(regs_out), "regs": regs_out})
 
@@ -4322,6 +4404,14 @@ def _cf_rel() -> set:
     return rel
 
 
+_CF_BOARD = re.compile(r"위원(?:회|장)[^.。]{0,50}\d+\s*(?:명|인)(?![가-힣]*\s*(?:찬성|출석))|위원(?:회|장)?[^.。]{0,60}(?:위원|명|인)\S{0,4}\s*구성|위원(?:장|들)?의\s*임기|임기는")
+
+
+def _cf_boards(a: dict, b: dict, rel: set) -> bool:
+    """서로 다른 위원회의 위원 수·임기 — 위원회마다 정하는 값이라 견주지 않는다(규정과 그 세칙·인용한 내규 사이는 견준다)."""
+    return ((a["slug"], b["slug"]) not in rel and bool(_CF_BOARD.search(a["text"]) and _CF_BOARD.search(b["text"])))
+
+
 def _cf_side(x: dict) -> dict:
     return {"slug": x["slug"], "title": x["title"], "no": x["no"], "art": x["art"], "text": x["text"][:240], "vals": x["vals"]}
 
@@ -4360,6 +4450,8 @@ def conflicts() -> dict:
         if any(items[j]["vals"] == it["vals"] for j in js):
             continue                              # 대응 쪽에 같은 수치 문장이 따로 있다
         jt = items[js[0]]
+        if _cf_boards(it, jt, rel):
+            continue
         key = tuple(sorted([(it["slug"], it["no"], it["text"]), (jt["slug"], jt["no"], jt["text"])]))
         if key in seen:
             continue
@@ -4390,7 +4482,8 @@ def conflict_check(slug: str, changes: list) -> list:
             items = _cf_index()[0]
             places = [{**_cf_side(items[j]), "same_reg": bool(reg) and items[j]["slug"] == reg["slug"],
                        "related": bool(reg) and (reg["slug"], items[j]["slug"]) in rel,
-                       "same_as_old": items[j]["vals"] == oc["vals"]} for j in js]
+                       "same_as_old": items[j]["vals"] == oc["vals"]} for j in js
+                      if not (reg and _cf_boards({"slug": reg["slug"], "text": oc["text"]}, items[j], rel))]
             places = [p for p in places if p["vals"] != nc["vals"]]
             if places:
                 places.sort(key=lambda p: (not p["same_reg"], not p["related"], not p["same_as_old"]))
