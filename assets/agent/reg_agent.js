@@ -1315,7 +1315,7 @@ function raSenPreviewX(x){ return raXChanged(x)?`<div class="ra-sen">${raIc('doc
 // 고친 조문과 관련된 별표(머리 줄에 그 조를 적은 것)를 수정안 칸에 담는다 — 에이전트·직접 고치기에서 함께 쓴다
 // ── 지시문의 수치(“일비를 3만원으로”)를 조문·별표에 바로 반영한다. 표는 머리 줄과 행의 칸 수가 맞아 열을 확정할 수 있을 때만 바꾸고,
 //    조문은 그 낱말 바로 뒤(30자 안)의 같은 단위 숫자만 바꾼다. 확정할 수 없으면 손대지 않는다(사용자가 확인·수정). ──
-const RA_VQ_UNIT='만\\s*원|천\\s*원|원|일|개월|년|시간|퍼센트|%|회|명|인|세|배|점';
+const RA_VQ_UNIT='억\\s*원|천\\s*만\\s*원|백\\s*만\\s*원|만\\s*원|천\\s*원|원|일|개월|년|시간|퍼센트|%|회|명|인|세|배|점';
 // “일수·금액·기간·한도”처럼 그 자체로는 무엇인지 모르는 말은 앞 낱말(“연차휴가 일수” → 연차휴가)을 열쇠로 쓴다
 const RA_VQ_GENERIC=/^(?:일수|금액|기간|한도|횟수|시간|비율|요율|액수|상한액?|하한액?|기준액?|단가|수당액|지급액|지급률|일|액|수|이상|이하|미만|초과|이내|매월|매년|연간|현행)$/;
 // 금액·기간 한 덩어리 — “2만5천원”·“25,000원”·“3만 원”·“14일”. 앞이 숫자·쉼표면(“25,000”의 “000”) 잡지 않는다
@@ -1356,12 +1356,14 @@ function raVqReq(t){
   if(RA_VQ_GENERIC.test(key)){ const pv=String(m[1]||'').replace(/의$/,''); if(!pv||pv.length<2||/^(?:제\d+조|조문|내규|규정)$/.test(pv)) return null; key=pv; }
   if(key.length<2) return null;
   let n=parseFloat(m[3].replace(/,/g,'')), u=m[4].replace(/\s/g,'');
-  if(u==='만원'){ n*=10000; u='원'; } else if(u==='천원'){ n*=1000; u='원'; } else if(u==='퍼센트') u='%'; else if(u==='인') u='명';
+  if(u==='억원'||u==='천만원'||u==='백만원'){ n=raVqNum(n,u); u='원'; } else if(u==='만원'){ n*=10000; u='원'; } else if(u==='천원'){ n*=1000; u='원'; } else if(u==='퍼센트') u='%'; else if(u==='인') u='명';
   return {key, val:n, unit:u};
 }
-function raVqNum(num, unit){ const n=parseFloat(String(num).replace(/,/g,'')); const u=String(unit||'').replace(/\s/g,''); return u==='만원'?n*10000:u==='천원'?n*1000:n; }
+function raVqNum(num, unit){ const n=parseFloat(String(num).replace(/,/g,'')); const u=String(unit||'').replace(/\s/g,''); return u==='억원'?n*1e8:u==='천만원'?n*1e7:u==='백만원'?n*1e6:u==='만원'?n*10000:u==='천원'?n*1000:n; }
 function raVqFmt(v, num, unit){                 // 원래 표기(2만원·25,000·25000)를 따라 새 값을 쓴다
   const u=String(unit||'').replace(/\s/g,'');
+  const big={억원:1e8,천만원:1e7,백만원:1e6}[u];
+  if(big){ const x=v/big; return x>=1&&Number.isInteger(x*10)?String(x)+unit:v>=1e8&&Number.isInteger(v/1e7)?String(v/1e8)+'억원':(v/10000).toLocaleString('en-US')+'만원'; }
   if(u==='만원'){ const x=v/10000; return (Number.isInteger(x)?String(x):String(+x.toFixed(2)))+String(unit).replace(/^만/,'만'); }
   if(u==='천원'){ const x=v/1000; return (Number.isInteger(x)?String(x):String(+x.toFixed(2)))+unit; }
   return (/,/.test(num)||(v>=10000&&/,/.test(String(num))))?v.toLocaleString('en-US')+(unit||''):String(v)+(unit||'');
@@ -1656,19 +1658,21 @@ function raDelArts(text){
 }
 // “제26조 제2항 삭제”·“제7조제1항제3호를 삭제” — 그 항·호만 “② 삭제”로 바꾼다(번호는 당기지 않는다). 그 단위를 찾지 못하면 손대지 않는다
 function raDelUnits(text){
-  const out=[], re=new RegExp(RA_REQ_ART+'(?:\\s*[(（][^)）\\n]{0,60}[)）])?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*항)?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*호)?\\s*(?:을|를|은|는|도)?\\s*삭제(?!\\s*(?:하지|되지|하면|되면|된))','g');
-  String(text||'').replace(re,(x,a,b,h,ho)=>{ if(h||ho) out.push({no:b?`${a}의${b}`:a, h:+(h||0), ho:+(ho||0)}); return x; });
+  const out=[], re=new RegExp(RA_REQ_ART+'(?:\\s*[(（][^)）\\n]{0,60}[)）])?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*항)?\\s*(?:의\\s*)?(?:제?\\s*(\\d{1,2})\\s*호)?\\s*(?:의\\s*)?(?:([가나다라마바사아자차카타파하])\\s*목)?\\s*(?:을|를|은|는|도)?\\s*삭제(?!\\s*(?:하지|되지|하면|되면|된))','g');
+  String(text||'').replace(re,(x,a,b,h,ho,mk)=>{ if((h||ho)&&(!mk||ho)) out.push({no:b?`${a}의${b}`:a, h:+(h||0), ho:+(ho||0), mk:mk||''}); return x; });
   return out;
 }
 function raDelUnitsApply(A, us){
-  const done=[], miss=[];
-  us.forEach(u=>{ const o=raOld(u.no), lb=`${raLbl(u.no)}${u.h?`제${u.h}항`:''}${u.ho?`제${u.ho}호`:''}`; if(!o||o.deleted){ miss.push(lb); return; }
+  const done=[], miss=[], gone=[];
+  us.forEach(u=>{ const o=raOld(u.no), lb=`${raLbl(u.no)}${u.h?`제${u.h}항`:''}${u.ho?`제${u.ho}호`:''}${u.mk?`${u.mk}목`:''}`; if(!o||o.deleted){ miss.push(lb); return; }
     const had=A.changes.find(x=>x.no===u.no), all=raUnits(had?had.body:o.body);
-    const hit=all.filter(x=>x.h===u.h&&(!u.ho||x.ho===u.ho));                     // 항을 지우면 그 항의 호·목도 함께
-    if(!hit.length||(had&&had.type==='delete')||hit[0].lv!==(u.ho?'ho':'h')){ miss.push(lb); return; }
-    const mk=(u.ho?hit[0].text.match(/^\d{1,2}\./):hit[0].text.match(/[①-⑳㉑-㉟㊱-㊿]/))[0], nb=all.filter(x=>x===hit[0]||!hit.includes(x)).map(x=>x===hit[0]?`${mk} 삭제`:x.text).join('\n');
+    const hit=all.filter(x=>x.h===u.h&&(!u.ho||x.ho===u.ho)&&(!u.mk||x.mk===u.mk));   // 항을 지우면 그 항의 호·목도 함께
+    if(!hit.length||(had&&had.type==='delete')||hit[0].lv!==(u.mk?'mk':u.ho?'ho':'h')){ miss.push(lb); return; }
+    if(/^삭\s*제(?![가-힣])/.test(raUBody(hit[0]).trim())){ gone.push(lb); return; }
+    const mk=(u.mk?[u.mk+'.']:u.ho?hit[0].text.match(/^\d{1,2}\./):hit[0].text.match(/[①-⑳㉑-㉟㊱-㊿]/))[0], nb=all.filter(x=>x===hit[0]||!hit.includes(x)).map(x=>x===hit[0]?`${mk} 삭제`:x.text).join('\n');
     if(had) had.body=nb; else { A.sel[u.no]=true; A.changes.push({type:'modify',no:u.no,title:o.title,body:nb,why:`지시문대로 ${lb} 삭제`}); }
     done.push(lb); });
+  if(!done.length&&!miss.length){ A.valNote=`${gone.join(', ')}${raJosa(gone[gone.length-1],['은','는'])} 현행에서 이미 삭제된 자리입니다. 번호를 확인하세요.`; return {n:0, notes:[], delMiss:A.valNote}; }
   if(!done.length){ A.valNote=`${miss.join(', ')}${raJosa(miss[miss.length-1],['을','를'])} 이 ${RA_ORG.reg_word}에서 찾지 못해 지우지 않았습니다. 조·항·호 번호를 확인하세요.`; return {n:0, notes:[], delMiss:A.valNote}; }
   A.changes.sort((x,y)=>raCmp(x.no,y.no));
   const all=done.join(', '), ul=raEul(done[done.length-1]);
@@ -2242,15 +2246,15 @@ function raUnits(body){
     const ln=raw.trim(); if(!ln) return;
     const mh=ln.match(/^(?:[(（<＜〈\[](?:전문\s*|일부\s*|본조\s*)?(?:개정|신설|제정|시행)[^()（）<>＜＞〈〉\[\]]{0,120}[)）>＞〉\]]\s*)*([①-⑳㉑-㉟㊱-㊿])/);   // “(개정 2016.10.31.) ① …” 도 제1항
     if(mh){ h=RA_HANG.indexOf(mh[1])+1; ho=0; out.push({lv:'h',h,ho:0,mk:'',text:ln}); return; }
-    const m1=ln.match(/^(\d{1,2})\.\s/); if(m1){ ho=+m1[1]; out.push({lv:'ho',h,ho,mk:'',text:ln}); return; }
-    const m2=ln.match(/^([가-하])\.\s/); if(m2&&ho){ out.push({lv:'mk',h,ho,mk:m2[1],text:ln}); return; }
+    const m1=ln.match(/^(\d{1,2})\.(?!\d)/); if(m1){ ho=+m1[1]; out.push({lv:'ho',h,ho,mk:'',text:ln}); return; }
+    const m2=ln.match(/^([가나다라마바사아자차카타파하])\.(?!\d)/); if(m2&&ho){ out.push({lv:'mk',h,ho,mk:m2[1],text:ln}); return; }
     if(!out.length){ out.push({lv:'b',h:0,ho:0,mk:'',text:ln}); return; }
     out[out.length-1].text+='\n'+ln;            // 단서·이어지는 줄
   });
   return out;
 }
 function raUKey(u){ return u.lv+'|'+u.h+'|'+u.ho+'|'+u.mk; }
-function raUBody(u){ return u.text.replace(/^(?:[①-⑳㉑-㉟㊱-㊿]\s*|\d{1,2}\.\s+|[가-하]\.\s+)/,''); }
+function raUBody(u){ return u.text.replace(/^(?:[①-⑳㉑-㉟㊱-㊿]\s*|\d{1,2}\.(?!\d)\s*|[가나다라마바사아자차카타파하]\.(?!\d)\s*)/,''); }
 // 단위 이름: 제5조제2항제3호가목, 아래에 호가 있는 항(또는 조 본문)은 “각 호 외의 부분”
 function raULbl(no, u, all){
   let s=raLbl(no);
@@ -2330,7 +2334,7 @@ function raSubstAll(o, n){
 // 항·호를 중간에 끼워 넣어 뒤 번호가 밀린 경우(다른 내용은 그대로) → 법제 문형
 // “제5조제4항을 제5항으로, 제3항을 제4항으로 하고, 같은 조에 제3항을 다음과 같이 신설한다.” 못 다루면 null
 function raShiftInsert(L, O, N){
-  const strip=t=>t.replace(/^(?:[①-⑳㉑-㉟㊱-㊿]\s*|\d{1,2}\.\s+)/,'');
+  const strip=t=>t.replace(/^(?:[①-⑳㉑-㉟㊱-㊿]\s*|\d{1,2}\.(?!\d)\s*)/,'');
   const blocks=(us,lv,h)=>{ const out=[], rest=[]; let cur=null;      // 같은 부모의 lv 단위 묶음(아래 단위 포함)과 그 밖의 줄
     us.forEach(u=>{ if(u.lv===lv&&(lv==='h'||u.h===h)){ cur={n:lv==='h'?u.h:u.ho, us:[u]}; out.push(cur); }
       else if(cur&&(lv==='h'?u.lv!=='b':(u.lv==='mk'&&u.h===h&&u.ho===cur.n))) cur.us.push(u);
@@ -2440,7 +2444,7 @@ function raAmendSentences(oldA, ch){
 // 개정문 역적용 — 만든 개정문을 현행에 다시 적용해 수정안과 같은지 스스로 검증한다(왕복 검증)
 // raAmendSentences·raDocLaw 가 쓰는 문형만 읽는다. 못 읽는 문장은 errors 에 남긴다
 // ══════════════════════════════════════════════════════════════════════════
-const RA_UMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.\s|[가-하]\.\s)/;
+const RA_UMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.(?!\d)|[가나다라마바사아자차카타파하]\.(?!\d))/;
 const RA_DELMARK=/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.|[가-하]\.)\s*삭\s*제(?:\s*[<＜(（〔\[][^>＞)）〕\]]{0,30}[>＞)）〕\]])?$/;   // “3. 삭제”·“② 삭 제”·“③ 삭제 <2026. 1. 1.>”
 // 머리 문장을 낱 문장으로: “…하고, 같은 조 …” / “…하며, …” — 따옴표 안은 자르지 않는다
 function raRtSplit(head){
@@ -5436,7 +5440,7 @@ function raAlioSet(mode, q, R){
 }
 // ── 유관기관 수치 비교: 개정하는 항목의 금액·일수를 다른 기관 사규에서 찾아 분포로 ─────────────
 const RA_VAL_UNITS=['원','일','개월','년','시간','%','회'];
-function raValNum(m){ const n=parseFloat(String(m[1]).replace(/,/g,'')), u=String(m[2]).replace(/\s/g,''); return u==='만원'?n*10000:u==='천원'?n*1000:n; }
+function raValNum(m){ const n=parseFloat(String(m[1]).replace(/,/g,'')), u=String(m[2]).replace(/\s/g,''); return u==='억원'?n*1e8:u==='천만원'?n*1e7:u==='백만원'?n*1e6:u==='만원'?n*10000:u==='천원'?n*1000:n; }
 function raValUnit(u){ u=String(u).replace(/\s/g,''); return /원$/.test(u)?'원':u==='퍼센트'?'%':u; }
 // 개정안에서 수치를 바꾼 첫 문장 → 항목 낱말·단위·현행/개정 값(담당자가 고칠 수 있다)
 function raValGuess(){
