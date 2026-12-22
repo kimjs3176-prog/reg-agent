@@ -44,6 +44,11 @@ def test_glued_items_are_split_only_in_sequence():
     assert keep in tidy(HEAD + "제2조(기타)\n" + keep)
 
 
+def test_glued_items_in_corner_brackets():
+    out = tidy(HEAD + "제2조(규정) 다음 규정이다.\n가.｢이사회규정｣나.｢직제규정｣다.｢인사규정｣라.삭제\n마.｢급여규정｣\n")
+    assert "가.｢이사회규정｣\n나.｢직제규정｣\n다.｢인사규정｣\n라.삭제\n마." in out
+
+
 def test_roman_page_foot_inside_sentence():
     t = HEAD + ("제2조(교육) ① 강사는 분야별 양성과정을 수료하감사규정Ⅸ-1 - 2 -여야 한다.\n감사규정Ⅸ-1 - 3 -\n"
                 "② 끝.\n")

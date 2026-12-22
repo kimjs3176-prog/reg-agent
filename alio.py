@@ -1072,7 +1072,7 @@ def _split_mok(ln: str) -> list:
     cuts, start = [], k
     while k < len(_MOK_SEQ):
         h = None
-        for x in re.finditer(r"(?<=[가-힣)>])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「“(\d])", ln[base:]):
+        for x in re.finditer(r"(?<=[가-힣)>」｣”])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「｢“(\d])", ln[base:]):
             at = base + x.start() + len(x.group(0)) - 2
             if _MOK_SEQ[k] == "다" and (ln[:at].rstrip()[-1:] in _DA_VERB or re.match(r"다\.\s?(?:다만|단,)", ln[at:])):
                 continue
@@ -1095,11 +1095,11 @@ def _split_items(ln: str, nxt: str) -> list:
     if m:
         cur, tail = int(m.group(1) or m.group(2)), re.match(r"(\d{1,2})\.", nxt)
         end = int(tail.group(1)) if tail else 0
-        head = lambda k: re.compile(r"(?<=[가-힣)>])\s?" + str(k) + r"\.(?=\s?(?:\d{1,5}\s?)?[가-힣「“(])")      # noqa: E731
+        head = lambda k: re.compile(r"(?<=[가-힣)>」｣”])\s?" + str(k) + r"\.(?=\s?(?:\d{1,5}\s?)?[가-힣「｢“(])")      # noqa: E731
     elif mk and mk.group(1) in _MOK_SEQ:
         cur, tail = _MOK_SEQ.index(mk.group(1)), re.match(r"([가-하])\.", nxt)
         end = _MOK_SEQ.find(tail.group(1)) if tail else 0
-        head = lambda k: re.compile(r"(?<=[가-힣)>])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「“(])")                 # noqa: E731
+        head = lambda k: re.compile(r"(?<=[가-힣)>」｣”])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「｢“(])")                 # noqa: E731
     else:
         return [ln]
     if not cur + 1 < end <= cur + 6:                      # 다음 줄이 바로 다음 번호면 빠진 것이 없다

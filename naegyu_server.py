@@ -6640,7 +6640,8 @@ def _ask_terms(q: str) -> list:
     return sorted(out)
 
 
-_ASK_SUBGROUP = re.compile(r"공무정규직|공무직|무기계약|기간제|계약직|비정규직|촉탁|파견|휴직자|임원|전문위원|민간전문가|해외사무소|연구소|인턴")
+_ASK_SUBGROUP = re.compile(r"공무정규직|공무직|무기계약|기간제|계약직|비정규직|촉탁|파견|휴직자|임원|전문위원|민간전문가|해외사무소|연구소|인턴"
+                           r"|시간선택제|단시간|위촉직|전공의|임금피크제|청원경찰")
 
 
 def _ask_subgroup(title: str, q: str) -> float:
@@ -6660,6 +6661,37 @@ def _ask_days_boost(q: str, art_title: str, text: str) -> float:
     if re.search(r"수당|보상|급여", art_title or "") and not re.search(r"수당|보상|급여|돈|금액", q):
         return 0.7
     return 1.3 if _ASK_DAYS_A.search(text or "") else 1.0
+
+
+_ASK_FORM_Q = re.compile(r"서식|양식|별지|신청서|대장|보고서|확인서|서약서|동의서|통지서|명세서|계획서|서류|작성")
+_ASK_PENALTY = re.compile(r"감봉|정직|견책|강등|근신|파면|해임")
+_ASK_PENALTY_ART = re.compile(r"징계(?:의|처분의)?(?:효력|효과|종류)")
+
+
+def _ask_title_fit(q: str, art_title: str, text: str = "", reg: str = "") -> float:
+    """질문이 조 제목과 그대로 맞으면 그 조문을 위로 — '재택근무'는 제28조(재택근무), '보수 지급일'은 제16조(보수 지급일)부터.
+    '감봉 기간'처럼 징계 하나를 물으면 그 내용을 정한 징계의 종류·효력 조문을 위로.
+    일부 직군 내규(시간선택제·임원 등)는 질문이 그 직군을 말했을 때만 올린다."""
+    if reg and _ask_subgroup(reg, q) < 1:
+        return 1.0
+    at = _ask_norm(re.sub(r"[(（][^)）]*[)）]", "", art_title or "")).replace("․", "").replace("‧", "")
+    if not at:
+        return 1.0
+    words = [w for w in re.split(r"\s+", str(q or "").strip()) if w and w not in _ASK_FILLER]
+    nq = _ask_norm("".join(words)).replace("․", "")
+    if len(nq) < 2:
+        return 1.0
+    loose = lambda s: re.sub(r"의(?=[가-힣]{2})|등$", "", s)
+    if loose(at) == loose(nq):
+        return 2.0
+    if _ASK_PENALTY.search(nq) and not re.search(r"해임건의|정직(?:하|성)", nq) and _ASK_PENALTY_ART.search(at) and _ASK_PENALTY.search(nq).group(0) in (text or ""):
+        return 1.8
+    if len(words) >= 2 and all(_ask_norm(w) in at for w in words):
+        return 1.5
+    rest = [w for w in words if _ask_norm(w) not in _ask_norm(reg)] if reg else words    # '보수 지급일' → 「보수규정」 제4조(지급일)
+    if rest and len(rest) < len(words) and loose(at) == loose(_ask_norm("".join(rest))):
+        return 1.8
+    return 1.0
 
 
 _ASK_OFF_ANCHOR = 0.3                              # 핵심어가 없는 조문의 점수 배수
@@ -6706,7 +6738,7 @@ def _ask_related(q: str, n: int = 8) -> list:
         if sc:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
             sc *= _ask_subgroup(title, q)
-            sc *= _ask_days_boost(q, at, text)
+            sc *= _ask_days_boost(q, at, text) * _ask_title_fit(q, at, text, title)
             if anchors and not any(a in text or a in head for a in anchors):
                 sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))
