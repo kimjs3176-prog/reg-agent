@@ -448,8 +448,26 @@ def register(app, A):
             more = f" 등 {len(c)}개" if len(c) > 10 else ""
             raise ToolError(f"'{name}'{_josa(name, '으로', '로')} 찾은 내규가 여러 개입니다: {', '.join(c[:10])}{more}. "
                             "이 중 맞는 규정명으로 다시 부르세요.")
-        hint = f" 비슷한 이름: {', '.join(c)}" if c else " list_regulations 로 이름을 확인하세요."
+        hint = f" 비슷한 이름: {', '.join(c)}." if c else ""
+        hint = hint + _topic_hint(name) or " list_regulations 로 이름을 확인하세요."
         raise ToolError(f"'{name}' 내규를 찾지 못했습니다.{hint}")
+
+    def _topic_hint(name: str) -> str:
+        """그 이름의 규정이 없어도 같은 일을 정한 조문이 있으면 알려 준다('여비규정' 없음 → 「복무요령」 제60조(국내여비))."""
+        stem = re.sub(r"\s*(?:에\s*관한\s*)?(?:규정|규칙|세칙|내규|요령|지침|기준|예규|매뉴얼)$", "", name).strip()
+        if len(stem) < 2 or stem == name:
+            return ""
+        try:
+            rows = [x for x in A._ask_related(stem, 12) if stem in str(x.get("art_title") or "")]
+            regs = [x["reg"] for x in rows]
+            rows = sorted(rows, key=lambda x: (-regs.count(x["reg"]) * A._ask_subgroup(x["reg"], stem), regs.index(x["reg"])))[:3]   # 그 일을 많이 정한 규정부터
+        except Exception as e:
+            print(f"[mcp] 관련 조문 안내 실패: {e}")
+            return ""
+        if not rows:
+            return ""
+        return (f" 같은 이름의 규정은 없지만 '{stem}'{_josa(stem, '은', '는')} 다음 조문에 있습니다: "
+                + ", ".join(f"「{x['reg']}」 제{x['art'].replace('의', '조의', 1) if '의' in x['art'] else x['art'] + '조'}({x['art_title']})" for x in rows) + ".")
 
     def _meta_line(reg: dict) -> str:
         bits = [x for x in (reg.get("category", ""), reg.get("revision", "")) if x]

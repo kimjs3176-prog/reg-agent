@@ -17,7 +17,7 @@ def _offenders(css):
         for m in BAD.finditer(body):
             if m.group(1) is not None and float(m.group(1)) < 2:
                 continue
-            if sel in ALLOW or any(sel.endswith(a) or sel.startswith(a + ":") for a in ALLOW):
+            if sel in ALLOW or any(sel.endswith(a) or a + ":" in sel for a in ALLOW):
                 continue
             out.append(f"{sel} {{ {m.group(0)} }}")
     return out
@@ -46,3 +46,21 @@ def test_no_left_stripes_in_regulation_pages():
                     bad += [f"{os.path.relpath(os.path.join(dp, f), ROOT)}: {b}"
                             for b in _offenders("".join(re.findall(r"<style>(.*?)</style>", html, re.S)))]
     assert not bad, "왼쪽 색띠 금지:\n" + "\n".join(bad[:20])
+
+
+# 소제목·카드 앞에 가상 요소로 그린 색 막대도 왼쪽 색띠다. 도표 범례의 기준선 표시만 예외
+BAR = re.compile(r"width\s*:\s*[2-6]px")
+BAR_ALLOW = (".ra-g-lnow", ".ra-g-ltg")
+
+
+def test_no_left_stripes_in_app_css():
+    """실제로 쓰는 화면 CSS(에이전트 CSS·index.html) — 색칠한 왼쪽 테두리와 ::before 색 막대."""
+    css = open(os.path.join(ROOT, "assets", "agent", "reg_agent.css"), encoding="utf-8").read()
+    html = open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
+    for name, c in (("reg_agent.css", css), ("index.html", "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)))):
+        bad = _offenders(c)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", c, flags=re.S)):
+            if "::before" in sel and BAR.search(body) and re.search(r"background\s*:\s*var\(--(?:color-accent|g[pdl]|c-)", body) \
+                    and not any(a in sel for a in BAR_ALLOW):
+                bad.append(" ".join(sel.split()))
+        assert not bad, f"{name} 왼쪽 색띠 금지:\n" + "\n".join(bad[:20])
