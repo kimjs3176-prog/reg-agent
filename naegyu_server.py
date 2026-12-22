@@ -964,13 +964,29 @@ def index():
     return _org_page("index.html")
 
 
+_NOT_FOUND_HTML = """<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>페이지를 찾을 수 없습니다 · 내규똑똑</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f6f8;color:#1b1f24;font:16px/1.7 -apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif}
+main{padding:24px;max-width:420px;text-align:center;word-break:keep-all}h1{font-size:22px;margin:0 0 8px}p{margin:0 0 20px;color:#535b66}
+a{display:inline-block;padding:11px 20px;border-radius:10px;background:#1b1f24;color:#fff;text-decoration:none}
+@media(prefers-color-scheme:dark){body{background:#0d0f12;color:#e9ecf0}p{color:#a3abb6}a{background:#e9ecf0;color:#1b1f24}}</style></head>
+<body><main><h1>페이지를 찾을 수 없습니다</h1><p>주소를 다시 확인하세요. 기관 화면은 /C0394처럼 기관 번호로 열리며, 첫 화면에서 기관 이름으로 찾을 수 있습니다.</p><a href="/">첫 화면으로</a></main></body></html>"""
+
+
+def _not_found_page():
+    """주소를 잘못 연 사람에게는 안내 화면을, 파일·프로그램 요청에는 짧은 글을 준다."""
+    if "text/html" in (request.headers.get("Accept") or "") and "." not in request.path:
+        return Response(_NOT_FOUND_HTML, status=404, mimetype="text/html")
+    return Response("Not Found", status=404, mimetype="text/plain")
+
+
 @app.route("/<oid>")           # 기관 주소 — /C0046 처럼 기관 번호로 열면 그 기관 화면(공유한 주소로 바로 연다)
 @app.route("/<oid>/")
 @app.route("/<oid>/<any(policy, agent, law):view>")
 @app.route("/<oid>/<any(policy, agent, law):view>/")
 def org_index(oid, view=""):
     if not re.match(r"^[A-Za-z]\d{3,6}$", oid or ""):
-        return Response("Not Found", status=404, mimetype="text/plain")
+        return _not_found_page()
     from flask import g
     g._path_org = oid.upper()
     r = _org_page("index.html")

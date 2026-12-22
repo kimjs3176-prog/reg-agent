@@ -1389,7 +1389,7 @@ _SYN_BASE = {
     "경조사비": ["경조금", "경조사"], "축의금": ["경조금", "경조사"], "조의금": ["경조금", "경조사"], "재택": ["재택근무"],
 }
 # 자문 질의에만 쓰는 구어 → 내규 표기(“계산해” → 산정, “70만원 넘는” → 초과, “보관 기간” → 보유). 개정 대상 고르기(유사 검색)에는 넣지 않는다
-_ADV_SYN = {"보관": ["보유", "보존"], "이의신청": ["재심의", "재심"], "이월": ["저축"], "선물": ["금품등", "금품"], "영상": ["영상정보", "화상정보"]}
+_ADV_SYN = {"보관": ["보유", "보존"], "이의신청": ["재심의", "재심"], "이월": ["저축"], "정족수": ["출석", "과반수"], "경조휴가": ["특별휴가", "청원휴가"], "경조사휴가": ["특별휴가", "청원휴가"], "깎여": ["감액"], "깎이": ["감액"], "깎아": ["감액"], "선물": ["금품등", "금품"], "영상": ["영상정보", "화상정보"]}
 _ADV_COVER = {"계산": ["산정"], "넘는": ["초과"], "넘으면": ["초과"]}   # 검색어는 늘리지 않고 ‘함께 다룬 조문’ 판정에만 쓰는 구어
 _SYN = dict(_SYN_BASE)
 _SYN.update({str(k): [str(x) for x in v if str(x).strip()] for k, v in
@@ -5669,12 +5669,12 @@ def _key_sents(body: str, toks: list, n: int = 2) -> list:
 
 
 # 자문 질의에서 검색어가 되면 안 되는 말: 묻는 말·어미(“얼마인가요”, “받을”, “누구”)
-_ADV_QSTOP = {"얼마", "어떻게", "누가", "누구", "언제", "어디", "무엇", "무슨", "며칠", "몇", "어느", "어떤", "왜", "하나요", "되나요",
+_ADV_QSTOP = {"얼마", "얼마나", "얼마까지", "얼마씩", "언제까지", "몇일", "살이", "얼만큼", "어떻게", "누가", "누구", "언제", "어디", "무엇", "무슨", "며칠", "몇", "어느", "어떤", "왜", "하나요", "되나요",
               "있나요", "없나요", "받을", "받나요", "받아야", "하면", "되면", "되는", "하는", "다른", "해야", "해도", "되어", "인가요",
               "알려", "알려줘", "알려주세요", "궁금", "궁금합니다", "나오", "나와", "주나", "줘야", "되요", "돼요", "경우에", "때", "가능", "가능한가요", "필요", "필요한가요", "내규",
               "규정상", "규정에", "따르면", "기준", "연간", "서면", "이야", "뭐야", "뭔가요", "있어", "돼", "되나",
               "그럼", "그러면", "그리고", "그런데", "그래서", "그건", "쓰면", "써도", "쓸", "되는지", "하는지"}
-_ADV_TAIL = re.compile(r"(?:인가요|이에요|예요|인지요|인지|나요|ㄴ가요|습니까|ㅂ니까|까요|으려면|려면|으면|면서|해야|이야|야|이죠|죠|은지|는지)$")
+_ADV_TAIL = re.compile(r"(?:(?<=[가-힣]{2})이라면|(?<=[가-힣]{2})이면|인가요|이에요|예요|인지요|인지|나요|ㄴ가요|습니까|ㅂ니까|까요|으려면|려면|으면|면서|해야|이야|야|이죠|죠|은지|는지)$")
 _ADV_HA = re.compile(r"(?:하려면|하면|했는데|하는데|해서)$")          # “야근하면” → 야근(“겸하려면”은 두 글자가 안 남아 위 규칙으로)
 # 구어 용언 어미 — “가능해·계산해·포함되·결재하·임신한” → 가능·계산·포함·결재·임신(어간이 원문에 있을 때만 뗀다)
 _ADV_VERB = re.compile(r"(?:되는지|하는지|해야|하여|하고|하는|되는|하나|되나|해요|돼요|되요|된다|한다|해|한|할|되|된|될|돼|하)$")
@@ -5763,6 +5763,9 @@ def _adv_cover(text: str, groups: list) -> int:
 _ADV_WEAK_TITLE = re.compile(r"^(?:목적|정의|용어의\s*정의|기타|적용\s*범위)$")
 
 
+_ADV_SUBGROUP = re.compile(r"공무정규직|공무직|무기계약|기간제|계약직|비정규직|촉탁|파견|휴직자|임원|전문위원|민간전문가|해외사무소|연구소|인턴")
+
+
 def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     """질의 → 근거 후보 조문(주 조문 + 그 조문이 인용·준용하는 조문 + 시행세칙의 관련 조문 + 인용한 별표
     + 질의에 든 용어의 정의 조문)."""
@@ -5810,6 +5813,12 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     for sc, sl, no in flat:
         if sc > best.get((sl, no), -1):
             best[(sl, no)] = sc
+    # “정년은 몇 살?” — 일부 직군·조직에만 쓰는 내규(공무직 지침·해외사무소 요령)는 질의가 그 대상을 말하지 않았으면 전 직원 내규보다 뒤로
+    qn = re.sub(r"\s+", "", q or "")
+    for (sl, no), sc in best.items():
+        m = _ADV_SUBGROUP.search(re.sub(r"\s+", "", regs[sl]["title"])) if sl in regs and sc < 1e6 and not slug else None
+        if m and m.group(0) not in qn:
+            best[(sl, no)] = sc * 0.7
     if core >= 2:                                             # 질의의 핵심 낱말을 함께 다룬 조문을 앞으로(“연차휴가 이월” — 예산 이월 조문은 뒤로)
         for (sl, no), sc in best.items():
             a = next((x for x in regs[sl]["articles"] if x["no"] == no), None) if sl in regs else None
@@ -6519,6 +6528,20 @@ def _user_syn(extra) -> dict:
     return out
 
 
+_FULL_CUT = re.compile(r"(?:따라|따른|위하여|위해|의거하여|의하여|대하여|밖에|이란|^장을|(?<=[가-힣]{2})(?:은|는|을|를|에|에게|에서|으로|에는))\s+")
+_FULL_DESC = re.compile(r"(?:[하되]는|한|된|당한|받은|받아|있는|없는|않는|(?<![위의대거])하여)\s|(?:^|\s)(?:자|등|사항|방법|경우|것|바|때)$|다$|^같은\s|[<＜]|^\S?$")
+
+
+def _abbr_full(s: str) -> str:
+    """“제7조에 의거하여 정보통신산업진흥원(이하 “산업진흥원”…)” → 정보통신산업진흥원. ‘…하는 자’ 같은 설명 구절은 정식 명칭이 아니므로 빈 값."""
+    s = re.sub(r"^[①-⑳\s“”\"'‘’]+", "", s or "")
+    if _FULL_DESC.search(s):                    # 자르기 전에 본다 — “상담업무를 담당하는 직원”이 ‘직원’이 되지 않게
+        return ""
+    s = re.sub(r"^제\s*\d+\s*조(?:\s*(?:의\s*\d+|제\s*\d+\s*[항호]))*\s*(?:의|및)\s+", "", _FULL_CUT.split(s)[-1])
+    s = re.sub(r"^(?:(?:및|또는|그|이|각|의|등[의과을에]?|내의|호의)\s+)+", "", s).strip()
+    return "" if _FULL_DESC.search(s) else s
+
+
 def glossary() -> dict:
     """{terms: {용어: {term, defs:[{reg, slug, no, title, kind, text, key}], full:[정식 명칭], conflict, groups}}}"""
     regs = all_regs()
@@ -6550,7 +6573,9 @@ def glossary() -> dict:
             for m in _ABBR_DEF.finditer(body):
                 fm = re.search(r"([^\s,.()（）「」]{2,20}(?:\s[^\s,.()（）「」]{1,12}){0,3})\s*$", body[max(0, m.start() - 60):m.start()])
                 full = re.sub(r"^(?:및|또는|그|이|각|등|의)\s+", "", fm.group(1)).strip() if fm else ""
-                put(m.group(1), dict(base, kind="abbr", text=f"{full}(약칭)" if full else "약칭", key="", full=full))
+                nm = _abbr_full(full)
+                put(m.group(1), dict(base, kind="abbr", text=f"{nm or full}(약칭)" if full else "약칭", key="", full=nm or full))
+                full = nm
                 if full and full != m.group(1):
                     e = terms.get(re.sub(r"\s+", " ", m.group(1)).strip())      # “○○사” 같은 자리표시는 put 이 담지 않는다
                     if e is not None and full not in e["full"]:

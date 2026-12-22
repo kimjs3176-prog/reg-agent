@@ -5,6 +5,7 @@
 · AI를 안 부르는 호출(ai:false·키 없음·규칙만)은 세지 않는다.
 """
 import json
+import time
 
 import pytest
 
@@ -24,6 +25,15 @@ def _reset_rate(monkeypatch):
     monkeypatch.setenv("SERVER_AI_PER_MIN", "2")
     monkeypatch.setenv("GEMINI_API_KEY", "server-key")
     monkeypatch.delenv("VERCEL", raising=False)
+    now = time.time() // 60 * 60 + 5                         # 상한은 ‘분’ 칸으로 센다 — 시험 도중 분이 바뀌어 새로 세지 않게 시계를 멈춘다
+
+    class _Clock:
+        def __getattr__(self, k):
+            return getattr(time, k)
+
+        def time(self):
+            return now
+    monkeypatch.setattr(ra, "time", _Clock())
     yield
     ra._SERVER_AI_RATE.clear()
 

@@ -415,6 +415,7 @@ function openRegAgent(tab){
   const t=document.getElementById('smRegAgent'); if(t) t.classList.add('active');
   _assistMode='regagent';
   if(tab) RA.tab=tab;
+  if(!RA_PAGE[RA.tab]) RA.tab='agent';                             // 없어졌거나 모르는 탭 이름이면 빈 화면 대신 첫 화면
   const p=document.getElementById('assistantPanel');
   const nav=document.getElementById('raNav');
   const tabs=raNavHtml(!!nav);

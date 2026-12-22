@@ -2174,6 +2174,7 @@ body.dark .topbar{border-bottom-color:var(--bd);}
 .tb-sub #smRevWatch .sm-ic{color:var(--color-danger-ink);}
 .tb-sub-k{margin-left:auto;display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;color:var(--mu);font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);white-space:nowrap;padding:3px 4px;}
 .tb-sub-k:hover{color:var(--gp);}
+@media (hover:none) and (pointer:coarse){.tb-sub-k kbd{display:none;}}   /* 키보드 없는 기기에는 단축키를 보이지 않는다 */
 .tb-sub-k kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid var(--bd);background:var(--sf);border-radius:4px;padding:1px 5px;color:var(--mu);}
 .policy-only .tb-sub{display:none;}
 @media (max-width:1180px){
