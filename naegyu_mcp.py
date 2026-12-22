@@ -444,6 +444,8 @@ def register(app, A):
                 t = reg.get("title", "")
                 oth = f" (이름이 비슷한 다른 내규: {', '.join(r['others'][:4])})" if r["others"] else ""
                 _note(f"※ '{name}'{_josa(name, '을', '를')} 「{t}」{_josa(t, '으로', '로')} 찾았습니다.{oth}")
+                if A._ask_subgroup(t, name) < 1:       # '복무규정' → 「임원복무규정」 — 직원에게 적용하는 규정으로 잘못 읽지 않게
+                    _note(f"※ 「{t}」{_josa(t, '은', '는')} {A._ASK_SUBGROUP.search(re.sub(r'[ ]+', '', t)).group(0)} 등 일부에게만 적용하는 내규일 수 있습니다. 전 직원 기준은 search_regulations 로 찾으세요.")
             return reg
         c = r["cands"]
         if r["how"] == "ambiguous":

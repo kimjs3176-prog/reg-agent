@@ -857,7 +857,7 @@ def _norm_changes(changes):
         if not no:
             continue
         t = str(c.get("type") or ("delete" if c.get("delete") else "modify")).lower()
-        body = str(c.get("body") or "")[:20000]
+        body = str(next((c[k] for k in ("body", "text", "content", "new_text") if c.get(k)), ""))[:20000]   # 이름을 달리 적은 본문도 받는다
         # 제목은 괄호 한 겹까지(‘위원회의 구성(등)’). 제목 없이 ‘제5조제1항에 따른 …’·‘제5조 및 …’으로 시작하면 머리가 아니라 본문의 인용이다
         head = re.match(r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*"
                         r"(?:[(（]((?:[^()（）\n]|[(（][^()（）\n]{0,60}[)）]){0,100})[)）][ \t]*"
