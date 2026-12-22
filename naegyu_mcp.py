@@ -765,6 +765,13 @@ def register(app, A):
         terms = A._ask_terms(q)
         picks = A._ask_related(q, n=limit)
         idf = _idf(terms)
+        # 가장 드문 낱말(핵심어)이 없는 조문은 낮춘다 — '재택근무 신청 방법'에 아무 '신청' 조문이 앞서지 않게
+        anchors = A._ask_anchors(terms, {t: _DF["df"].get(t, 0) for t in terms}, max(1, len(A._ask_chunks()) + len(_annex_rows())))
+        off = lambda *ts: 1.0 if not anchors or any(a in t for a in anchors for t in ts) else A._ASK_OFF_ANCHOR
+        gone = [w for w in A._int_terms(q) if re.fullmatch(r"[가-힣]{2,}", w) and w not in A._ASK_STOP and w not in A._ASK_FILLER
+                and A._ASK_VERB_TAIL.sub("", w) == w and not any(A._word_in_regs(v.lower()) for v in A._int_term_group(w))]
+        if gone and any(idf.values()):                # 없는 말을 빼고 찾았으면 밝힌다(다른 낱말의 결과를 그 말의 근거로 읽지 않게)
+            _note(f"※ {', '.join(chr(39) + w + chr(39) for w in gone[:3])}{_josa(gone[:3][-1], '은', '는')} 이 기관 내규에 나오지 않는 말이라 나머지 낱말로 찾은 결과입니다.")
         out = []
         for x in picks:
             m = man.get(A._norm_key(x["reg"])) or {}
@@ -782,13 +789,14 @@ def register(app, A):
             out.append({"id": f"{x['reg']}#{lab}", "reg": x["reg"], "label": lab + (f"({x['art_title']})" if x["art_title"] else ""),
                         "text": body, "full": False, "revision": m.get("revision", ""),
                         "link": _link(f"{x['reg']} {lab}"), "src": x.get("src", ""),
-                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]),
+                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]) * off(x["reg"], x["art_title"], x["text"]),
                         "annex_refs": refs})
         for sc, r in _annex_hits(q, terms, idf, n=max(3, limit // 3)):   # limit 를 올리면 별표·별지도 더
             kd = r.get("kind", "별표")
             no = r["no"]
             rid = f"{r['reg']}#{'별표' if kd == '별표' else '별지'}{_att_num(r['item'])}"   # 번호 없는 별표는 표 이름(fetch 가 그대로 받음)
             link = _link(A._att_query(r["reg"], r["item"])) if kd == "별표" else _link(r["reg"])
+            sc *= off(r["reg"], r["name"], r["basis"], r["text"])
             out.append({"id": rid, "reg": r["reg"],
                         "label": r.get("label", f"별표 {no}") + (f" {r['name']}" if r["name"] else "") + (f" ({r['basis']})" if r["basis"] else ""),
                         "text": r["text"], "full": False, "revision": r["revision"],

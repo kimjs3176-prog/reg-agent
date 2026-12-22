@@ -2674,7 +2674,9 @@ body.show-quick .qt-car{transform:none;}
 :root body .ask-apx:hover,:root body .ask-apx:focus-visible{background:var(--g);color:var(--color-on-solid);}
 :root body .ask-lead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:2px 0 10px;font-size:14px;color:var(--tx);}
 :root body .ask-note-sm{font-size:13px;color:var(--mu);margin-top:8px;}
-:root body .ask-ans,:root body .ask-cands{max-width:72ch;}
+:root body .ask-ans{max-width:72ch;}
+@media(min-width:900px){ .ask-cands{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start;} }   /* 넓은 화면은 두 줄로 — 결과 카드가 밀려나지 않게 */
+.ask-more{margin-top:8px;} .ask-more>summary{cursor:pointer;font-size:13px;color:var(--tx2);padding:12px 4px;min-height:44px;box-sizing:border-box;} .ask-more>summary:hover{color:var(--tx);}
 /* v4 · 검색창 폭: 입력칸+버튼은 최대 720px(한글 약 40자) — 실제 검색어(2~25자)에 맞추고, 첫 화면·결과 화면에서 같은 폭 */
 :root body .srow{max-width:720px;}
 :root body .spanel .law-opt{max-width:720px;}
@@ -7044,9 +7046,12 @@ function _askHtml(d){
     `<button class="ask-x" onclick="_askClear()" title="닫기" aria-label="내규 답변 닫기">✕</button></div>`;
   // 조문이 가리키는 별표(금액·기준표) 바로가기 — 버튼 안에 버튼을 넣을 수 없어 옆에 둔다
   const apxChips=x=>(x.annexes||[]).map(n=>`<button class="ask-apx" onclick="_annexGo('${argAttr(x.reg)}','${argAttr(String(n))}','별표')" title="「${escHtml(x.reg)}」 별표 ${escHtml(String(n))} 열기">별표 ${escHtml(String(n))} 보기</button>`).join('');
-  const candList=(title)=>cands.length?`<div class="ask-sec">${title}</div><div class="ask-cands">`+cands.map(x=>
+  const candGrid=xs=>`<div class="ask-cands">`+xs.map(x=>
       `<div class="ask-cand-w"><button class="ask-cand" onclick="_askOpen('${argAttr(x.reg)}','${argAttr(String(x.art))}')"><span class="ask-cand-t">${_askArtLabel(x)}</span>`+
-      `<span class="ask-cand-p">${escHtml(x.preview||'')}</span></button>${(x.annexes||[]).length?`<div class="ask-apxs">${apxChips(x)}</div>`:''}</div>`).join('')+`</div>`:'';
+      `<span class="ask-cand-p">${escHtml(x.preview||'')}</span></button>${(x.annexes||[]).length?`<div class="ask-apxs">${apxChips(x)}</div>`:''}</div>`).join('')+`</div>`;
+  const lead=cands.length>5?4:cands.length;                             // 앞의 네 조문만 먼저 — 아래 검색 결과가 바로 보이게
+  const candList=title=>cands.length?`<div class="ask-sec">${title}</div>`+candGrid(cands.slice(0,lead))+
+    (cands.length>lead?`<details class="ask-more"><summary>관련 조문 ${cands.length-lead}개 더 보기</summary>${candGrid(cands.slice(lead))}</details>`:''):'';
   // 첫 조문이 별표를 가리키면 '금액·기준은 그 별표에' 한 줄을 먼저(답을 못 만들 때도 숫자가 있는 곳으로 바로)
   const c0=cands.find(x=>(x.annexes||[]).length);
   const apxLead=c0?`<div class="ask-lead"><span>금액·기준은 「${escHtml(c0.reg)}」 <b>별표 ${escHtml(String(c0.annexes[0]))}</b>에 있습니다</span>${apxChips({reg:c0.reg, annexes:[c0.annexes[0]]})}</div>`:'';
@@ -8571,6 +8576,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261222c', d:'2026-12-22', t:'검색과 에이전트를 다듬었습니다. 시간외수당·대기발령 같은 일상 표현도 찾고, 조 제목이 맞는 규정이 먼저 나옵니다. 에이전트에 ‘제5조 뒤에 재택근무 조항 신설’처럼 요청할 수 있습니다'},
   {id:'u20261222b', d:'2026-12-22', t:'화면을 정리했습니다. 휴대폰 에이전트의 작업 영역이 넓어지고, 검색 결과가 더 위에서 시작하며, ‘연차휴가’로 ‘연차유급휴가’ 조문도 찾습니다'},
   {id:'u20261222a', d:'2026-12-22', t:'첫 화면 ‘최근 개정된 내규’에 더보기를 추가했습니다. 개정된 내규만 달별로 모아 보고 기간(6개월·1년·3년·전체)을 바꿀 수 있습니다'},
   {id:'u20261216b', d:'2026-12-16', t:'올린 파일 형식의 호환성(높음·보통·낮음)을 알려 줍니다. 스캔 PDF·구버전 HWP처럼 읽기 어려운 형식은 이유와 조치 방법을 업로드 결과와 내규 목록에서 안내합니다'},

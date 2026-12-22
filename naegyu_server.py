@@ -5557,7 +5557,8 @@ _INT_ART_SPLIT = re.compile(r"(?=(?:^|\n)\s*제\s*\d+\s*조(?:의\s*\d+)?\s*[\(�
 
 def _int_terms_hits(terms: list, limit: int = 12) -> list:
     """낱말들이 많이 함께 나오는 규정 순으로(절반 이상 일치).
-    순위: 일치한 낱말 수 → 그 낱말들이 '같은 조문 안에' 함께 나오는 조문 수 → 전체 출현 수.
+    순위: 일치한 낱말 수 → 조 제목이 그 낱말들을 다루는지('징계 종류' → '제46조(징계의 종류)', '이사회 소집' →
+    이사회규정 '제7조(소집)') → 그 낱말들이 '같은 조문 안에' 함께 나오는 조문 수 → 전체 출현 수.
     전체 출현 수만 보면 '이월'(예산)이 잔뜩 나오는 재무회계규정 같은 큰 문서가 앞선다."""
     need = max(2, -(-len(terms) * 6 // 10))          # 60% 이상(올림), 최소 2개
     groups = [[v.lower() for v in _int_term_group(t)] for t in terms]   # 낱말마다 같은 뜻의 말 포함
@@ -5567,15 +5568,42 @@ def _int_terms_hits(terms: list, limit: int = 12) -> list:
         if not body:
             continue
         low = body.lower()
+        name = re.sub(r"\s+", "", m.get("title", "")).lower()
         hit = [g for g in groups if any(v in low for v in g)]
         if len(hit) >= min(need, len(terms)):
-            co = sum(1 for a in _INT_ART_SPLIT.split(low) if all(any(v in a for v in g) for g in hit)) \
-                if len(hit) > 1 else 0
-            rows.append((len(hit), co, sum(low.count(v) for g in hit for v in g), m, body))
-    rows.sort(key=lambda r: (-r[0], -r[1], -r[2]))
-    return [{"title": m.get("title", ""), "content": body[:20000], "source": "local",
+            end = _EXC_BODY_END.search(low)
+            end = end.start() if end else len(low)
+            co, tt, at, at_t, pos = 0, 0, -1, -1, 0
+            for a in _INT_ART_SPLIT.split(low):
+                here, pos = pos, pos + len(a)
+                both = all(any(v in a for v in g) for g in hit)
+                if both and len(hit) > 1:
+                    co += 1
+                    at = here if at < 0 and here < end else at
+                head = _EXC_ART_HEAD.match(a) if here < end else None      # 부칙·별지 속 조 제목은 세지 않는다
+                if head:
+                    ht = re.sub(r"\s+", "", head.group(1))
+                    inh = [any(v in ht for v in g) for g in hit]
+                    # 낱말이 하나뿐이면 그 낱말이 든 제목, 여럿이면 규정명까지 합쳐 모두 들어 있을 때
+                    if any(inh) and all(x or any(v in name for v in g) for x, g in zip(inh, hit)):
+                        tt += 1
+                        at_t = here if at_t < 0 else at_t
+            rows.append((len(hit), min(tt, 1), co, sum(low.count(v) for g in hit for v in g), m,
+                         _terms_excerpt(body, at_t if at_t >= 0 else at)))
+    rows.sort(key=lambda r: (-r[0], -r[1], -r[2], -r[3]))
+    return [{"title": m.get("title", ""), "content": body, "source": "local",
              "revision": m.get("revision", ""), "category": m.get("category", ""), "matched_terms": n}
-            for n, _, _, m, body in rows[:limit]]
+            for n, _, _, _, m, body in rows[:limit]]
+
+
+def _terms_excerpt(body: str, at: int, size: int = 20000) -> str:
+    """긴 규정에서 맞는 조문(at)이 든 구간. 앞에서 size 자 안에 있으면 앞부분 그대로, 뒤에 있으면 조문 4,000자 앞부터
+    (예전엔 늘 앞 20,000자라 뒤쪽에 있는 정답 조문이 카드에서 빠졌다)."""
+    if len(body) <= size or at < size - 4000:
+        return body[:size]
+    s = min(max(0, at - 4000), len(body) - size)
+    nl = body.find("\n", s)
+    return body[nl + 1 if 0 <= nl < at else s:][:size]
 
 
 _INT_THIN = 3                                      # 여러 낱말 검색어인데 결과가 이보다 적으면 낱말로도 찾는다
@@ -6565,6 +6593,10 @@ def _ask_terms(q: str) -> list:
             if len(x) >= 2 and x not in _ASK_STOP and x not in _ASK_FILLER and x not in base:
                 base.append(x)
     out = set(base)
+    # 띄어 쓴 두 낱말이 붙여 쓰면 용어 사전 개념일 때('경조사 휴가' → 경조휴가·특별휴가) 그 같은 뜻의 말도 찾는다
+    for a, b in zip(base, base[1:]):
+        if _onto_concept(a + b):
+            out.update(v for v in _int_term_group(a + b) if len(v) >= 2)
     # 묻는 동사를 규정 용어로: 돈을 '받나요'→지급·수령(허가를 받는 것과 구분), '내나요·내야'→제출
     money = any(re.search(r"(금|비|수당|급여|보수|상여|포인트|여비|연봉)$", t) for t in base)
     if money and re.search(r"받(나|으|을|아|는|기|게)", q):
@@ -6583,6 +6615,20 @@ def _ask_terms(q: str) -> list:
     return sorted(out)
 
 
+_ASK_OFF_ANCHOR = 0.3                              # 핵심어가 없는 조문의 점수 배수
+
+
+def _ask_anchors(terms: list, dfs: dict, n_all: int) -> set:
+    """핵심어: 질문 낱말 중 가장 드문 말('숙박비'·'육아휴직')과 같은 뜻의 말. 이 말이 없는 조문은 흔한 말
+    ('지급'·'신청'·'절차')만 맞은 것이라 크게 낮춘다 — '육아휴직 신청 절차'에 아무 '이의신청 절차' 조문이
+    올라오던 문제. 웹 답변(_ask_related)과 MCP 검색이 함께 쓴다. 기준으로 삼을 드문 말이 없으면 빈 집합."""
+    anchor = min((t for t in terms if dfs.get(t)), key=lambda t: dfs[t], default="")
+    if not anchor or dfs[anchor] > n_all * 0.03:     # 가장 드문 말도 흔하면(3% 넘게) 기준으로 쓰지 않는다
+        return set()
+    c = _onto_concept(anchor)                        # 용어 사전의 같은 뜻 낱말도 핵심어로 인정(퇴직급여 ↔ 퇴직금)
+    return {anchor} | ({c["label"], *c.get("synonyms", [])} if c else set())
+
+
 def _ask_related(q: str, n: int = 8) -> list:
     """질문 → 관련 조문 [{reg, art, art_title, text, src}] (드문 낱말 가중 키워드 + 의미 검색)."""
     import math
@@ -6597,16 +6643,7 @@ def _ask_related(q: str, n: int = 8) -> list:
             _ASK_DF[t] = df
         dfs[t] = df
         idf[t] = math.log((n_all + 1) / (df + 1)) if df else 0.0
-    # 핵심어: 질문 낱말 중 가장 드문 말('숙박비'·'육아휴직'). 이 말이 없는 조문은 흔한 말('지급'·'신청'·'절차')만
-    # 맞은 것이라 크게 낮춘다 — '육아휴직 신청 절차'에 아무 '이의신청 절차' 조문이 올라오던 문제
-    anchor = min((t for t in terms if dfs.get(t)), key=lambda t: dfs[t], default="")
-    if anchor and dfs[anchor] > n_all * 0.03:
-        anchor = ""                                  # 가장 드문 말도 흔하면(3% 넘게) 기준으로 쓰지 않는다
-    anchors = {anchor} if anchor else set()
-    if anchor:                                       # 용어 사전의 같은 뜻 낱말도 핵심어로 인정(퇴직급여 ↔ 퇴직금)
-        c = _onto_concept(anchor)
-        if c:
-            anchors |= {c["label"], *c.get("synonyms", [])}
+    anchors = _ask_anchors(terms, dfs, n_all)
     scored = []
     for title, no, at, text in chunks:
         head = title + " " + at
@@ -6622,7 +6659,7 @@ def _ask_related(q: str, n: int = 8) -> list:
         if sc:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
             if anchors and not any(a in text or a in head for a in anchors):
-                sc *= 0.3
+                sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))
     scored.sort(key=lambda x: -x[0])
     kw, seen = [], set()
@@ -6646,6 +6683,8 @@ def _ask_related(q: str, n: int = 8) -> list:
 
 def _ask_cand(x: dict) -> dict:
     body = re.sub(r"^\S+(?:\s\S+)*?\s제\d+조(?:의\d+)?(?:\([^)]*\))?\s*", "", x["text"], count=1)
+    # 삭제된 항·호('② <삭제> (2016.10.31.)')는 미리보기에서 뺀다 — 두 줄이 삭제 표시로만 차지 않게
+    body = re.sub(r"(?:[①-⑳㉑-㉟]|\b\d{1,2}\.)\s*[<〈＜(\[]?\s*삭\s*제\s*(?:[>〉＞)\]]|(?=[<〈＜(\[]))\s*(?:[<〈＜(\[][\d.\s,]+[>〉＞)\]])?\s*", "", body)
     out = {"reg": x["reg"], "art": x["art"], "art_title": x["art_title"], "preview": body[:200], "src": x["src"]}
     nums = list(dict.fromkeys(re.sub(r"\s+", "", n) for n in re.findall(r"별표\s*(\d+(?:\s*의\s*\d+)?)", x["text"])))[:3]
     if nums:

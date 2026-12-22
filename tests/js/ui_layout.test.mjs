@@ -57,3 +57,23 @@ test('꺾쇠로 묶은 별표·별지 인용도 링크한다', () => {
   assert.equal(n('&lt;별표 9&gt;'), 0);
   assert.equal(n('&lt;별표 1] 짝이 다름'), 0);
 });
+test('표의 칸 이름으로만 있는 값은 어느 별표인지 찾아 준다', () => {
+  const arts = { appendix: [
+    { id: '별표 제2호', head: '', body: '교육훈련 여비\n일 비 지급은 2만원' },
+    { id: '별표 제1호', head: '', body: '국내여비표\n(단위 : 원)\n구분 | 일비 (1일당) | 식비\n원장 | 25,000 | 25,000' },
+    { id: '별지 제6호', head: '', body: '정산서\n일비 | 1' }, { id: '별표 제3호', head: '', body: '위임전결 1' }] };
+  const f = new Function('_raArts', 'raArr', fn(js, 'raAppxHas') + '\nreturn raAppxHas;')(arts, x => x || []);
+  assert.deepEqual(f('일비').map(x => [x.id, x.name]), [['별표 제1호', '국내여비표'], ['별표 제2호', '교육훈련 여비']]);
+  assert.deepEqual(f('없는말'), []);
+});
+test('“제N조 뒤에 ○○ 신설” 요청을 읽는다', () => {
+  const f = new Function(fn(js, 'raInsReq') + fn(js, 'raInsNo') + '\nreturn {raInsReq,raInsNo};')();
+  const q = s => { const x = f.raInsReq(s); return x && [x.base, x.sub, x.title]; };
+  assert.deepEqual(q('인사규정 제5조 뒤에 재택근무 조항을 신설해줘'), [5, 0, '재택근무']);
+  assert.deepEqual(q('제7조의2 다음에 유연근무제에 관한 조문을 추가해 주세요'), [7, 2, '유연근무제']);
+  assert.deepEqual(q('제5조 뒤에 새 조항을 신설'), [5, 0, '']);
+  assert.equal(q('제5조의 15일을 20일로 바꿔줘'), null);
+  assert.equal(q('제5조 제2항 뒤에 단서를 추가'), null);
+  assert.equal(q('재택근무 지침을 새로 만들어줘'), null);
+  assert.equal(f.raInsNo(5, 0, new Set(['5', '5의2'])), '5의3');
+});
