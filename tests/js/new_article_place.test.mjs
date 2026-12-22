@@ -30,3 +30,9 @@ test('비슷한 조가 없으면 끝의 세부사항 조 앞에',()=>{ assert.de
 test('내용 없는 항 신설은 자리만',()=>{ const a=run('복무규정 제17조에 연차 저축 항을 추가해줘',BASE); assert.match(a.b('17'),/\n③ ○○\(연차 저축에 관한 내용을 쓰세요\)/); assert.equal(a.r.insLb,'제17조제3항'); });
 test('있는 목록에 더하는 말·값·별표는 새 조가 아니다',()=>{
   for(const q of ['복무규정 징계사유에 갑질을 추가해줘','복무규정에 별표 3을 추가해줘','복무규정에 단서를 추가해줘']) assert.deepEqual(ins(run(q,BASE)),[],q); });
+
+test('가지 조가 이미 있으면 바로 앞 조를 적는다',()=>{ const a=run('보수규정에 자격수당을 신설해줘',[['25','수당','가족수당을 준다.'],['25의2','초과근무수당','초과근무수당을 준다.'],['25의3','환수','환수한다.'],['26','지급일','25일에 준다.']]);
+  const c=a.M.changes.find(x=>x.type==='insert'); assert.equal(c.no,'25의4'); assert.match(c.why,/^제25조의3\(환수\) 다음에/); });
+test('삭제되었거나 없는 조에는 항을 넣지 않고 알린다',()=>{ const a=run('복무규정 제99조에 재채용 제한 항을 추가해줘',BASE); assert.match(a.r.delMiss,/제99조는 .*없는 조라/); assert.equal(a.M.changes.length,0); });
+test('무엇인지도 없는 항 신설은 빈 자리만',()=>{ const a=run('복무규정 제17조에 항을 추가해줘',BASE); assert.match(a.b('17'),/\n③ ○○\(내용을 쓰세요\)/); });
+test('없는 조를 지우라면 까닭을 알린다',()=>{ const a=run('복무규정 제99조 삭제해줘',BASE); assert.match(a.r.delMiss,/제99조는 현행 「복무규정」에 없습니다/); assert.equal(a.M.changes.length,0); });

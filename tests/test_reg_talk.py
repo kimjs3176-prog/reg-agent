@@ -28,3 +28,15 @@ def test_lookalikes_stay():
               "아르바이트 채용 절차", "부업무 분장", "배우자 사망 시 유족급여", "장애를 낳은 사고", "여비규정 제5조", "이사회 의결 정족수", "이사 임기", "이사비위 조사", "가족수당 지급", "배우자 재산등록", "임신기 근로시간 단축",
               "출장비용 지급", "휴일근무 수당", "업무용 차량", "예술 사업 지원", "겸직 허가 절차"):
         assert reg_talk.to_terms(q, ALL) == (q, []), q
+
+
+def test_more_everyday_words():
+    """휴직 중 월급·횡령·내부고발·야근수당 — 띄어 쓴 이름뿐인 용어도 쓴다."""
+    import reg_talk as T
+    has = lambda *w: (lambda t: t in w)
+    assert T.to_terms("육아휴직 중에 월급 나와요?", has("휴직자의 급여"))[0].startswith("휴직자의 급여")
+    assert "공익신고" in T.to_terms("내부고발하면 보호해 주나요", has("공익신고"))[0]
+    assert T.to_terms("시간외수당 한달 최대", has("초과근무수당", "시간외근무수당"))[1][0] == ["시간외근무수당", "초과근무수당"]
+    assert "업무용차량" in T.to_terms("공용차 개인적으로 써도 돼요", has("업무용차량"))[0]
+    assert T.to_terms("공용차량 관리", has("업무용차량"))[1] == []
+    assert T.fix_words("회의비로 밥 먹어도 돼요", {"적어도": 50}, lambda w: w == "먹어도")[1] == []
