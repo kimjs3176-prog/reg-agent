@@ -271,8 +271,9 @@ _SUR = re.compile(r"[\ud800-\udfff]")
 
 
 def _nosur(t: str) -> str:
-    """HWP 본문 추출에서 섞이는 짝 없는 서로게이트(\\ud800 등) — 파일·응답에 쓸 수 없어 뺀다."""
-    return _SUR.sub("", t or "")
+    """HWP 본문 추출에서 섞이는 짝 없는 서로게이트(\\ud800 등) — 파일·응답에 쓸 수 없어 뺀다.
+    글꼴 전용 기호(빈 네모로 보이는 것)도 일반 기호로 바꾼다."""
+    return _alio().plain_symbols(_SUR.sub("", t or ""))
 
 def _key(r: dict) -> str:
     return f"{r['idx']}:{r.get('mod', '')}"
@@ -701,6 +702,10 @@ def _repair(item: dict) -> dict:
     A = _alio()
     t = item.get("text") or ""
     e = item.get("entry") or {}
+    ht = item.get("html") or ""
+    if A.plain_symbols(t) != t or A.plain_symbols(ht) != ht:
+        t = A.plain_symbols(t)
+        item = {**item, "text": t, "html": A.plain_symbols(ht)}
     fixed = A.pdf_unscramble(t) if A.pdf_scrambled(t) else t
     if str(e.get("orig_ext") or "").lower() == ".pdf":   # PDF 공시본 — 맨 앞 목차·쪽머리('여비규정611-4')를 뗀다
         fixed = A.pdf_tidy(fixed, str(e.get("title") or ""))

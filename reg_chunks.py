@@ -85,7 +85,7 @@ def _valid_start(text: str, pos: int) -> bool:
     조문 시작으로 오인하지 않도록, 앞 문맥을 보고 판정한다.
     """
     m = _ART_AT.match(text, pos)
-    if m and re.search(r"제\s+조", m.group(3)):    # 번호 빠진 “제 조”가 든 제목 — 뒤섞인 PDF 본문 속 인용(“제5조(공가 제 조 특별휴가 …)”)
+    if m and re.search(r"(?<![가-힣])제\s+조", m.group(3)):    # 번호 빠진 “제 조”가 든 제목 — 뒤섞인 PDF 본문 속 인용(“제5조(공가 제 조 특별휴가 …)”)
         return False
     if pos == 0:
         return True

@@ -298,7 +298,7 @@ def ofmt(s: str) -> str:
 # ══════════════════════════════════════════════════════════════════════════
 # 개정 이력 주석: <개정 2020.03.20., 2022.02.24.> · <2020.03.20.> · ＜신설 2013.6.27.＞
 _ANNOT_ANGLE = re.compile(
-    r"\s*[<＜〈]\s*(?:[가-힣][가-힣\s]{0,10})?\d{4}\s*[.\-]\s*\d{1,2}[^<>＜＞〈〉\n]{0,120}[>＞〉]")
+    r"\s*[<＜〈]\s*(?:[가-힣][가-힣\s]{0,10}[:：]?\s*)?(?:(?:\d{4}|[’‘'`´]\s*\d{2,4})\s*[.\-]\s*\d{1,2}|\d{2}\.\s*\d{1,2}\.\s*\d{1,2})[^<>＜＞〈〉\n]{0,120}[>＞〉]")
 # [본조신설 2020.03.20.] · [전문개정 …] · [본조제목변경 …]
 _ANNOT_SQ = re.compile(
     r"\s*\[\s*(?:본조신설|전문개정|본조제목변경|제목개정|본조개정|본조이동|종전)[^\]\n]{0,80}\]"
@@ -306,7 +306,7 @@ _ANNOT_SQ = re.compile(
     r"[^\]〕\n]{0,80}(?:이동|종전|신설|개정)[^\]〕\n]{0,60}[〕\]]")   # 짝이 안 맞는 “[제24조에서 이동 …〕”도
 _CHAP_LINE = re.compile(r"^제\s*(\d+)\s*(장|절|관|편)\s*(.{0,40})$")
 _ART_LINE = re.compile(
-    r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜〔\[【［]\s*)?(?:삭\s*제|종전))|\s*$)")
+    r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜][^<>＜＞\n]{1,60}[>＞]\s*)*(?:[<＜〔\[【［]\s*)?(?:삭\s*제|종전))|(?=\s*①(?!\s*항))|\s*$)")
 _ANNOT_ONLY = re.compile(r"[<＜〈〔\[【［(（][^\n]{0,60}?[>＞〉〕\]】］)）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?")   # “제3조(삭제) <2020. 1. 1.>”의 개정 표기
 _ADDENDA_LINE = re.compile(r"^[<＜【〔\[［]?\s*부\s*칙(?![가-힣])"
                            r"(?!\s*제\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제\s*\d+\s*[항호])*\s*(?:에|의|를|을|와|과|및|에서|부터)(?![가-힣]{2}))")   # '부칙 제2조에 따른 위원'(줄로 갈린 본문)은 부칙 머리가 아니다          # 부칙 · 부 칙2023. 3. 15. · <부칙> · 【부칙】
@@ -359,9 +359,12 @@ _TIDY_DOT_T = re.compile(r"(?<![^\S\n])[^\S\n]*·[^\S\n]*")
 _TIDY_SP = re.compile(r"[^\S\n]+")          # 빈칸 묶음(전각 빈칸 U+3000·NBSP 포함)을 한 칸으로 — 남겨 두면 뒤 정규식들이 긴 빈칸에서 느려진다
 
 
+_CORNER = str.maketrans("｢｣⸢⸥⸀⌜⌟", "「」「」「「」")        # 모양만 다른 낫표
+
+
 def _tidy_chars(s: str) -> str:
     return (s.replace("․", "·").replace("ㆍ", "·").replace("\u00a0", " ")
-            .replace("｢", "「").replace("｣", "」").replace("ⓛ", "①").replace("･", "·")).translate(_DINGBAT_HANG)
+            .replace("ⓛ", "①").replace("･", "·").replace("‧", "·")).translate(_CORNER).translate(_DINGBAT_HANG)
 
 
 def _tidy(s: str) -> str:
@@ -429,7 +432,7 @@ _PT_WS = re.compile(r"\s+")
 # 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
 _PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|에\s*(?:정한|해당)|(?:의|에|부터|까지|으로)(?=\s|$)|(?:을|를|은|는|와|과|및)(?![가-힣])"
                            r"|제\s*\d+\s*[항호])")   # “제5조(연차휴가)제2항에 따른 …”은 인용이다
-_PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
+_PT_DEL_HEAD = re.compile(r"\s*(?:[<＜][^<>＜＞\n]{1,60}[>＞]\s*)*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〈〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
 # 조 제목 자리에 개정 표기만 남은 삭제 조 — ‘제7조의5(2019.9.24. 본조삭제)’, ‘제3조(2020. 1. 1. 삭제)’
@@ -521,6 +524,29 @@ def _drop_toc(lines: list) -> list:
     return lines
 
 
+_UNT_HEAD = re.compile(r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?()\s+(?=[가-힣「“])")     # 셋째 묶음(제목)은 빈 글 — _ART_LINE 과 자리를 맞춘다
+
+
+def _untitled_head(lines: list, i: int, cur_no: str):
+    """제목 괄호 없이 본문이 바로 이어지는 조(“제28조 본 규정에서 정하지 아니한 …”·“제22조의2 비공개 대상”)의 머리.
+    앞 문장이 끝난 줄 다음이고, 번호가 바로 다음이며, 뒤에 그다음 조가 나올 때만 — 줄로 갈린 인용(“↵제28조 및 …”)과 가른다."""
+    m = _UNT_HEAD.match(lines[i])
+    if not m or i == 0 or _PT_CITE_HEAD.match(lines[i][m.end(1):]) or _cite_continues(lines, i, lines[i][m.end():]):
+        return None
+    if not (re.search(r"[.。>＞\])]\s*$", lines[i - 1]) or _CHAP_LINE.match(lines[i - 1])):
+        return None
+    n, sub = int(m.group(1)), int(m.group(2) or 0)
+    c = art_key(cur_no)
+    if (n, sub) not in ((c[0] + 1, 0), (c[0], c[1] + 1 if c[1] else 2)):
+        return None
+    for x in lines[i + 1:i + 60]:
+        a = _ART_LINE.match(x)
+        if a:
+            k = (int(a.group(1)), int(a.group(2) or 0))
+            return m if k in ((n + 1, 0), (n, sub + 1 if sub else 2)) else None
+    return None
+
+
 def _addenda_head_later(lines: list, i: int) -> bool:
     """i 줄 뒤에 '부칙' 머리 줄이 따로 있는가 — 있으면 '제N조(적용례)'처럼 부칙 같은 제목의 마지막 조도 본문이다."""
     return any(_ADDENDA_LINE.match(x) for x in lines[i + 1:])
@@ -580,11 +606,13 @@ def parse_text(text: str, clean: bool = True) -> dict:
             ma = _ART_LINE.match(ln)
             if ma and _PT_CITE_HEAD.match(ln[ma.end():]):
                 ma = None                 # 줄 머리에 온 인용(“제2조(…)에 따라 …”)
-            if ma and re.search(r"제\s+조", ma.group(3) or ""):
-                ma = None                 # 숫자가 빠진 “제 조”가 든 제목 — 뒤섞인 PDF 본문에서 줄 머리로 밀려온 인용(“제5조(공가 제 조 특별휴가 …”)
+            if ma and re.search(r"(?<![가-힣])제\s+조", ma.group(3) or ""):
+                ma = None                 # 숫자가 빠진 “제 조”가 든 제목 — 뒤섞인 PDF 본문에서 줄 머리로 밀려온 인용(“제5조(공가 제 조 특별휴가 …”). “내부통제 조직”은 낱말이다
             if ma and ma.group(3) is None and not _PT_DEL_HEAD.match(ln[ma.end():]) \
                     and _cite_continues(split_lines, li, ln[ma.end():]):
                 ma = None                 # 줄로 갈린 법령 인용(“「국가계약법 시행령」↵제85조의2↵제1항에 따라”)
+            if not ma and cur is not None:
+                ma = _untitled_head(split_lines, li, cur["no"])
             if ma:
                 no = ma.group(1) + (("의" + ma.group(2)) if ma.group(2) else "")
                 # 번호가 제1조로 되돌아가거나 '시행일' 조가 나오면 부칙(조 형식)으로 본다
@@ -717,14 +745,35 @@ def all_regs() -> list:
         return regs
 
 
-_NK_RE = re.compile(r"[\s·ㆍ․_]")
+_NK_RE = re.compile(r"[\s·ㆍ․‧･_]")
 
 
 _NK_NO = re.compile(r"^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])")   # 이름 앞 분류 번호(“302. 직제규정시행세칙”) — 본문은 번호 없이 인용한다
+_NK_NO_END = re.compile(r"\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$")   # 이름 뒤 규정 번호(“인사규정(3100)”·“휴직자 복무관리 지침(3230-2)”)
 
 
 def _nk(s: str) -> str:
-    return _NK_RE.sub("", _NK_NO.sub("", s or "")).lower()
+    return _NK_RE.sub("", _NK_NO_END.sub("", _NK_NO.sub("", s or ""))).lower()
+
+
+def _nk_own(k: str) -> str:
+    """정규화한 내규명에서 앞에 붙은 우리 기관 이름을 뗀다(「○○원 정보보안지침」 = 「정보보안지침」)."""
+    for t in (ORG["org_name"], ORG["org_short"]):
+        n = _nk(t or "")
+        if n and k.startswith(n) and len(k) - len(n) >= 3:
+            return k[len(n):]
+    return k
+
+
+def _reg_key(nm: str, names: dict) -> str:
+    """「nm」 이 가리키는 우리 내규의 정규화 이름(없으면 nm 그대로의 키) — 기관 이름을 붙이거나 뺀 표기도 같은 내규로 본다."""
+    k = _nk(nm)
+    if k in names:
+        return k
+    s = _nk_own(k)
+    if s in names:
+        return s
+    return next((n + s for n in (_nk(ORG["org_name"] or ""), _nk(ORG["org_short"] or "")) if n and n + s in names), k)
 
 
 def find_reg(slug: str = "", title: str = ""):
@@ -838,7 +887,7 @@ _REF = re.compile(
     r"(?!\d|\s*(?:의\s*\d+)?\s*(?:부터|내지)))?")            # “제3조 및 제5조부터 제8조까지”의 제5조는 뒤 범위의 시작이다
 _QUOTED_NAME = re.compile(r"「\s*([^「」]{2,60}?)\s*」")
 _EXT_BEFORE = re.compile(
-    r"(?:「[^「」]{1,90}」(?:\s*부\s*칙)?|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
+    r"(?:「[^「」]{1,90}」(?:\s*[(（][^()（）]{1,20}[)）])?(?:\s*부\s*칙)?|(?:규정|규칙|세칙|법률?|시행령)\s*[(（](?=\s*$)|법률?」|법률|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
     r"\(\s*이하[^)]{0,30}\)[”\"’']?|"          # “… 규칙(이하 “규칙”이라 한다)” 제44조
     r"(?:(?<![방불편문용])법|(?<![명수발지])령|시행령|시행규칙|(?<![운경반수])영|규칙|규정|정관|지침|세칙|요령|기준|매뉴얼|훈령|고시|예규|조례|협약)[”\"’']?\s*)\s*$")
 # ↑ “방법·운영·명령” 같은 일반 낱말 뒤의 “제N조”는 외부 인용으로 보지 않는다
@@ -847,8 +896,8 @@ _EXT_BEFORE = re.compile(
 _EXT_GAP_TOK = (r"(?:[\s,및또는ㆍ·･‧와과]|제\s*\d+\s*[항호](?:\s*[가-하]\s*목)?|(?:부터|까지|내지|같은\s*조)(?![가-힣]))*")
 _EXT_GAP_RE = re.compile(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:의\s*[가-힣]{1,12})?" + _EXT_GAP_TOK)
 _EXT_GAP_RE2 = re.compile(r"(?:\s*[(（][^)）]{0,24}[)）])?(?:\s*의\s*[가-힣]{1,12}?\s*(?:,|및|또는|ㆍ|·|와|과))?" + _EXT_GAP_TOK)
-_SELF_BEFORE = re.compile(
-    r"(?:이|본)\s*(?:규정|규칙|지침|정관|요령|기준|세칙|매뉴얼|강령)\s*$")
+_SELF_BEFORE = re.compile(                   # “직원이 규정 제24조”의 ‘이’는 조사다 — 앞에 한글이 붙지 않은 “이 규정”만
+    r"(?<![가-힣])(?:이|본)\s*(?:규정|규칙|지침|정관|요령|기준|세칙|매뉴얼|강령)\s*$")
 
 
 _ADD_BEFORE = re.compile(r"부\s*칙\s*(?:[<＜(（][^>＞)）\n]{0,40}[>＞)）])?\s*$")
@@ -1001,7 +1050,7 @@ def alias_refs(text: str, aliases: dict) -> list:
     out = []
     for w, parent in (aliases or {}).items():
         for m in re.finditer(r"(?<![가-힣「」])" + re.escape(w) + r"(?=\s*제\s*\d)", text or ""):
-            if re.search(r"(?:이|본|같은|동)\s*$", text[max(0, m.start() - 4):m.start()]):
+            if re.search(r"(?<![가-힣])(?:이|본|같은|동)\s*$", text[max(0, m.start() - 5):m.start()]):
                 continue
             for no, end in _enum_refs(text, m.end()):
                 out.append((parent, no, text[m.start():end], m.start()))
@@ -1229,6 +1278,9 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         # (4) 내부 인용 대상
         seen = set()
         for rno, raw, pos in internal_refs(body):
+            ends = re.findall(r"제\s*(\d+)\s*조", raw)
+            if re.search(r"부터|내지", raw) and (art_key(rno) in gone or art_key(rno)[0] not in map(int, ends)):
+                continue                      # “제17조부터 제26조까지” 사이에 삭제된 조가 끼어도 틀린 인용이 아니다
             if art_key(rno) not in have and rno not in seen:
                 seen.add(rno)
                 add("error", "ref", no, f"{lbl}에서 인용한 {art_label(rno)}가 이 내규에 없습니다: “{raw.strip()}”", term=raw.strip())
@@ -1248,27 +1300,28 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         # (5) 「내규명」 확인
         for m in _QUOTED_NAME.finditer(body):
             nm = m.group(1).strip()
-            ours = _nk(nm) in regnames            # 「임직원 행동강령」·「소송 및 법률자문 규칙」도 우리 내규면 조문 인용을 본다
+            key = _reg_key(nm, regnames)
+            ours = key in regnames                # 「임직원 행동강령」·「소송 및 법률자문 규칙」도 우리 내규면 조문 인용을 본다
             if not ours and ("법" in nm or nm.endswith(("령", "조례"))):
                 continue
             if not ours and not nm.endswith(_REG_SUFFIX):
                 continue
-            if ours and _nk(nm) != _nk(title):
+            if ours and key != _nk(title):
                 # (5-1) 다른 내규의 조문 인용: 「여비규정」 제30조 → 그 내규에 제30조가 있는지·삭제됐는지
                 mr = _L_XREF_HEAD.match(body[m.end():m.end() + 40])
                 if mr:
                     rno = mr.group(1) + (("의" + mr.group(2)) if mr.group(2) else "")
-                    tgt = _reg_arts(regnames[_nk(nm)])
+                    tgt = _reg_arts(regnames[key])
                     a2 = tgt.get(art_key(rno)) if tgt else None
                     raw = body[m.start():m.end() + mr.end()].strip()
                     if tgt and a2 is None:
                         add("error", "xref", no, f"{lbl}에서 인용한 「{nm}」 {art_label(rno)}가 그 {ORG['reg_word']}에 없습니다: “{raw}”",
-                            term=raw, reg=regnames[_nk(nm)])
+                            term=raw, reg=regnames[key])
                     elif a2 is not None and a2["deleted"]:
                         add("error", "xref", no, f"{lbl}에서 인용한 「{nm}」 {art_label(rno)}는 삭제된 조문입니다: “{raw}”",
-                            term=raw, reg=regnames[_nk(nm)])
+                            term=raw, reg=regnames[key])
                 continue
-            if _nk(nm) in regnames or _nk(nm) == _nk(title) or nm == "정관" or _L_WS.sub("", nm) in _EXTERNAL_REGS:
+            if ours or key == _nk(title) or nm == "정관" or _L_WS.sub("", nm) in _EXTERNAL_REGS:
                 continue
             ownp = [t for t in [ORG["org_short"], ORG["org_name"]] + [o for o, _ in _stale_terms() + _stale_words()] if t]
             if _own_prefix_re(tuple(ownp)).sub("", nm) == "정관":
@@ -4071,7 +4124,7 @@ def _cf_clauses(r: dict) -> list:
     for no, tt, body in srcs:
         for cl in re.split(r"(?<=[다\.])\s+|\n|(?=[①-⑳])|(?=\s\d{1,2}\.\s)", body):
             cl = cl.strip()
-            if not (12 <= len(cl) <= 240) or _CF_SKIP.search(cl):
+            if not (12 <= len(cl) <= 240) or _CF_SKIP.search(cl) or (no == "별표" and " | " in cl):    # 표의 줄은 줄마다 수치가 다른 것이 당연하다
                 continue
             dates = [m.span() for m in _CF_DATE.finditer(cl)]
             ms = [m for m in _CF_Q.finditer(cl) if not any(a <= m.start() < b for a, b in dates)]
@@ -4170,10 +4223,19 @@ def conflicts() -> dict:
     idx = _cf_index()
     items, grams, _ = idx
     dup = {k: {d["slug"] for d in v} for k, v in dup_regs().items()}
+    # 한 자리(같은 조·별표)에 같은 문장이 수치만 달리 여러 번 — 등급·직급마다 다른 기준을 적은 표라 견줄 짝을 정할 수 없다
+    tv = {}
+    for it in items:
+        tv.setdefault((it["slug"], it["no"], it["tpl"]), set()).add(tuple(it["vals"]))
+    lots = {k[2] for k, v in tv.items() if len(v) > 1}
+    graded = {i for i, it in enumerate(items) if it["tpl"] in lots}
     rel = _cf_rel()
     cand = {}
     for i, it in enumerate(items):
-        skip = lambda x, it=it: (x["slug"] == it["slug"] and x["no"] == it["no"]) or x["slug"] in dup.get(it["slug"], ())
+        if i in graded:
+            continue
+        skip = lambda x, it=it: ((x["slug"] == it["slug"] and x["no"] == it["no"]) or x["slug"] in dup.get(it["slug"], ())
+                                 or ("별표" in (x["no"], it["no"]) and x["tpl"] != it["tpl"]))     # 별표는 낱말 하나만 달라도 다른 줄이다(기사·산업기사)
         for j in _cf_find(it["tpl"], grams[i], skip, idx):
             cand.setdefault((i, items[j]["slug"], items[j]["no"]), []).append(j)
     seen, mism, diff = set(), [], []
@@ -4903,7 +4965,8 @@ def citation_graph() -> dict:
         if nm in memo:
             return memo[nm]
         k = _nk(nm)
-        ko = next((k[len(_nk(t)):] for t in own[:2] if _nk(t) and k.startswith(_nk(t)) and k[len(_nk(t)):] in idx), None)
+        ko = _reg_key(nm, idx)
+        ko = ko if ko in idx else None
         if k in idx:
             res = (idx[k], False, "")
         elif ko:                               # 「한국임업진흥원 일상감사 실시지침」처럼 기관명을 앞에 붙인 우리 내규

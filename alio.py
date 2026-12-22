@@ -1146,6 +1146,28 @@ def _zip_name(i) -> str:
     return os.path.basename(n)
 
 
+# 글꼴 전용 기호(유니코드 사용자 영역) → 일반 기호. 그대로 두면 화면·문서에서 빈 네모로 보인다.
+#  · F0xx: Wingdings·Symbol 글머리표  · E03x~E0Fx: 한글 수식 숫자  · F0xxx(15면): 한글 전용 기호 — 실제 공시본의 앞뒤 글로 뜻을 확인한 것만
+_SYM = {0xF000: "", 0xF046: "☞", 0xF06D: "❍", 0xF06E: "■", 0xF06F: "□", 0xF070: "□", 0xF071: "❑", 0xF075: "◆", 0xF076: "❖",
+        0xF09E: "·", 0xF09F: "•", 0xF0A0: "·", 0xF0A7: "▪", 0xF0A8: "□", 0xF0B7: "•", 0xF0D8: "➢", 0xF0DF: "←", 0xF0E0: "→",
+        0xF0E1: "↑", 0xF0E2: "↓", 0xF0E8: "➔", 0xF0F0: "⇨", 0xF0FC: "✔", 0xF0FE: "☑", 0xF85E: "·",
+        **{0xF081 + k: chr(0x2460 + k) for k in range(10)}, **{0xF08C + k: chr(0x2776 + k) for k in range(10)},
+        **{0xE034 + k: str(k + 1) for k in range(9)}, 0xE03D: "0", 0xE044: "(", 0xE045: ")", 0xE053: ".", 0xE054: "/", 0xE06D: "[",
+        0xE0EC: "h", 0xE0F6: "r",
+        **{0xF02B1 + k: chr(0x2776 + k) for k in range(10)},      # 네모 숫자 — ①은 항으로 읽히므로 ❶로
+        0xF0099: "㊞", 0xF00E1: "㊞", 0xF012B: "㊞", 0xF01C7: "☑", 0xF02EB: "▪", 0xF02ED: "▪", 0xF02EE: "▪", 0xF02FC: "▸",
+        0xF03A0: "", 0xF03DA: "▪", 0xF0852: "“", 0xF0853: "”",
+        0xF0806: "┌", 0xF0808: "┐", 0xF080C: "└", 0xF080E: "┘", 0xF080F: "─", 0xF0810: "│", 0xF081A: "─", 0xF0832: "─",
+        # 모양만 다른 낫표(｢｣·⸢⸥·⌜⌟·⸀⸥) — 「」로 모아야 법령·내규 인용이 끊기지 않는다
+        0xFF62: "「", 0xFF63: "」", 0x2E22: "「", 0x2E25: "」", 0x2E00: "「", 0x231C: "「", 0x231F: "」"}
+_SYM_RE = re.compile("[" + "".join(map(chr, _SYM)) + "]")
+
+
+def plain_symbols(s: str) -> str:
+    """글꼴 전용 기호를 일반 기호로(본문·화면 HTML 모두). 바꿀 것이 없으면 그대로."""
+    return s.translate(_SYM) if s and _SYM_RE.search(s) else s
+
+
 def unzip_rule(name: str, raw: bytes) -> tuple:
     """묶음(zip)이면 그 안의 본문 파일(별표·서식·신구대비표가 아닌 한/글·Word·PDF 가운데 가장 큰 것)의 (이름, 바이트), 아니면 그대로."""
     import reg_import
@@ -1219,7 +1241,7 @@ def rule_text(rule: dict, budget: float | None = None) -> dict:
             ct = r.headers.get("content-type", "")
             if re.search(r"text/html|application/json", ct, re.I):
                 raise AlioError("SCHEMA", "알리오가 파일 대신 안내 페이지를 돌려주었습니다.")
-            t = file_text(pick["fileName"], raw)
+            t = plain_symbols(file_text(pick["fileName"], raw))
             del raw
         with _lock:
             _cache["text"][pick["fileNo"]] = t
