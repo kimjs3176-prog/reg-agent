@@ -5795,6 +5795,11 @@ def _new_reg_req(t: str) -> bool:
     return m.group(2) != "규정" or not all(known(w) for w in words)
 
 
+# “법인카드 한도를 50만원으로” — 새 값으로 끝나는 말은 동사가 없어도 고치라는 지시다
+_VAL_END = re.compile(r"(?:을|를|은|는)\s+(?:매월\s*|연간\s*|최대\s*|월\s*|연\s*)?\d[\d,.]*\s*(?:만|천|백|억)?\s*(?:원|일|개월|월|년|주|시간|분|명|인|회|퍼센트|%|배|세|급|점|건)"
+                      r"\s*(?:이내|이상|이하|까지)?(?:으로|로)\s*[.!]*\s*$")
+
+
 def heuristic_plan(req: str) -> dict:
     t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
@@ -5804,7 +5809,7 @@ def heuristic_plan(req: str) -> dict:
         plan["reasoning"].append(f"「{ck['title']}」{_josa(ck['title'], ('을', '를'))} 고치지 않고 점검만 하는 요청으로 판단")
         return plan
     impact = re.search(r"(?:법|시행령|시행규칙)」?\s*(?:제\s*\d+\s*조\S{0,6}\s*)?(?:이|가|은|는|을|를)?\s*(?:개정|바뀌|변경)[^?？]{0,20}영향", t)   # “근로기준법 개정되면 영향받는 내규 알려줘”
-    if not impact and ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
+    if not impact and not _VAL_END.search(t) and ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
         plan["reasoning"].append("내규 해석·적용을 묻는 질의로 판단 — 근거 조문을 찾아 회신")
         return plan
@@ -5981,6 +5986,32 @@ _QUORUM_TXT = re.compile(r"(?:과반수|\d+\s*분의\s*\d+(?:\s*이상)?)(?:의|
 _COMMITTEE = re.compile(r"[가-힣]{1,20}(?:위원회|이사회|심의회|협의회)|이사회")
 
 
+_VAL_KEY = re.compile(r"([가-힣]{2,12}?)(?:은|는|을|를|의|이|가)?\s*(?:(?:최대|최소|총|매월|매년|월|연|주|지급|보존|보관|신고|신청|제출|보고|통보|처리|정산|공고|유효|사용)?\s*(?:일수|금액|기간|기한|한도|횟수|비율|상한액?|액)?(?:은|는|을|를)?\s*)?(?:(?:최대|매월|매년|월|연|주)\s*)?\d")
+
+
+def _value_home(req, unit, src, regs):
+    """값을 바꾸라는 지시 — 1위 조문에 그 말의 값이 없는데 다른 곳에 있으면 그 조문. “회의록은 10년간 보존” → 회의록 보존 연수를 정한 내규"""
+    m = _VAL_KEY.search(req)
+    key = m.group(1) if m else ""
+    if len(key) < 2 or re.fullmatch(r"(?:일수|금액|기간|기한|한도|횟수|최대|최소|직원|임직원|임원|위원|현행|신청|신고|제출|보고|통보|처리|지급|시효)", key):
+        return None
+    u = "[인명]" if unit == "명" else re.escape(unit)
+    pat = re.compile(re.escape(key) + r"[^.\n]{0,40}?\d[\d,]*\s*(?:만|천|백|억)?\s*" + u + r"(?!\s*(?:에|마다|당|이상|초과|미만)\s)")
+    if re.search(r"\d\s*(?:만|천|백|억)?\s*" + u, str(src[0].get("body") or "")):         # 1위 조문에 같은 단위의 값이 있으면 표현만 다른 것일 수 있다(“징계사유의 시효는 3년”)
+        return None
+    hit = next((s for s in src[1:] if pat.search(str(s.get("body") or ""))), None)
+    if hit:
+        src.remove(hit)
+        return hit
+    if key in str(src[0].get("title") or "") and "별표" in str(src[0].get("body") or ""):   # 그 말이 제목인 조 — 값이 별표에 있을 수 있다
+        return None
+    al = [(x, a) for x in regs if not _ADV_SUBGROUP.search(x["title"]) for a in x["articles"] if not a.get("deleted") and pat.search(a["body"])]
+    if al and len({x["slug"] for x, _ in al}) == 1:
+        x, a = al[0]
+        return {"slug": x["slug"], "no": a["no"], "title": a["title"], "body": a["body"], "role": "main"}
+    return None
+
+
 def _committee_target(req: str, regs: list):
     """“인사위원회 의결정족수를 3분의 2로”·“인사위원회 위원 임기를 3년으로” — 그 회의체의 그 사항을 정한 (내규, 조).
     회의체 이름이 없거나 못 찾으면 None(내용이 비슷한 다른 위원회를 고르기 쉬워 이름을 먼저 본다)."""
@@ -6047,6 +6078,13 @@ def _resolve_targets(plan: dict, req: str):
         plan["reasoning"].append(f"「{_COMMITTEE.search(req).group(0)}」{_josa(_COMMITTEE.search(req).group(0), ('을', '를'))} 정한 「{reg['title']}」 {art_label(first['no'])}{'(' + first['title'] + ')' if first['title'] else ''}를 대상으로 선택")
     if not reg and not lost and not plan.get("repeal") and not re.search(_REQ_ART, req):   # 조 번호를 적었으면 내규명도 일부 적은 것 — 이름 맞춤을 보는 유사 검색으로
         src = [s for s in advise_sources(_edit_core(req), cap=6)["sources"] if s.get("role") == "main"]
+        um = re.search(r"\d\s*(?:만|천|백|억)?\s*(원|일|개월|년|시간|명|세|회|%)\S{0,4}(?:으로|로)", req)
+        if len(src) > 1 and um and not re.search(r"\d\s*(?:만|천|백|억)?\s*" + um.group(1), str(src[0].get("body") or "")) and re.search(r"」\S{0,2}(?:으로|에서|에)?\s*(?:정한|정하는|따른|의한)다?", str(src[0].get("body") or "")):
+            src.sort(key=lambda s: not re.search(r"\d\s*(?:만|천|백|억)?\s*" + um.group(1), str(s.get("body") or "")))   # “정년은 「인사규정」으로 정한다” — 값이 없는 위임 조보다 그 값을 정한 조를
+        elif src and um:
+            vh = _value_home(req, um.group(1), src, regs)
+            if vh:
+                src.insert(0, vh)
         if src and find_reg(src[0]["slug"]):
             first = src[0]
             reg = find_reg(first["slug"])

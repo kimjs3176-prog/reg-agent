@@ -41,3 +41,23 @@ def test_mcp_change_text_alias():
     from mcp_server import core
     ch, warn = core._norm_changes([{"article": "제1조", "text": "제1조(목적) 이 규정은 복무를 정한다."}])
     assert ch[0]["body"] == "이 규정은 복무를 정한다." and ch[0]["title"] == "목적"
+
+
+def test_value_ends_request_is_an_edit(monkeypatch):
+    """“법인카드 사용 한도를 50만원으로” — 동사가 없어도 값을 바꾸라는 지시다. 묻는 말은 그대로 자문."""
+    monkeypatch.setattr(RA, "all_regs", lambda: [])
+    mode = lambda q: RA.heuristic_plan(q)["mode"]
+    assert mode("법인카드 사용 한도를 50만원으로") == "amend"
+    assert mode("출장비 한도는 월 30만원으로") == "amend"
+    assert mode("병가는 60일까지 되나요") == "advise" and mode("연차는 15일로 되어 있나요?") == "advise"
+
+
+def test_value_home_prefers_article_with_that_value():
+    regs = _regs(("기부금 운영규칙", [("21", "회의록", "위원회는 회의록을 작성한다.")]),
+                 ("노사협의회 운영규정", [("24", "비치", "회의록은 작성일부터 3년간 보존한다.")]))
+    top = [{"slug": "기부금 운영규칙", "no": "21", "title": "회의록", "body": "위원회는 회의록을 작성한다."}]
+    v = RA._value_home("회의록은 10년간 보존하도록", "년", list(top), regs)
+    assert v["slug"] == "노사협의회 운영규정" and v["no"] == "24"
+    # 1위 조문에 같은 단위의 값이 있으면 그대로 둔다
+    top[0]["body"] = "위원회는 회의록을 작성하여 5년간 둔다."
+    assert RA._value_home("회의록은 10년간 보존하도록", "년", list(top), regs) is None
