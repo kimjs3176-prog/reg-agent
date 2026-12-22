@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const src=fs.readFileSync(new URL('../../assets/reg_agent.js',import.meta.url),'utf8');
-function run(q){
+function run(q,arts,xs){
   const c={console,Date,Math,JSON,setTimeout,clearTimeout,localStorage:{getItem:()=>null,setItem(){},removeItem(){}},sessionStorage:{getItem:()=>null,setItem(){}},
     document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],title:''},window:{scrollY:0,scrollTo(){}},
     escHtml:s=>String(s),argAttr:s=>String(s),getAiSettings:()=>({}),_toast(){},_copyText(){},openAiModal(){},confirm:()=>true};
@@ -12,7 +12,7 @@ function run(q){
   c.__org(JSON.parse(fs.readFileSync(new URL('../../org_config.json',import.meta.url),'utf8')));
   const M=c.__RA().amend; Object.assign(M,{title:'복무규정',slug:'복무규정',changes:[],appx:[],mv:{},sel:{},selx:{},purpose:''});
   const A=(no,title,body)=>({no,title,body,chapter:'',deleted:false});
-  c.__arts({title:'복무규정',appendix:[],articles:[A('8','정산','① 여비는 2주일 이내에 정산한다.\n② 증빙은 여행을 마친 날부터 2주일 이내에 제출한다.'),
+  c.__arts({title:'복무규정',appendix:xs||[],articles:arts?arts.map(x=>A(...x)):[A('8','정산','① 여비는 2주일 이내에 정산한다.\n② 증빙은 여행을 마친 날부터 2주일 이내에 제출한다.'),
     A('20','병가','① 원장은 연 60일의 범위에서 병가를 허가할 수 있다.\n② 직무상 질병은 연 180일의 범위에서 병가를 허가할 수 있다.'),
     A('24','예비비','예산액의 100분의 5 이내의 금액을 예비비로 계상한다.'),A('26','재심의신청','원장은 처분요구를 받은 날부터 30일 이내에 재심의를 신청할 수 있다.'),
     A('27','보고','특정감사는 종료 후 30일 이내에 보고한다.')]});
@@ -64,4 +64,22 @@ test('자리를 안 적은 조항 신설',()=>{
 test('따옴표로 짚은 흔한 말도 바꾸고, 못 알아들은 지시엔 앞 안내문을 남기지 않는다',()=>{
   const a=run("복무규정 제24조의 '금액'을 '돈'으로 변경"); assert.match(a.b('24'),/이내의 돈을/);
   const c=run('복무규정 제27조 삭제'); assert.ok(c.M.valNote);
+});
+
+// 현행 값을 적지 않은 지시 — 여러 기관의 실제 조문 꼴
+const SICK=[['20','병가','① 원장은 연 60일의 범위 안에서 병가를 허가할 수 있다. 이 경우 지각·조퇴는 누계 8시간을 병가 1일로 계산한다.\n② 직무상 질병은 연 180일의 범위 안에서 병가를 허가할 수 있다.\n③ 병가일이 연간 6일을 초과할 경우에는 진단서를 첨부한다.'],['18','연차휴가','제출하지 않은 병가 6일은 연차휴가에서 뺀다.']];
+test('한도를 고치고, 셈하는 값·조건은 건드리지 않는다',()=>{
+  const a=run('병가 일수를 90일로 늘려줘',SICK); assert.match(a.b('20'),/연 90일의/); assert.match(a.b('20'),/병가 1일로 계산/); assert.match(a.b('20'),/연 180일의/); assert.match(a.b('20'),/6일을 초과/);
+  const b=run('병가 일수를 90일로',SICK); assert.ok(b.r.ambiguous&&!b.r.n);                       // 방향을 말하지 않으면 60일인지 180일인지 묻는다
+  const c=run('병가를 90일로 늘려줘',[['55','병가','병가는 시간 단위로 허가할 수 있으며, 누계 8시간은 병가 1일로 계산한다.']]); assert.ok(!c.r.n);
+  const d=run('공가를 5일로',[['20','휴가 중의 휴일','공가 기간이 30일 이상 계속되는 경우에만 휴일을 넣는다.']]); assert.ok(!d.r.n);
+});
+test('조 제목이 그 말이면 첫 항의 하나뿐인 값',()=>{
+  const T=[['63','징계사유의 시효','① 징계사유가 발생한 날부터 3년(금품 수수의 경우에는 5년)이 지나면 요구하지 못한다.\n② 남은 기간이 1개월 미만이면 1개월로 본다.']];
+  for(const q of ['징계 시효 5년으로 연장','징계시효를 5년으로']) assert.match(run(q,T).b('63'),/날부터 5년\(금품 수수의 경우에는 5년\)/);
+  assert.ok(!run('징계 시효 7년으로',[['77','징계사유의 시효','다음 각 호의 기간이 지나면 요구하지 못한다.\n1. 성폭력: 10년\n2. 그 밖의 사유: 3년']]).r.n);
+});
+test('말한 곳이 나오지 않는 별표와 열 배 넘게 다른 값은 고치지 않는다',()=>{
+  const x=[{id:'별표 6',head:'친지 집 숙박비 기준(제20조 관련)',body:'숙박비 지출자 10,000원(1박기준)'}];
+  const r=run('서울 숙박비 상한을 12만원으로 올려줘',[['20','숙박비','숙박비는 별표 6과 같다.']],x); assert.ok(!r.r.n,JSON.stringify(r.r));
 });
