@@ -81,5 +81,5 @@ test('별표 표: 옆으로 합친 머리 칸은 한 칸으로 그린다', () =>
   const f = new Function('escHtml', fn(html, '_annexMdHtml') + '\nreturn _annexMdHtml;')(x => x);
   const h = f('| 구분 | 운임 |  |  | 일비 |\n|---|---|---|---|---|\n| 원장 | 실비 |  | 1등 | 25,000 |', '');
   assert.match(h, /<th colspan="3">운임<\/th><th>일비<\/th>/);
-  assert.equal((h.match(/<td>/g) || []).length, 5);
+  assert.equal((h.match(/<td[ >]/g) || []).length, 5);
 });

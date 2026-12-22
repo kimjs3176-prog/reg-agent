@@ -467,6 +467,8 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
              "alio_prev": _prev_list(A, files, pick)}
+    if ext in (".hwp", ".zip"):
+        entry["tb"] = 1                                  # 표를 표로 읽는 변환(hwp5.hwp_blocks) — _stale
     if ext == ".pdf":
         entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
@@ -521,14 +523,20 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
     """규정 파일 → 내규똑똑 변환 결과 {view_html, text}(현행본·이전 판이 같은 길로 글을 뽑아야 비교가 맞다)."""
     A = _alio()
     conv = None
-    if os.path.splitext(fname)[1].lower() in (".hwpx", ".docx"):
+    fname, raw = A.unzip_rule(fname, raw)                 # 묶음(zip)은 안의 본문 파일로 — 표·쪽머리 처리도 그 형식대로
+    ext = os.path.splitext(fname)[1].lower()
+    if ext in (".hwpx", ".docx", ".hwp"):
         try:
-            conv = N._convert_upload(fname, raw, title, meta)
+            if ext == ".hwp":                             # 구형 HWP 도 표를 표로(hwp5.hwp_blocks)
+                import reg_import
+                conv = reg_import._convert_upload(fname, raw, title, meta)
+            else:
+                conv = N._convert_upload(fname, raw, title, meta)
         except Exception:
             conv = None
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
-        if os.path.splitext(fname)[1].lower() == ".pdf":
+        if ext == ".pdf":
             text = A.pdf_tidy(text, title)  # '여비규정611-4' 쪽머리·'인사0100 - 11' 쪽 꼬리말
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
             {"view_html": f"<!doctype html><meta charset=utf-8><title>{_html_escape(title)}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
@@ -589,7 +597,8 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
         raise ValueError("이전 판 파일 번호가 올바르지 않습니다.")
     # 이전 PDF 글은 재결합 과정에서 쪽 번호와 이어진 날짜 숫자가 이미 사라졌을 수 있다.
     # 예전 판을 실제 비교할 때만 새 변환본을 한 번 만들고, 기존 자료·다른 형식의 캐시는 건드리지 않는다.
-    pdf_version = "-pdf2" if str(f.get("fileName") or "").lower().endswith(".pdf") else ""
+    fn = str(f.get("fileName") or "").lower()
+    pdf_version = "-pdf2" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
     path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}{pdf_version}.txt")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -699,7 +708,7 @@ def _repair(item: dict) -> dict:
     if fixed == t:
         return item
     html = item.get("html") or ""
-    if str(e.get("orig_ext") or "").lower() in (".hwpx", ".docx") and "<p>목" in html:
+    if '<div class="tbl-wrap">' in html or str(e.get("orig_ext") or "").lower() in (".hwpx", ".docx") and "<p>목" in html:
         return {**item, "text": _nosur(fixed), "html": _nosur(A.html_drop_toc(html))}   # 표·서식이 있는 화면은 다시 만들지 않고 목차만 뗀다
     N = _mods.get("server")
     if N is not None:
@@ -710,6 +719,45 @@ def _repair(item: dict) -> dict:
         except Exception:                                # noqa: BLE001 — 화면 글은 못 고쳐도 조문 글은 고친다
             pass
     return {**item, "text": _nosur(fixed), "html": _nosur(html)}
+
+
+def _stale_table(item) -> bool:
+    """표를 읽기 전에 바꾼 한/글(HWP)·묶음 본문 가운데 표가 칸마다 한 줄로 풀린 것 — 원본에서 다시 바꿔야 표가 된다."""
+    e = item.get("entry") or {} if isinstance(item, dict) else {}
+    if e.get("tb") or str(e.get("orig_ext") or "").lower() not in (".hwp", ".zip"):
+        return False
+    run = 0
+    for ln in (item.get("text") or "").split("\n"):
+        ln = ln.strip()
+        if not ln:
+            continue
+        run = run + 1 if len(ln) <= 14 and not _UNIT_HEAD.match(ln) else 0
+        if run >= 12:
+            return True
+    return False
+
+
+_UNIT_HEAD = re.compile(r"제\s*\d+|부\s*칙|[①-⑳]|\d+(?:의\d+)?\s*[.)]|[가-하]\s*[.)]|[\[<(]?\s*(?:별표|별지)")
+
+
+def _stale(oid: str, item) -> bool:
+    """옛 변환본이라 ALIO 에서 다시 받을 것. 표가 풀린 것은 곁에 남겨 두었다가 다시 받지 못하면 그대로 쓴다."""
+    if _stale_pdf(item):
+        return True
+    if not _stale_table(item):
+        return False
+    e = item["entry"]
+    try:
+        p = _stash_path(oid, f"{e.get('alio_idx')}:{e.get('alio_mod', '')}")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        _write_json(p, {k: item.get(k) or "" for k in ("entry", "html", "text")})
+    except OSError:
+        return False                                     # 남겨 둘 수 없으면 있는 것을 쓴다
+    return True
+
+
+def _stash_path(oid: str, key: str) -> str:
+    return os.path.join(org_dir(oid), "stale", hashlib.md5(key.encode("utf-8")).hexdigest() + ".json")
 
 
 def _store(oid: str, slug: str, item: dict) -> dict:
@@ -852,7 +900,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
 
         byk = {_key(r): r for r in todo}
         for k, item in _kv_get(N, oid, list(byk)).items():   # 다른 인스턴스가 만든 것
-            if isinstance(item, dict) and item.get("entry") and not _stale_pdf(item):
+            if isinstance(item, dict) and item.get("entry") and not _stale(oid, item):
                 keep(byk[k], {**item, "orig": b""}, False)
         got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         rest = [k for k in byk if k not in got]
@@ -860,7 +908,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             # 규정별 키는 묶음(pack)을 둔 뒤 지운다 — 일부만 받아 둔 이 서버는 묶음에서 채워야 ALIO 에서 다시 받지 않는다
             pk = _pack_load(N, oid, _kv_get(N, oid, [PACK_KEY]).get(PACK_KEY))
             for k in rest:
-                if k in pk and not _stale_pdf(pk[k]):
+                if k in pk and not _stale(oid, pk[k]):
                     keep(byk[k], {**pk[k], "orig": b""}, False)
             got = {f"{e['alio_idx']}:{e.get('alio_mod', '')}" for e in added}
         for k in [k for k in byk if k not in got]:        # 지난 준비의 마감 뒤에 끝난 변환 — 다시 받지 않고 쓴다
@@ -905,11 +953,17 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
                         item = f.result()
                     except Exception as e:               # noqa: BLE001 — 한 규정 실패가 전체를 멈추지 않게
                         k = _key(r)
+                        old = _read_json(_stash_path(oid, k))
+                        old = old if isinstance(old, dict) and old.get("entry") and getattr(e, "kind", "") != "BUSY" else None
                         if _transient(e):
                             tries = temp_fail(r, str(e) or type(e).__name__, getattr(e, "kind", "") == "BUSY")
                             if k not in requeued and tries < TEMP_TRIES and deadline - time.time() > 2 * START_MIN:
                                 requeued.add(k)          # 시간이 넉넉하면 이번에 한 번 더(잠깐 끊긴 것)
                                 queue.append(r)
+                            elif old:
+                                keep(r, {**old, "orig": b""}, False)   # 다시 받지 못함 — 표만 풀린 옛 변환본을 그대로 쓴다
+                        elif old:
+                            keep(r, {**old, "orig": b""}, False)
                         elif getattr(e, "kind", "") == "BIG":    # 용량이 너무 큰 규정 — 받지 않고 화면에 알린다(실패가 아님)
                             failed[k] = {"title": r["title"], "error": str(e)[:120], "v": FAIL_V, "kind": "big", "tries": 1,
                                          "at": time.time(), "url": _alio_url(r)}
@@ -1033,7 +1087,7 @@ def seed(N, oid: str, items: list) -> dict:
                 rej += 1
                 continue
             k = o.get("key")
-            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have or _stale_pdf(o):
+            if o.get("v") != BUNDLE_V or o.get("oid") != oid or k not in cur_keys or k in have or _stale(oid, o):
                 skip += 1                                # 예전 형식·다른 기관·개정돼 바뀐 규정·이미 있는 것
                 continue
             title = str((o.get("entry") or {}).get("title") or "")
@@ -1507,7 +1561,7 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     with cf.ThreadPoolExecutor(max_workers=2) as ex:     # 묶음 조각과 검색 색인 조각을 한꺼번에(왕복 한 번)
         f_pack = ex.submit(_pack_load, N, oid, head.get(PACK_KEY))
         f_der = ex.submit(_kv_get_parts, N, oid, DERIVED_KEY, head.get(DERIVED_KEY), DERIVED_MAX_PARTS)
-        got = {k: v for k, v in f_pack.result().items() if k in cur and not _stale_pdf(v)}
+        got = {k: v for k, v in f_pack.result().items() if k in cur and not _stale(oid, v)}
         der_raw = f_der.result()
     tm.mark("kv_pack")
     from_pack = set(got)
@@ -1515,7 +1569,7 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
     if miss:                                             # 묶음에 없는 것만 규정별 키에서
         for k, item in _kv_get(N, oid, miss).items():
             if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title") \
-                    and not _stale_pdf(item):
+                    and not _stale(oid, item):
                 got[k] = item
         tm.mark("kv_items")
     done = all(k in got or k in final for k in cur)

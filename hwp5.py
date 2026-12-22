@@ -14,6 +14,11 @@ import zlib
 
 HWPTAG_PARA_TEXT = 16 + 51
 HWPTAG_CTRL_HEADER = 16 + 55
+HWPTAG_PARA_HEADER = 16 + 50
+HWPTAG_LIST_HEADER = 16 + 56
+HWPTAG_TABLE = 16 + 61
+_TBL_CTRL = b" lbt"                     # "tbl " 역순
+_TBL_MARK = "\ue0ff"                    # 문단 글 안에서 표가 놓인 자리(사용자 영역 글자)
 # 본문 흐름이 아닌 컨트롤(머리말·꼬리말·각주·미주): 컨트롤 ID 는 4바이트 역순 저장("head" → b"daeh")
 _SKIP_CTRL = {b"daeh", b"toof", b"  nf", b"  ne"}
 _MAX_SECTIONS = 200
@@ -23,7 +28,7 @@ _MAX_STREAM = 64 * 1024 * 1024          # 압축 해제 후 섹션 하나 상한
 _CHAR_CTRL = {0, 10, 13, 24, 25, 26, 27, 28, 29, 30, 31}
 
 
-def _para_text(data: bytes) -> str:
+def _para_text(data: bytes, mark: bool = False) -> str:
     out, i, n = [], 0, len(data) // 2
     while i < n:
         c = struct.unpack_from("<H", data, i * 2)[0]
@@ -40,6 +45,8 @@ def _para_text(data: bytes) -> str:
                 out.append("-" if c == 24 else " ")
             i += 1
         else:
+            if mark and c == 11 and data[i * 2 + 2:i * 2 + 6] == _TBL_CTRL:
+                out.append(_TBL_MARK)
             i += 8                            # 인라인·확장 컨트롤(표·그림·각주 등 자리표시)
     s = "".join(out).replace("\r", "")
     return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")   # 대행 쌍은 한 글자로(확장 한자·기호), 짝 없는 것은 버린다
@@ -72,7 +79,8 @@ def hwp_paragraphs(raw: bytes) -> list:
         raise ValueError("HWP 파일이 손상되었거나 읽을 수 없는 형식입니다.") from e
 
 
-def _hwp_paragraphs(raw: bytes) -> list:
+def _sections(raw: bytes) -> list:
+    """BodyText 섹션들의 (압축 푼) 레코드 바이트."""
     try:
         import olefile
     except ImportError as e:                  # requirements.txt 의 olefile
@@ -98,7 +106,7 @@ def _hwp_paragraphs(raw: bytes) -> list:
                       key=lambda e: int(e[1][7:]))[:_MAX_SECTIONS]
         if not secs:
             raise ValueError("HWP 본문(BodyText)을 찾지 못했습니다.")
-        paras, total = [], 0
+        out, total = [], 0
         for e in secs:
             data = ole.openstream(e).read()
             if compressed:
@@ -109,25 +117,158 @@ def _hwp_paragraphs(raw: bytes) -> list:
             total += len(data)
             if total > _MAX_STREAM * 2:
                 raise ValueError("HWP 본문이 너무 큽니다.")
-            skip_at = None                    # 머리말·꼬리말·각주·미주 컨트롤의 레벨 — 그 아래 레코드는 건너뛴다
-            for tag, level, rec in _records(data):
-                if skip_at is not None:
-                    if level > skip_at:
-                        continue
-                    skip_at = None
-                if tag == HWPTAG_CTRL_HEADER and rec[:4] in _SKIP_CTRL:
-                    skip_at = level
-                    continue
-                if tag == HWPTAG_PARA_TEXT:
-                    paras.extend(_para_text(rec).split("\n"))
-        return paras
+            out.append(data)
+        return out
     finally:
         ole.close()
 
 
+def _flow(data: bytes):
+    """본문 흐름의 레코드만 — 머리말·꼬리말·각주·미주 컨트롤과 그 아래(레벨이 더 깊은) 레코드는 건너뛴다."""
+    skip_at = None
+    for tag, level, rec in _records(data):
+        if skip_at is not None:
+            if level > skip_at:
+                continue
+            skip_at = None
+        if tag == HWPTAG_CTRL_HEADER and rec[:4] in _SKIP_CTRL:
+            skip_at = level
+            continue
+        yield tag, level, rec
+
+
+def _hwp_paragraphs(raw: bytes) -> list:
+    return [ln for data in _sections(raw) for tag, _lv, rec in _flow(data) if tag == HWPTAG_PARA_TEXT
+            for ln in _para_text(rec).split("\n")]
+
+
+# ── 표 구조 ──────────────────────────────────────────────────────────────────────────
+#  문단(PARA_HEADER) 아래에 글(PARA_TEXT)과 컨트롤(CTRL_HEADER)이 달리고, 표 컨트롤 아래에는 표 정보(TABLE) 다음에
+#  칸마다 LIST_HEADER(열·행 자리, 병합 수)와 그 칸의 문단들이 같은 레벨로 차례로 온다. TABLE 앞의 LIST_HEADER 는 표 제목(캡션).
+_USE_TAGS = {HWPTAG_PARA_HEADER, HWPTAG_PARA_TEXT, HWPTAG_CTRL_HEADER, HWPTAG_LIST_HEADER, HWPTAG_TABLE}
+_MAX_CELLS = 200_000
+
+
+def _tree(data: bytes) -> list:
+    """레코드 → [태그, 내용, 아래 레코드들]의 나무. 쓰지 않는 레코드는 버리되 그 아래 것은 남긴다."""
+    top, stack = [], []                       # stack: (레벨, 아래 목록)
+    for tag, level, rec in _flow(data):
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        to = stack[-1][1] if stack else top
+        if tag in _USE_TAGS:
+            node = [tag, rec, []]
+            to.append(node)
+            if tag != HWPTAG_PARA_TEXT:       # 글 아래에는 달리는 것이 없다(깨진 레벨이면 옆에 둔다)
+                to = node[2]
+        stack.append((level, to))
+    return top
+
+
+def _clean(s: str) -> str:
+    return re.sub(r"[ \t\u00a0]+", " ", s).strip()
+
+
+def _node_blocks(nodes: list, depth: int = 0) -> list:
+    """문단·표 블록(reg_import 와 같은 꼴: {"type": "p", "text"} / {"type": "table", "rows"})."""
+    out = []
+    if depth > 30:
+        return out
+    for tag, rec, kids in nodes:
+        if tag != HWPTAG_PARA_HEADER:
+            if tag == HWPTAG_PARA_TEXT:       # 머리 없는 글(깨진 문서)도 잃지 않는다
+                out += [{"type": "p", "text": _clean(x)} for x in _para_text(rec).split("\n")]
+            elif tag == HWPTAG_CTRL_HEADER and rec[:4] == _TBL_CTRL:
+                out += _table_blocks(kids, depth + 1)
+            else:
+                out += _node_blocks(kids, depth + 1)
+            continue
+        text = "\n".join(_para_text(k[1], True) for k in kids if k[0] == HWPTAG_PARA_TEXT)
+        tables, rest = [], []
+        for k in kids:
+            if k[0] == HWPTAG_CTRL_HEADER:
+                (tables if k[1][:4] == _TBL_CTRL else rest).append(k)
+        parts = text.split(_TBL_MARK)
+        for n, part in enumerate(parts):
+            if part.strip() or (n == 0 and len(parts) == 1):
+                out += [{"type": "p", "text": _clean(x)} for x in part.split("\n")]
+            if n < len(parts) - 1 and tables:
+                out += _table_blocks(tables.pop(0)[2], depth + 1)
+        for k in tables:
+            out += _table_blocks(k[2], depth + 1)
+        for k in rest:                        # 글상자 안의 글
+            out += _node_blocks(k[2], depth + 1)
+    return out
+
+
+def _table_blocks(kids: list, depth: int) -> list:
+    import reg_import
+    at = next((i for i, k in enumerate(kids) if k[0] == HWPTAG_TABLE), -1)
+    if at < 0:
+        return _node_blocks(kids, depth)
+    out = [b for b in _node_blocks(kids[:at], depth) if b["type"] != "p" or b["text"]]     # 캡션
+    cells, cur = [], None
+    for k in kids[at + 1:]:
+        if k[0] == HWPTAG_LIST_HEADER and len(k[1]) >= 16:
+            col, row, cs, rs = struct.unpack_from("<4H", k[1], 8)
+            cur = {"col": col, "row": row, "cs": max(cs, 1), "rs": max(rs, 1), "nodes": list(k[2])}
+            cells.append(cur)
+        elif cur is not None:
+            cur["nodes"].append(k)
+        else:
+            out += _node_blocks([k], depth)
+    if not cells or len(cells) > _MAX_CELLS:
+        return out
+    for c in cells:
+        bs = _node_blocks(c.pop("nodes"), depth)
+        c["paras"] = [b for b in bs if b["type"] != "p" or b["text"]]
+        c.update(reg_import._cell_lines("\n".join(
+            b["text"] if b["type"] == "p" else " ".join(x["t"] for r in b["rows"] for x in r if x["t"]) for b in c["paras"])))
+    full = [c for c in cells if c["t"]]
+    # 글을 담은 칸이 한 줄에 하나뿐인 표(제목 상자·조문을 통째로 담은 틀)는 표가 아니라 문단으로
+    if len({c["row"] for c in full}) == len(full) and (len({c["col"] for c in full}) <= 1 or len(full) == 1):
+        for c in sorted(full, key=lambda c: c["row"]):
+            out += c["paras"]
+        return out
+    by_row = {}
+    for c in cells:
+        by_row.setdefault(c["row"], []).append(c)
+    lines, rows = sorted(by_row), []
+    for y in lines:
+        row = []
+        for c in sorted(by_row[y], key=lambda c: c["col"]):
+            cell = {"t": c["t"], "cs": c["cs"], "rs": max(1, sum(1 for v in lines if y <= v < y + c["rs"]))}   # 칸이 하나도 없는 줄은 세지 않는다
+            if c.get("ls"):
+                cell["ls"] = c["ls"]
+            if any(b["type"] == "table" for b in c["paras"]):
+                cell["blocks"] = c["paras"]
+            row.append(cell)
+        rows.append(row)
+    reg_import._merge_char_cells(rows)
+    while rows and not any(c["t"] for c in rows[0]):
+        rows.pop(0)
+    while rows and not any(c["t"] for c in rows[-1]):
+        rows.pop()
+    for i, r in enumerate(rows):
+        for c in r:
+            c["rs"] = min(c["rs"], len(rows) - i)
+    return out + ([{"type": "table", "rows": rows}] if rows else [])
+
+
+def hwp_blocks(raw: bytes) -> list:
+    """HWP 5.0 바이트 → 문단·표 블록. 못 읽는 문서는 ValueError(hwp_paragraphs 와 같다)."""
+    try:
+        return [b for data in _sections(raw) for b in _node_blocks(_tree(data))]
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError("HWP 파일이 손상되었거나 읽을 수 없는 형식입니다.") from e
+
+
 def hwp_text(raw: bytes) -> str:
-    lines = [re.sub(r"[ \t ]+", " ", p).strip() for p in hwp_paragraphs(raw)]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    """본문 글 — 표는 한 줄에 한 행("칸 | 칸")으로."""
+    import reg_import
+    return reg_import._blocks_to_text(hwp_blocks(raw))
 
 
 # ── PDF 띄어쓰기 되살리기 ─────────────────────────────────────────────────────────────

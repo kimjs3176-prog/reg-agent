@@ -110,6 +110,21 @@ def test_transient_errors_retried_across_calls_then_reported(ng, o, monkeypatch)
     assert st["done"] and st["complete"] and st["ready"] == 6
 
 
+def test_stale_copy_used_when_refetch_fails(ng, o, monkeypatch):
+    """표가 풀린 옛 변환본은 다시 받되, 받지 못하면 그것이라도 쓴다(내규가 사라지지 않는다)."""
+    f = Fake(monkeypatch, o, plan={"2": ["net"], "3": ["parse"], "4": ["ok"]})
+    flat = "제1조(목적) 이 규정은 옛 변환본이다.\n[별표 1]\n" + "\n".join(["구분", "운임", "일비", "식비"] * 4)
+    for i in ("2", "3", "4"):
+        e = {"title": f"규정0{i}", "alio_idx": i, "alio_mod": "20260101", "orig_ext": ".hwp"}
+        assert o._stale(OID, {"entry": e, "html": "<p>옛</p>", "text": flat})
+    st = o.prepare(ng, OID)
+    assert st["done"] and st["complete"] and st["ready"] == 6 and st["failed"] == []
+    txt = {m["title"]: open(os.path.join(o.org_dir(OID), "regulations", m["slug"], "text.txt"), encoding="utf-8").read()
+           for m in o._read_json(os.path.join(o.org_dir(OID), "manifest.json"))}
+    assert "옛 변환본" in txt["규정02"] and "옛 변환본" in txt["규정03"] and "시험" in txt["규정04"]
+    assert f.calls["2"] == 2
+
+
 def test_permanent_error_not_retried(ng, o, monkeypatch):
     f = Fake(monkeypatch, o, plan={"5": ["parse", "ok"]})
     st = o.prepare(ng, OID)

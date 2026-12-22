@@ -91,13 +91,13 @@ def assess(ext: str, text: str, failed: bool = False, source: str = "") -> dict:
             if ext == ".pdf":
                 why.append("PDF의 글자 층에서 본문을 뽑았습니다. 줄바꿈·표·쪽머리가 섞여 조문이 어긋날 수 있습니다.")
             elif ext == ".hwp":
-                why.append("구버전 HWP에서 본문 글자만 뽑았습니다. 표·각주·별표의 배치가 원본과 다를 수 있습니다.")
+                why.append("구버전 HWP에서 본문과 표를 뽑았습니다. 각주·그림·글상자의 배치가 원본과 다를 수 있습니다.")
             elif ext in (".html", ".htm"):
                 why.append("HTML은 작성 방식에 따라 표·번호 서식이 일부 빠질 수 있습니다.")
             elif ext in (".txt", ".md"):
                 why.append("텍스트 파일에는 표·별표 서식이 없어 별표·서식은 글자로만 보입니다.")
             elif ext == ".zip":
-                why.append("압축 파일 안의 문서에서 본문 글자만 뽑았습니다. 표·별표의 배치가 원본과 다를 수 있습니다.")
+                why.append("압축 파일에서 본문 문서 하나를 골라 읽었습니다. 함께 든 별표·서식 파일은 원본에서 확인하세요.")
             else:
                 why.append("원본 형식을 알 수 없어 본문 글자만 사용합니다.")
             fix += [FIX_HWPX, FIX_CHECK]

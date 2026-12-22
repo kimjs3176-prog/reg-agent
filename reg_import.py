@@ -169,6 +169,12 @@ def _clean_tree(root: ET.Element) -> None:
 _BOX_UNIT = re.compile(r"제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（]|[①-⑳]|\d{1,2}\.\s")
 
 
+def _cell_lines(s: str) -> dict:
+    """칸 글 → {"t": 한 줄로 이은 글, "ls": 줄 목록(둘 이상일 때만)} — 화면에는 칸 안 줄바꿈을 살린다('170/150/130')."""
+    ls = [x for x in (re.sub(r"\s+", " ", y).strip() for y in s.split("\n")) if x]
+    return {"t": " ".join(ls), "ls": ls} if len(ls) > 1 else {"t": ls[0] if ls else ""}
+
+
 def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                 row_tag: str, cell_tag: str, text_tags: set,
                 break_tags: set) -> list:
@@ -218,13 +224,13 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                     parts.append(tag_text(el))
                     continue
                 if is_tab(el, node) or t in break_tags:
-                    parts.append(" ")
+                    parts.append("\n" if t in break_tags else " ")
                     continue
                 if t == para_tag and parts:
-                    parts.append(" ")
+                    parts.append("\n")
                 go(el)
         go(tc)
-        return re.sub(r"\s+", " ", "".join(parts)).strip()
+        return "".join(parts)
 
     def own(node: ET.Element, tag: str):
         """node 아래의 tag 요소 — 안쪽 표(table_tag) 속은 들어가지 않는다."""
@@ -274,7 +280,7 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                     vtop[at]["rs"] += 1
                     grown.append(vtop[at])
                     continue
-                cells.append({"t": cell_text(tc), "cs": cs, "rs": rs})
+                cells.append({**_cell_lines(cell_text(tc)), "cs": cs, "rs": rs})
                 src[id(cells[-1])] = tc
                 for k in range(at, at + cs):
                     vtop.pop(k, None)
@@ -577,7 +583,8 @@ def _table_html(rows: list) -> str:
                                 for b in c["blocks"] if b["type"] == "table" or (b.get("text") or "").strip())
                 out.append(f"<{tag}{attr}>{inner}</{tag}>")
                 continue
-            out.append(f'<{tag}{attr}>{_esc(c["t"])}</{tag}>')
+            inner = "<br>".join(_esc(x) for x in c["ls"]) if c.get("ls") else _esc(c["t"])
+            out.append(f'<{tag}{attr}>{inner}</{tag}>')
         return "".join(out)
 
     if not rows:
@@ -752,19 +759,19 @@ def _convert_upload(filename: str, raw: bytes, title: str, meta: dict) -> dict:
         return {"view_html": html, "text": "", "converted": False,
                 "warning": "PDF는 원본 열기·다운로드로 제공됩니다. 본문 검색이 필요하면 HWPX 또는 DOCX로 올려주세요."}
     elif ext == ".hwp":
-        try:                                      # HWP 5.0 본문 추출(암호·배포용·HWP 3.x 는 안내)
-            blocks = [{"type": "p", "text": ln} for ln in hwp5.hwp_text(raw).split("\n")]
+        try:                                      # HWP 5.0 본문·표 추출(암호·배포용·HWP 3.x 는 안내)
+            blocks = hwp5.hwp_blocks(raw)
         except ValueError as e:
             blocks, hwp_err = [], str(e)
         else:
-            hwp_err = "" if any(b["text"] for b in blocks) else "본문 글자가 없습니다."
+            hwp_err = "" if any(b["type"] == "table" or b["text"] for b in blocks) else "본문 글자가 없습니다."
     else:
         raise ValueError(f"지원하지 않는 형식입니다: {ext}")
 
     if ext == ".hwp" and not hwp_err:
         return {"view_html": _blocks_to_view_html(title, meta, blocks, orig_name=filename),
                 "text": _blocks_to_text(blocks), "converted": True,
-                "warning": "HWP(구버전)에서 본문을 뽑았습니다. 표·각주 배치가 원본과 다를 수 있습니다."}
+                "warning": "HWP(구버전)에서 본문과 표를 뽑았습니다. 각주·그림 배치가 원본과 다를 수 있습니다."}
     if ext == ".hwp":
         failed = True
         html = _blocks_to_view_html(

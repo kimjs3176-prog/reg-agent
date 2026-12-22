@@ -108,7 +108,7 @@ check(run(`_acBasisShort("제10조부터 제13조까지 및 제15조제1항 관�
 console.log("5) 별표 카드 표 그리기");
 const md = "국내여비지급표\n(단위 : 원)\n| 구분 | 숙박비<br>(1야당) |\n|---|---|\n| 제2호 | 실비<br>(상한액: 서울특별시 100,000) |\n\n비고 : <b>1.</b> 실비";
 const out = run(`_annexMdHtml(${JSON.stringify(md)}, "국내여비지급표")`);
-check(out.includes("<th>구분</th>") && out.includes("<th>숙박비<br>(1야당)</th>") && out.includes("<td>제2호</td>"), "머리 줄은 th, 나머지는 td, 칸 안 줄바꿈(<br>) 유지");
+check(out.includes("<th>구분</th>") && out.includes("<th>숙박비<br>(1야당)</th>") && /<td( class="sc")?>제2호<\/td>/.test(out), "머리 줄은 th, 나머지는 td, 칸 안 줄바꿈(<br>) 유지");
 check(!out.includes("---") && out.includes('annex-ln">(단위 : 원)') && !out.includes('annex-ln">국내여비지급표'), "구분 줄은 빼고, 표 이름(머리와 같은 줄)은 되풀이하지 않음");
 check(out.includes("&lt;b&gt;1.&lt;/b&gt;") && !out.includes("<b>1.</b>"), "원문 글은 이스케이프(<br> 만 줄바꿈으로)");
 
