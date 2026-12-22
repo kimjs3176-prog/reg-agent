@@ -1786,6 +1786,8 @@ function raRepReq(t){
     if(m&&(!/\s(?:및|또는|이나|와|과|그\s*밖의)\s|^[가-힣·]+(?:와|과|의)\s/.test(m[2])||/(?:을|를|은|는|에서|하게|하도록|해서|다음|아래|같이)(?:\s|$)|기준|방향|수준|정도/.test(m[2])||!raArr(_raArts.articles).some(x=>String(x.body||'').includes(m[1])))) m=null; if(m) m[2]=m[2].replace(/으$/,''); }
   if(!m) return null;
   const a=m[1].trim(), b=m[2].trim();
+  if(!quoted&&/^(?:제목|명칭|이름|내용|문구|표현|용어|본문|문장|조항|조문|항목|규정|순서|번호|부분|전체)$/.test(a)) return null;      // “제2장의 제목을 총칙으로” — ‘제목’은 짚는 말이지 바꿀 낱말이 아니다
+  if(!quoted&&/^제\s*\d+\s*[항호]$/.test(a)&&/^제\s*\d+\s*[항호]$/.test(b)) return null;   // “제3항을 제2항으로”는 번호 당기기다 — 다른 조의 인용까지 바꾸지 않는다(raRenumApply)
   if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||(!quoted&&RA_VQ_GENERIC.test(a)&&!(/^(?:매월|매년|연간|이상|이하|미만|초과|이내)$/.test(a)&&/제\s*\d+\s*조/.test(t)))) return null;
   return {a, b};
 }
@@ -1995,6 +1997,7 @@ function raRuleApplyN(A, text){
   if(!n&&!amb){ A.purpose=p0; A.valNote=''; return raRuleApply1(A,text); }
   A.purpose=gen?(pps.length?pps.map((x,i)=>i<pps.length-1?x.replace(/하려는 것임\.$/,'하고'):x).join(', '):p0):p0;
   A.vqLog=logs.length?logs:null;
+  if(says.some(s=>/씩 당겼습니다/.test(s||''))) says.forEach((s,i)=>{ says[i]=String(s||'').replace(/ 뒤 항·호의 번호는 당기지 않았습니다\.(?: 이 항·호를 인용하는 곳이 있는지 확인하세요\.)?/,''); });
   A.valNote=says.filter(Boolean).join(' ')+(miss.length?` 다만 ${miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했습니다. 그 부분만 따로 요청하거나 직접 고치세요.`:'');
   return Object.assign({n, notes}, amb?{ambiguous:amb}:{}, cites.length?{cites}:{}, miss.length?{miss}:{});
 }
@@ -2003,7 +2006,10 @@ function raRuleApply1(A, text){
   if(nx.length){ const r=raDelAppx(A,t,nx)||raXvApply(A,t,nx); if(r&&(r.n||r.ambiguous)) return r; }   // 별표를 짚은 지시 — 그 별표의 표에서 칸을 찾는다
   const qm=raQuorumApply(A,t)||raRenewApply(A,t)||raTopicDelApply(A,t); if(qm) return qm;
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
-  if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t)||raListAddApply(A,t); if(r) return r; }
+  if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t)||raListAddApply(A,t)||raWhoApply(A,t); if(r) return r; }
+  if(_raArts){ const r=raRenumApply(A,t); if(r) return r; }
+  const ch=t.match(/제\s*(\d+)\s*(장|절|관)(?:의|에)?\s*(?:장\s*)?(?:제목|명칭|이름)?(?:을|를)\s*[“"'‘]?([가-힣A-Za-z0-9·\s]{1,30}?)[”"'’]?(?:으로|로)\s*(?:바꾸|바꿔|변경|고치|고쳐|수정|하)/);
+  if(ch&&!/제\s*\d+\s*조/.test(t)){ const cur=[...new Set(raArr(_raArts&&_raArts.articles).map(a=>a.chapter||''))].find(x=>new RegExp(`^\\s*제\\s*${ch[1]}\\s*${ch[2]}`).test(x)); A.valNote=`${ch[2]} 제목은 조문이 아니라서 자동으로 바꾸지 않았습니다.${cur?` 현행은 “${cur.trim()}”입니다.`:''} 개정문에 “제${ch[1]}${ch[2]}의 제목을 “${ch[3].trim()}”${raJosa(ch[3].trim(),['으로','로'])} 한다.”를 직접 넣으세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
   if(_raArts){ const r=raNewArtApply(A,t); if(r) return r; }
   const said=raVqReq(t)&&!named.length&&!nx.length&&raVqReq(t).old==null?raSaidTitle(t):'';
@@ -2262,6 +2268,44 @@ function raListAddApply(A, t){
   A.purpose=`${raLbl(no)}(${o.title})에 ${q.y}${raJosa(q.y,['을','를'])} 추가하려는 것임.`;
   return noun?{n:1,notes:[`${lb} 신설`]}:{n:1,ins:no,insLb:lb,title:q.y,notes:[`${lb} 신설 칸`]};
 }
+// “제3항을 제2항으로” — 앞 항을 지운 뒤 번호를 당긴다. 그 조 안에서만 바꾸고 다른 조의 인용은 건드리지 않는다
+function raRenumApply(A, t){
+  const m=String(t||'').match(/(?<![“"'‘])제\s*(\d+)\s*(항|호)(?:을|를|은|는)\s*(?:각각\s*)?제\s*(\d+)\s*\2(?:으로|로)/); if(!m) return null;
+  const a=+m[1], k=m[2], b=+m[3], no0=(raNamedArts(t)[0]||''), gone=k==='항'?new RegExp(`^${RA_HANG[b-1]}\\s*삭제`,'m'):new RegExp(`^\\s*${b}\\.\\s*삭제`,'m'), D=A.changes.filter(c=>c.type==='modify'&&gone.test(c.body)), no=no0||(D.length===1?D[0].no:''), stop=s=>{ A.valNote=s; return {n:0,notes:[],delMiss:s}; };
+  if(!no) return stop(`어느 조의 제${a}${k}인지 정하지 못해 번호를 바꾸지 않았습니다. “제○조제${a}${k}을 제${b}${k}으로”처럼 조 번호를 함께 적으세요.`.replace(/항을/g,'항을').replace(/호을/g,'호를').replace(/호으로/g,'호로'));
+  const o=raOld(no), lb=raLbl(no); let c=A.changes.find(x=>x.no===no); if(!o||o.deleted||(c&&c.type==='delete')) return stop(`${lb}${raJosa(lb,['은','는'])} 현행 내규에 없거나 삭제된 조라 번호를 바꾸지 않았습니다.`);
+  const mk=k==='항'?l=>{ const x=l.match(/^(\s*)([①-⑳])/); return x?RA_HANG.indexOf(x[2])+1:0; }:l=>{ const x=l.match(/^\s*(\d{1,2})\.(?!\d)/); return x?+x[1]:0; };
+  let L=String(c?c.body:o.body).split('\n'); const nums=L.map(mk), ai=nums.indexOf(a), bi=nums.indexOf(b);
+  if(k==='호'&&nums.filter(x=>x===1).length>1) return stop(`${lb}에는 호 목록이 여러 개라 번호를 자동으로 바꾸지 않았습니다. 아래 칸에서 직접 고치세요.`);
+  if(ai<0) return stop(`${lb}에는 제${a}${k}${k==='항'?'이':'가'} 없어 번호를 바꾸지 않았습니다.`);
+  if(a<b||(bi>=0&&!/^\s*(?:[①-⑳]|\d{1,2}\.)\s*(?:<?\s*)?삭제/.test(L[bi]))||nums.some(x=>x>b&&x<a)) return stop(`${lb}의 제${b}${k} 자리가 비어 있지 않아 번호를 바꾸지 않았습니다. 앞 ${k}을 먼저 지우거나 아래 칸에서 직접 고치세요.`.replace('호을','호를'));
+  const d=a-b; L=L.map((l,i)=>{ const x=nums[i]; return x<a||i<ai?l:k==='항'?l.replace(/[①-⑳]/,RA_HANG[x-d-1]):l.replace(/\d{1,2}/,String(x-d)); }); if(bi>=0) L.splice(bi,1);
+  if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); A.changes.sort((x,y)=>raCmp(x.no,y.no)); } c.body=L.join('\n'); c.why=c.why||`지시문대로 제${a}${k} 번호 정리`;
+  const more=nums.filter(x=>x>a).length; A.valNote=`${lb}의 제${a}${k}${more?'부터 뒤의 번호를':'의 번호를'} ${d===1?'하나':d+'개'}씩 당겼습니다. 이 ${k}${k==='항'?'들을':'들을'} 인용하는 다른 조·별표는 바꾸지 않았으니 확인하세요.`;
+  return {n:1,notes:[`${lb} 제${a}${k} → 제${b}${k}`]};
+}
+// “위원장을 부원장에서 외부위원으로 바꿔줘” — 위원장을 정한 문장의 “부원장”만 바꾼다(“위원장”이라는 낱말은 그대로)
+function raWhoReq(t){
+  const m=String(t||'').match(/([가-힣A-Za-z·]{2,16})(?:을|를)\s+[“"'「]?([가-힣A-Za-z·]{2,20}?)[”"'」]?에서\s+[“"'「]?([가-힣A-Za-z·]{2,20}?)[”"'」]?(?:으로|로)\s*[가-힣\s]{0,14}?(?:바꾸|바꿔|변경|교체|고치|고쳐|조정|상향|하향)/);
+  const w=m&&String(t).slice(0,m.index).match(/([가-힣]{2,12}(?:위원회|심의회|협의회|이사회|조정단|평가단))(?:의)?\s*$/);
+  return m&&m[2]!==m[3]&&!/(?:명칭|이름|용어|표현|표기|부서명|조직명|기관명|직위명|직위|직책|직명)$/.test(m[1])?{x:m[1],a:m[2],b:m[3],of:w?w[1]:''}:null;
+}
+function raWhoApply(A, t){
+  const q=raWhoReq(t); if(!q||!_raArts) return null; const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'), jo=s=>raJosa(s,['은','는']);
+  const re=new RegExp(`(?<![가-힣])${esc(q.x)}(?:은|는|을|를|이|가|의|에|에게)?(?![가-힣])[^.\\n]{0,40}?(?<![가-힣])(${esc(q.a)})(?=${RA_JOSA_ALT}|이\\s*되|[\\s,.)]|$)`), H=[];
+  raArr(_raArts.articles).filter(a=>!a.deleted).forEach(a=>{ const c=A.changes.find(x=>x.no===a.no); if(c&&c.type==='delete') return; const body=String(c?c.body:a.body), m=body.match(re); if(m) H.push({a,c,body,at:m.index+m[0].length-q.a.length}); });
+  if(!H.length){ const any=raArr(_raArts.articles).filter(a=>!a.deleted&&String(a.body).includes(q.x)); A.valNote=`「${A.title}」에 “${q.x}”${raJosa(q.x,['을','를'])} “${q.a}”${raJosa(q.a,['으로','로'])} 정한 문장이 없어 바꾸지 않았습니다.${any.length?` “${q.x}”${jo(q.x)} ${any.slice(0,4).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ')}${any.length>4?' 등':''}에 있습니다.`:''} 내규 이름이나 조 번호를 함께 적어 다시 요청하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const S=H.filter(h=>new RegExp(`제?\\s*${h.a.no.replace('의','\\s*조\\s*의\\s*')}${h.a.no.includes('의')?'':'\\s*조(?!\\s*의\\s*\\d)'}`).test(t)); let L=S.length?S:H;
+  if(L.length>1&&q.of){ const sq=s=>String(s||'').replace(/\s+/g,''), T=sq(q.of), own=L.filter(h=>sq(h.a.title).includes(T)||new RegExp(`${T}(?:\\([^)]*\\))?(?:\\([^)]*\\))?(?:을|를)[^.\\n]{0,12}(?:둔|설치|구성|운영)`).test(sq(h.a.body))||new RegExp(`${T}(?:은|는|의)[^.]{0,12}위원장`).test(sq(h.a.body)));   // “징계위원회 위원장” — 그 위원회를 두는 조
+    if(own.length) L=own; else return {n:0,notes:[],delMiss:(A.valNote=`「${A.title}」에서 “${q.of}”${raJosa(q.of,['을','를'])} 구성하는 조를 가리지 못했습니다. “${q.x}”${raJosa(q.x,['을','를'])} “${q.a}”${raJosa(q.a,['으로','로'])} 정한 곳은 ${L.slice(0,5).map(h=>`${raLbl(h.a.no)}(${h.a.title})`).join(', ')}입니다. 조 번호를 적어 다시 요청하세요.`)}; }
+  if(L.length>1){ A.valNote=`“${q.x}”${raJosa(q.x,['을','를'])} “${q.a}”${raJosa(q.a,['으로','로'])} 정한 곳이 ${L.slice(0,5).map(h=>`${raLbl(h.a.no)}(${h.a.title})`).join(', ')}${L.length>5?` 등 ${L.length}곳`:''}입니다. 어느 조인지 적어 다시 요청하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const h=L[0], o=h.a; let c=h.c; const tail=raRepJosa(h.body.slice(h.at,h.at+q.a.length+4),q.a,q.b); if(!tail.n) return null;
+  const nb=h.body.slice(0,h.at)+tail.s+h.body.slice(h.at+q.a.length+4);
+  if(!c){ A.sel[o.no]=true; c={type:'modify',no:o.no,title:o.title,body:o.body,why:''}; A.changes.push(c); } c.body=nb; c.why=`지시문대로 ${q.x}: ${q.a} → ${q.b}`; A.changes.sort((x,y)=>raCmp(x.no,y.no));
+  A.valNote=`${raLbl(o.no)}(${o.title})에서 ${q.x}${raJosa(q.x,['을','를'])} 정한 “${q.a}”만 “${q.b}”${raJosa(q.b,['으로','로'])} 바꿨습니다.${(o.body.split(q.a).length>2)?` 같은 조의 다른 “${q.a}”${jo(q.a)} 그대로 두었으니 함께 바꿀지 확인하세요.`:''}`;
+  A.purpose=`${q.x}${raJosa(q.x,['을','를'])} ${q.a}에서 ${q.b}${raJosa(q.b,['으로','로'])} 바꾸려는 것임.`;
+  return {n:1,notes:[`${raLbl(o.no)} ${q.x} ${q.a} → ${q.b}`]};
+}
 // 내용을 적지 않은 항 신설 — 맨 뒤에 ○○으로 빈 자리만 만든다
 function raUnitInsBlank(A, no, what){
   const o=raOld(no); if(!o||o.deleted) return null; const n=Math.max(1,...raUnits(o.body).map(u=>u.h))+1; if(n>20) return null;
@@ -2346,13 +2390,13 @@ function raInsApply(A, q){
 }
 // “복무규정에 난임치료휴가를 신설해줘” — ‘조항’이라 하지 않아도 내규에 넣으라는 말. 항·호·별표를 넣는 말과 “징계사유에 …을 추가”(있는 목록에 더하기)는 새 조가 아니다
 function raNewArtSaid(t){
-  const m=String(t||'').match(/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:\s*\([^)]*\))?\s*(?:에|에다)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)(?:을|를)\s*(?:새로\s*)?(?:신설|추가|넣어)/);
+  const m=String(t||'').match(/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:\s*\([^)]*\))?\s*(?:에|에다)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)(?:을|를)\s*(?:새로\s*)?(?:신설|추가|넣어|도입)/)||String(t||'').match(/^\s*(?:우리\s*(?:기관|회사)에?\s*)?([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,24}?(?:제도|휴가|휴직|근무제|수당))(?:을|를)\s*(?:새로\s*)?(?:신설|도입)/);
   return m&&!/(?:항|호|목|단서|별표|서식|별지|부칙|조)$|에\s|\d/.test(m[1].trim())&&!raVqReq(t)&&!raRepReq(t)?m:null; }
 // 새 조를 넣을 자리 — 이름이 비슷한 조 다음, 없으면 끝말(‘휴가’·‘근무’)이 같은 조 다음, 그것도 없으면 맨 뒤(끝의 세부사항·준용 조보다는 앞)
 function raNewArtAt(title, live){
   const sq=s=>String(s||'').replace(/\s+/g,''), T=sq(title), ws=title.split(/\s+/).filter(w=>w.length>=3&&!/^(?:직원|임직원)/.test(w));
   let near=live.filter(a=>sq(a.title).includes(T)||ws.some(w=>sq(a.title).includes(w))); if(near.length) return {b:near[near.length-1],near};
-  const tail=T.slice(-2); if(T.length>=4&&!/^(?:금지|의무|사용|신청|지급|관리|운영|기준|절차|방법|제한|사항|처리|보호|지원)$/.test(tail)){ near=live.filter(a=>sq(a.title).endsWith(tail)); if(near.length) return {b:near[near.length-1],near,tail}; }
+  const tail=T.slice(-2); if(T.length>=4&&!/^(?:제도|금지|의무|사용|신청|지급|관리|운영|기준|절차|방법|제한|사항|처리|보호|지원)$/.test(tail)){ near=live.filter(a=>sq(a.title).endsWith(tail)); if(near.length) return {b:near[near.length-1],near,tail}; }
   let i=live.length-1; while(i>0&&/세부|시행세칙|위임|준용|보칙|시행규칙|별도로|운영세칙/.test(sq(live[i].title))) i--;
   return i<live.length-1?{b:live[i],near:[],before:live[i+1]}:{b:null,near:[]};
 }

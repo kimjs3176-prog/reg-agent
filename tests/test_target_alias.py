@@ -78,3 +78,35 @@ def test_given_text_is_not_read_as_instruction():
     assert RA._given_head("인사규정 제5조를 다음과 같이 바꿔줘: 직원은 근로기준법이 개정되면 어떻게 하는지 정한다.") == "인사규정 제5조를 다음과 같이 바꿔줘"
     assert RA._given_head("드론 운영지침을 만들어줘: 목적은 안전이다.") == "드론 운영지침을 만들어줘: 목적은 안전이다."
     assert RA._given_head("여비규정 제15조의 일비를 3만원으로") == "여비규정 제15조의 일비를 3만원으로"
+
+
+def test_who_swap_is_not_a_bulk_rename(monkeypatch):
+    """“위원장을 A에서 B로” 를 “위원장” 낱말 일괄 정비로 읽지 않는다. “부서명을 A에서 B로”는 일괄 정비다."""
+    regs = _regs(("인사규정", [("39", "인사위원회", "위원장은 부원장으로 한다."), ("40", "간사", "간사는 경영지원팀장이 되고 경영지원팀에서 돕는다.")]))
+    monkeypatch.setattr(RA, "all_regs", lambda: regs)
+    assert RA.heuristic_plan("위원장을 부원장에서 외부위원으로 바꿔줘")["mode"] == "amend"
+    p = RA.heuristic_plan("부서명을 경영지원팀에서 경영관리팀으로 바꿔줘")
+    assert (p["mode"], p["old"], p["new"]) == ("bulk", "경영지원팀", "경영관리팀")
+    assert RA.heuristic_plan("경영지원팀을 경영관리팀으로 바꿔줘")["mode"] == "bulk"
+
+
+def test_appendix_number_is_not_the_value_name():
+    assert RA._edit_core("별표 1의 일비를 2만원에서 3만원으로 올려줘").startswith("일비를")
+    regs = _regs(("안전지침", [("1", "계상", "별표 1에 따라 100원으로 한다.")]))
+    src = [{"slug": "x", "no": "15", "title": "일비", "body": "별표에 따른다."}, {"slug": "y", "no": "1", "title": "계상", "body": "별표 1에 따라 100원으로 한다."}]
+    assert RA._value_home("별표 1의 일비를 2만원에서 3만원으로 올려줘", "원", src, regs) is None
+
+
+def test_instruction_without_any_topic_asks_for_the_regulation(monkeypatch):
+    """조 번호만 적은 지시로 아무 내규나 골라 조를 지우지 않는다."""
+    regs = _regs(("인사규정", [("5", "채용", "채용한다."), ("7", "승진", "승진한다.")]))
+    monkeypatch.setattr(RA, "all_regs", lambda: regs)
+    for q in ("제5조부터 제7조까지 삭제해줘", "시행일을 2027년 1월 1일로 해줘", "제5조의 14일을 7일로 바꿔줘", "내용을 최신 법령에 맞게 정비해줘"):
+        p = {"reasoning": []}
+        RA._resolve_targets(p, q)
+        assert p.get("reg_need") and not p.get("reg"), q
+    for q in ("일비를 3만원으로", "휴가 삭제해줘", "정년 60세로", "제15조의 여비를 올려줘", "직원의 정의에 계약직을 포함해줘"):
+        assert not RA._topicless(q), q
+    p = {"reasoning": []}
+    RA._resolve_targets(p, "인사규정 제5조부터 제7조까지 삭제해줘")
+    assert p["reg"]["title"] == "인사규정"
