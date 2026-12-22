@@ -409,7 +409,8 @@ def _lookup_law(law_name: str, target: str = "law", timeout=None) -> dict:
                 best_key = key
                 out = {"mst": _mst_of(it),
                        "id": _txt(it, "법령ID", "행정규칙ID"),
-                       "name": nm, "rank": rank, "status": status, "ef": ef}
+                       "name": nm, "rank": rank, "status": status, "ef": ef,
+                       "abbr": _txt(it, "법령약칭명")}
         if nxt:
             out["next"] = nxt
         if out["mst"]:
@@ -994,7 +995,9 @@ def get_law_articles():
             if adm.get("rank") == 0:
                 root = _fetch_law_root(law_name, "admrul", timeout=(5, 20), info=adm)
                 tried.append("admrul(정확일치):" + ("성공" if root is not None else "실패"))
-        if root is None:
+        if root is None and info.get("rank") == 2 and _name_key(info.get("abbr", "")) != _name_key(law_name):
+            tried.append("law:부분 일치뿐")               # 이름 일부만 겹치는 다른 법령(‘여비규정’ → ‘경찰공무원 여비규정 특례’)은 열지 않는다
+        elif root is None:
             root = _fetch_law_root(law_name, "law", info=info)
             tried.append("law:" + ("성공" if root is not None else "실패"))
 

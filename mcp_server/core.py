@@ -177,6 +177,9 @@ def _list(v):
 
 
 def _art_no(a):
+    m = re.fullmatch(r"\s*제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*[(（].*", str(a), re.S)      # 제목까지 적은 “제5조(위원회의 구성)”
+    if m:
+        return m.group(1) + (f"의{m.group(2)}" if m.group(2) else "")
     return re.sub(r"\s+", "", str(a)).replace("제", "").replace("조", "", 1) if str(a).strip() else ""
 
 
@@ -311,7 +314,19 @@ def t_citation_impact(regulation, articles):
     r, cand = _find(regulation)
     if not r:
         return _not_found(regulation, cand)
-    nos = [_art_no(a) for a in _list(articles) if _art_no(a)]
+    nos = []
+    for a in _list(articles):                               # “제15조제1항” → 15 (항·호는 조 단위로 본다)
+        m = re.search(r"(\d+)\s*조(?:\s*의\s*(\d+))?", str(a))
+        no = (m.group(1) + (f"의{m.group(2)}" if m.group(2) else "")) if m else _art_no(a)
+        if no and no not in nos:
+            nos.append(no)
+    doc = _get("/api/regagent/articles", slug=r["slug"])
+    if doc.get("success"):                                  # 없는 조를 '영향 없음'으로 답하지 않는다
+        have = {a["no"] for a in doc.get("articles", [])}
+        gone = [n for n in nos if n not in have]
+        if gone or not nos:
+            return {"success": False, "error": f"「{r['title']}」에서 찾을 수 없는 조입니다: {', '.join(_lbl(n) for n in gone)}. get_regulation 으로 조 번호를 확인하세요."
+                    if gone else "고칠 조를 입력하세요(예: 제20조)."}
     d = _post("/api/regagent/impact", {"slug": r["slug"], "nos": nos, "moves": {}})
     if not d.get("success"):
         return d
@@ -809,7 +824,10 @@ def _norm_changes(changes):
             continue
         t = str(c.get("type") or ("delete" if c.get("delete") else "modify")).lower()
         body = str(c.get("body") or "")[:20000]
-        head = re.match(r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]([^)）\n]{0,100})[)）])?[ \t]*", body)
+        # 제목은 괄호 한 겹까지(‘위원회의 구성(등)’). 제목 없이 ‘제5조제1항에 따른 …’·‘제5조 및 …’으로 시작하면 머리가 아니라 본문의 인용이다
+        head = re.match(r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*"
+                        r"(?:[(（]((?:[^()（）\n]|[(（][^()（）\n]{0,60}[)）]){0,100})[)）][ \t]*"
+                        r"|(?=[①-⑳]|\n|$)|(?<=\s)(?!\s|제\s*\d|및\s|또는\s|내지\s|부터\s))", body)
         head_title = ""
         if head and (head.group(1) + (f"의{head.group(2)}" if head.group(2) else "")) == no:
             # 본문 앞에 같은 조 머리('제1조(목적)')를 붙여 보내면 떼고 제목으로 쓴다 — 개정문에 '제1조(목적) 제1조(목적)'가 겹쳤다

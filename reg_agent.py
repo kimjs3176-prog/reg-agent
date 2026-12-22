@@ -302,7 +302,8 @@ _ANNOT_ANGLE = re.compile(
 # [본조신설 2020.03.20.] · [전문개정 …] · [본조제목변경 …]
 _ANNOT_SQ = re.compile(
     r"\s*\[\s*(?:본조신설|전문개정|본조제목변경|제목개정|본조개정|본조이동|종전)[^\]\n]{0,80}\]"
-    r"|\s*[〔\[][^\]〕\n]{0,80}(?:이동|종전|신설|개정)[^\]〕\n]{0,60}[〕\]]")   # 짝이 안 맞는 “[제24조에서 이동 …〕”도
+    r"|\s*[〔\[](?=[^\]〕\n]{0,140}(?:\d{4}|제\s*\d+\s*조)|\s*[가-힣]{0,4}\s*(?:이동|종전|신설|개정)\s*[〕\]])"     # 날짜·조 번호가 있거나 그 말뿐일 때만 — ‘[규정 개정 신청서]’는 본문이다
+    r"[^\]〕\n]{0,80}(?:이동|종전|신설|개정)[^\]〕\n]{0,60}[〕\]]")   # 짝이 안 맞는 “[제24조에서 이동 …〕”도
 _CHAP_LINE = re.compile(r"^제\s*(\d+)\s*(장|절|관|편)\s*(.{0,40})$")
 _ART_LINE = re.compile(
     r"^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]\s*((?:[^()（）\n]|[(（][^()（）\n]{0,30}[)）]){0,60}?)\s*[)）]|(?=\s*(?:[<＜〔\[【［]\s*)?(?:삭\s*제|종전))|\s*$)")
@@ -426,7 +427,7 @@ _PT_DEL_AT = re.compile(r"(?<=[.。])\s*(?=제\s*\d+\s*조(?:의\s*\d+)?\s*삭\s
 _PT_END_DOT = re.compile(r"[.。]$")
 _PT_WS = re.compile(r"\s+")
 # 한 글자 조사는 뒤에 한글이 붙지 않을 때만 — “제9조의2(명령휴가) 은행은 …”·“과장은 …”으로 시작하는 본문을 인용으로 보지 않는다
-_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|(?:을|를|은|는|와|과|및)(?![가-힣])"
+_PT_CITE_HEAD = re.compile(r"\s*(?:에\s*따라|에\s*따른|에\s*의하여|에\s*의한|의\s*규정|에서|에도|에\s*(?:정한|해당)|(?:의|에|부터|까지|으로)(?=\s|$)|(?:을|를|은|는|와|과|및)(?![가-힣])"
                            r"|제\s*\d+\s*[항호])")   # “제5조(연차휴가)제2항에 따른 …”은 인용이다
 _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〈〔\[(（]?\s*삭\s*제")
@@ -807,7 +808,8 @@ def _reg_names() -> dict:
 # ══════════════════════════════════════════════════════════════════════════
 _REF = re.compile(
     r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*제\s*(\d+)\s*항)?(?:\s*제\s*(\d+)\s*호)?"
-    r"(?:\s*(부터|내지|및|또는|ㆍ|·|･|‧|,|와|과)\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*(까지)?))?")
+    r"(?:\s*(부터|내지|및|또는|ㆍ|·|･|‧|,|와|과)\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?(?:\s*(까지)?)"
+    r"(?!\d|\s*(?:의\s*\d+)?\s*(?:부터|내지)))?")            # “제3조 및 제5조부터 제8조까지”의 제5조는 뒤 범위의 시작이다
 _QUOTED_NAME = re.compile(r"「\s*([^「」]{2,60}?)\s*」")
 _EXT_BEFORE = re.compile(
     r"(?:「[^「」]{1,90}」(?:\s*부\s*칙)?|(?:같은|동|이|해당)\s*법(?:\s*시행령|\s*시행규칙)?|"
@@ -3027,9 +3029,9 @@ def _norm_blocks(blocks) -> list:
         for r in (blk.get("rows") if isinstance(blk.get("rows"), list) else [])[:2000]:
             if not isinstance(r, list):
                 continue
-            cells = [{"t": str(c.get("t", "")), "hd": bool(c.get("hd")), "cs": _clamp_int(c.get("cs") or 1, 1, 20, 1),
+            cells = [{"t": "" if c.get("t") is None else str(c["t"]), "hd": bool(c.get("hd")), "cs": _clamp_int(c.get("cs") or 1, 1, _GRID_MAX_COLS, 1),
                       "rs": _clamp_int(c.get("rs") or 1, 1, 200, 1), "r": _norm_runs(c.get("r"))}
-                     for c in r[:20] if isinstance(c, dict)]
+                     for c in r[:_GRID_MAX_COLS] if isinstance(c, dict)]
             if cells:
                 rows.append(cells)
         if not rows:
@@ -3053,8 +3055,8 @@ def _norm_blocks(blocks) -> list:
         for r, rc in zip(rows, cols):
             for c, col in zip(r, rc):
                 c["col"] = col
-        ncol = min(40, ncol)
-        for i, r in enumerate(rows):            # 열 상한(40) 밖의 칸은 버리고 걸친 칸은 상한까지 줄인다(폭 0·colCnt 불일치 방지)
+        ncol = min(_GRID_MAX_COLS, ncol)
+        for i, r in enumerate(rows):            # 열 상한(60) 밖의 칸은 버리고 걸친 칸은 상한까지 줄인다(폭 0·colCnt 불일치 방지)
             r[:] = [c for c in r if c["col"] < ncol]
             for c in r:
                 c["cs"] = min(c["cs"], ncol - c["col"])
@@ -3376,11 +3378,11 @@ def _loc_label(art: dict, pos: int) -> str:
     nxt = re.search(r"\n\s*[" + _HANG_CH + "]", body[pos:])
     u1 = pos + nxt.start() if nxt else len(body)                    # 이 항(또는 조 본문)의 끝
     seg = body[u0:pos]
-    ho = list(re.finditer(r"(?:^|\n)\s*(\d{1,2})\.(?!\d)", seg))
+    ho = list(re.finditer(r"(?:^|\n)\s*(\d{1,2})(?:\s*의\s*(\d{1,2}))?\.(?!\d)", seg))
     if ho:
-        lbl += f"제{ho[-1].group(1)}호"
+        lbl += f"제{ho[-1].group(1)}호" + (f"의{ho[-1].group(2)}" if ho[-1].group(2) else "")        # “7의2.” → 제7호의2
         h0 = u0 + ho[-1].start(1)
-        nh = re.search(r"\n\s*\d{1,2}\.(?!\d)", body[pos:u1])
+        nh = re.search(r"\n\s*\d{1,2}(?:\s*의\s*\d{1,2})?\.(?!\d)", body[pos:u1])
         unit = body[h0:pos + nh.start() if nh else u1]
         upos = pos - h0
     else:
@@ -3449,17 +3451,18 @@ def _join_locs(locs: list) -> str:
 def _bulk_sentence(pairs: list, old: str, new: str) -> str:
     """[(위치, (원래 표기, 바뀐 표기))] → 개정문 한 문장.
     조사만 바뀌는 곳(“부원장은”→“총괄이사는”)은 그 표기째 쓴다. 같은 바꿈은 “각각”으로 묶고 “…하고,”로 잇는다."""
-    groups = {}
+    groups, cnt = {}, {}
     for lb, (o_, n_) in pairs:
         key = (old, new) if (o_[len(old):] == n_[len(new):]) else (o_, n_)
         locs = groups.setdefault(key, [])
+        cnt[key] = cnt.get(key, 0) + 1
         if lb not in locs:
             locs.append(lb)
     def lkey(lb):                                  # 조·항·호 순서(제목은 그 조 맨 앞)
         art, hang, rest = _split_loc(lb)
-        ho = re.search(r"제(\d+)호", rest)
+        ho = re.search(r"제(\d+)호(?:의(\d+))?", rest)
         return (art_key(art.replace("제", "").replace("조", "")), -1 if rest == "제목" else int(re.sub(r"\D", "", hang) or 0),
-                int(ho.group(1)) if ho else 0)
+                int(ho.group(1)) if ho else 0, int(ho.group(2) or 0) if ho else 0)
     for k in groups:
         groups[k].sort(key=lkey)
     parts, last = [], None
@@ -3468,7 +3471,7 @@ def _bulk_sentence(pairs: list, old: str, new: str) -> str:
     gen = set(groups.get((old, new), []))
     clash = any(set(l) & gen for k, l in groups.items() if k != (old, new))
     for (o_, n_), locs in sorted(groups.items(), key=lambda kv: ((kv[0] == (old, new)) if clash else False, lkey(kv[1][0]))):
-        each = "각각 " if len(locs) > 1 else ""
+        each = "각각 " if cnt[(o_, n_)] > 1 else ""          # 한 조 안에 두 번 나와도 “각각”
         where = _join_locs(locs)
         art = _split_loc(locs[0])[0]
         if last and art == last:                   # 앞 문장과 같은 조에서 이어지면 “같은 조”
@@ -4590,7 +4593,7 @@ def law_watch_diff(prev, cur: dict, idx: dict = None) -> dict:
         nx, pnx = c["next"], p["next"]
         if nx and (not pnx or (pnx["ef"], pnx["anc"]) != (nx["ef"], nx["anc"])):
             changes.append({"law": nm, "kind": "promulgated", "ef": nx["ef"], "anc": nx["anc"], "type": nx["type"], "prev_ef": c["ef"]})
-        elif p["ef"] and c["ef"] > p["ef"]:
+        if p["ef"] and c["ef"] > p["ef"]:           # 새 개정 공포와 앞 개정 시행이 한꺼번에 와도 둘 다 알린다
             changes.append({"law": nm, "kind": "enforced", "ef": c["ef"], "anc": (pnx or {}).get("anc", ""), "type": (pnx or {}).get("type", ""), "prev_ef": p["ef"]})
     if changes:
         idx = law_cite_index() if idx is None else idx
@@ -5036,10 +5039,10 @@ def _hist_github(slug: str) -> list:
 
 def reg_versions(slug: str) -> list:
     """현행을 뺀 과거 판 [{date, label, text, src}] — 최근 판부터. 같은 본문은 한 번만."""
-    c = _HIST_CACHE.get(slug)
-    if c and time.time() - c["at"] < _HIST_TTL:
-        return c["v"]
     cur = re.sub(r"\s+", "", _reg_raw_text(slug))
+    c = _HIST_CACHE.get(slug)
+    if c and c.get("cur") == hash(cur) and time.time() - c["at"] < _HIST_TTL:      # 그사이 개정됐으면 다시 읽는다
+        return c["v"]
     seen, out = {cur}, []
     for v in sorted(_hist_backups(slug) + _hist_git(slug) + _hist_github(slug), key=lambda x: x["date"], reverse=True):
         k = re.sub(r"\s+", "", v["text"])
@@ -5047,7 +5050,7 @@ def reg_versions(slug: str) -> list:
             continue
         seen.add(k)
         out.append(v)
-    _HIST_CACHE[slug] = {"at": time.time(), "v": out[:20]}
+    _HIST_CACHE[slug] = {"at": time.time(), "cur": hash(cur), "v": out[:20]}
     return out[:20]
 
 
@@ -6547,8 +6550,8 @@ def glossary() -> dict:
                 full = re.sub(r"^(?:및|또는|그|이|각|등|의)\s+", "", fm.group(1)).strip() if fm else ""
                 put(m.group(1), dict(base, kind="abbr", text=f"{full}(약칭)" if full else "약칭", key="", full=full))
                 if full and full != m.group(1):
-                    e = terms[re.sub(r"\s+", " ", m.group(1)).strip()]
-                    if full not in e["full"]:
+                    e = terms.get(re.sub(r"\s+", " ", m.group(1)).strip())      # “○○사” 같은 자리표시는 put 이 담지 않는다
+                    if e is not None and full not in e["full"]:
                         e["full"].append(full)
     for t, e in terms.items():
         dd = [d for d in e["defs"] if d["kind"] == "def"]
@@ -6620,7 +6623,7 @@ def ra_terms():
     extra = _user_syn(b.get("synonyms"))
     g = glossary()["terms"]
     if str(b.get("term") or "").strip():
-        e = g.get(b["term"].strip())
+        e = g.get(str(b["term"]).strip())
         if not e:
             return jsonify({"success": False, "error": "그 용어를 정의한 내규가 없습니다."}), 404
         return jsonify({"success": True, "item": _gloss_row(e, extra, True)})
@@ -7226,7 +7229,7 @@ def _html_tables(html: str) -> list:
             elif tag == "tr" and self.tables:
                 self.row = []
             elif tag in ("td", "th") and self.row is not None:
-                self.cell = [tag == "th", "", int(dict(attrs).get("colspan") or 1)]
+                self.cell = [tag == "th", "", max(1, min(_GRID_MAX_COLS, int((re.match(r"\s*(\d{1,4})", dict(attrs).get("colspan") or "") or [0, 1])[1])))]
             elif tag in ("p", "br") and self.cell is not None and self.cell[1]:
                 self.cell[1] += " "
 

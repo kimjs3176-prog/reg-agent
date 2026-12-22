@@ -94,15 +94,15 @@ def test_rev_date_invalid_month(ra):
 
 # 7. 표 열 상한(40) 밖의 칸
 def test_norm_blocks_clamps_cells_past_col_cap(ra):
-    rows = [[{"t": "a", "cs": 20}, {"t": "b", "cs": 20}, {"t": "c", "cs": 5}, {"t": "d"}], [{"t": "x"}]]
+    rows = [[{"t": "a", "cs": 30}, {"t": "b", "cs": 30}, {"t": "c", "cs": 5}, {"t": "d"}], [{"t": "x"}]]
     t = ra._norm_blocks([{"t": "table", "rows": rows}])[0]
-    assert t["ncol"] == 40
+    assert t["ncol"] == 60
     for r in t["rows"]:
-        assert r and r[-1]["col"] + r[-1]["cs"] == 40
-        assert all(c["col"] + c["cs"] <= 40 for c in r)
+        assert r and r[-1]["col"] + r[-1]["cs"] == 60
+        assert all(c["col"] + c["cs"] <= 60 for c in r)
     data = ra.build_hwpx([{"t": "table", "rows": rows}])
     sec = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode("utf-8")
-    assert 'colCnt="40"' in sec
+    assert 'colCnt="60"' in sec
     assert not re.search(r'<hp:cellSz width="0"', sec)
 
 

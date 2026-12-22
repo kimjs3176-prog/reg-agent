@@ -21,9 +21,12 @@ import time
 
 import requests
 
+from law_tls import law_ca_bundle
+
 URL = (os.environ.get("LAW_MCP_URL") or "https://www.law.go.kr/lawmcp").strip()
 TIMEOUT = float(os.environ.get("LAW_MCP_TIMEOUT", "20"))
 _S = requests.Session()
+_CA = law_ca_bundle()                 # 법제처는 중간 인증서를 보내지 않는다 — 요청마다 넘긴다(환경 변수가 session.verify 를 덮어쓴다)
 _lock = threading.Lock()
 _cache: dict = {}
 _TTL = 6 * 3600
@@ -49,7 +52,7 @@ def call(tool: str, args: dict, timeout: float | None = None, tries: int = 2):
     last = None
     for i in range(tries):
         try:
-            r = _S.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}},
+            r = _S.post(URL, verify=_CA, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}},
                         headers={"Accept": "application/json, text/event-stream"}, timeout=timeout or TIMEOUT)
             r.raise_for_status()
             d = r.json()

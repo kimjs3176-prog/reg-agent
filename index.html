@@ -13017,7 +13017,7 @@ async function showArtHistory(idx){
 
     const timelineHtml=d.history.map(h=>`
       <div class="hist-entry">
-        <div class="hist-dot ${escAttr(h.type||'개정')}">${h.type==='신설'?'新':h.type==='현행'?'現':'改'}</div>
+        <div class="hist-dot ${escAttr(h.type||'개정')}">${h.type==='신설'?'新':h.type==='현행'?'現':h.type==='시행예정'?'豫':'改'}</div>
         <div class="hist-entry-body">
           <div class="hist-entry-date">${escHtml(String(h.date||''))} · ${escHtml(String(h.type||'개정'))}</div>
           <div class="hist-entry-content">${escHtml(h.content||'')}</div>
@@ -13455,7 +13455,7 @@ _hydrateIcons(document.getElementById('agentView'));
   }
   function railFavs(){
     const sec=$('rrFavSec'); if(!sec) return;
-    const favs=getFavs().filter(f=>f&&f.type==='internal'&&f.name).slice(0,8);
+    const favs=getFavs().filter(f=>f&&f.type==='internal'&&f.name&&!_favOtherOrg(f)).slice(0,8);
     sec.hidden=!favs.length;
     $('rrFavs').innerHTML=favs.map(f=>`<button type="button" class="rr-item" onclick="wsOpen('${argAttr(f.name)}','internal')" title="${escAttr(f.name)} 전문 열기"><span>${escHtml(f.name)}</span></button>`).join('');
   }

@@ -180,19 +180,24 @@ function raStateJson(){
 }
 function raSet(path, val){ const ks=path.split('.'); let o=RA; for(let i=0;i<ks.length-1;i++) o=o[ks[i]]; o[ks[ks.length-1]]=val; _raSave();
   if(/^enact\.draft\.(text|addenda|purpose|main)$/.test(path)) raDirty('enact');
-  if(/^enact\.(title|purpose|contents)$/.test(path)){ raDirty('enact'); raWizSync('enact'); }
+  if(/^enact\.(title|purpose|contents)$/.test(path)){ raDirty('enact'); raWizSync('enact');
+    if(path==='enact.title'){ const c=raCatOf(val); if(c&&c!==RA.enact.category&&['규정','규칙','시행세칙','지침','요령','기준','예규'].includes(c)){ RA.enact.category=c; const el=document.querySelector('select[onchange*="enact.category"]'); if(el) el.value=c; } } }
   else if(path==='amend.intent') raWizSync('amend');
-  else if(path==='enact.title'){ const c=raCatOf(val); if(c&&c!==RA.enact.category&&['규정','규칙','시행세칙','지침','요령','기준','예규'].includes(c)){ RA.enact.category=c; const el=document.querySelector('select[onchange*="enact.category"]'); if(el) el.value=c; } }
   else if(/^amend\.(addenda|purpose)$/.test(path)) raDirty('amend');
   else if(path==='bulk.old'||path==='bulk.neu') RA.bulk.only=null;
   else if(/^upper\./.test(path)) raUpperStaleSync(); }
 // 조문을 고치면 이전 점검·심의 사전검토·표기 점검(구조가 바뀌면 영향 분석도) 결과를 버리고 다시 실행하라고 알린다
+const _raEdit={};      // 고친 횟수 — 점검을 기다리는 동안 내용이 바뀌면 늦게 온 옛 결과를 버린다
+const RA_STALE=()=>`<div class="ra-stale">${typeof raIc==='function'?raIc('info'):''}내용이 바뀌었습니다. 다시 실행하세요.</div>`;
+function raHash(s){ s=String(s||''); let h=5381; for(let i=0;i<s.length;i++) h=(h*33^s.charCodeAt(i))>>>0; return s.length+'.'+h.toString(36); }
 function raDirty(mode, structural){
   const S=RA[mode]; if(!S) return;
+  _raEdit[mode]=(_raEdit[mode]||0)+1;
+  if(S.rt){ S.rt=null; _raSave(); const b=document.getElementById('raRt'); if(b) b.innerHTML=raRtView(); raChkSumRefresh(); }   // ‘개정문 일치’가 고치기 전 글의 결과로 남지 않게
   const keys=['lint','review','nota'].concat(structural&&mode==='amend'?['impact']:[]);
   const had=keys.filter(k=>S[k]); if(!had.length) return;
   keys.forEach(k=>{ S[k]=null; }); _raSave();
-  const note=`<div class="ra-stale">${typeof raIc==='function'?raIc('info'):''}내용이 바뀌었습니다. 다시 실행하세요.</div>`;
+  const note=RA_STALE();
   const ids={lint:'raLint',review:'raReview',impact:'raImpact'};
   had.forEach(k=>{ if(k==='nota'){ const b=document.getElementById('raNota'); if(b) b.innerHTML=raNotaView(mode); return; } const b=document.getElementById(ids[k]); if(b) b.innerHTML=note; });
 }
@@ -307,7 +312,7 @@ function raParse(text){
     if(/^[<＜【〔\[［]?\s*부\s*칙\s*(?:$|[>＞】〕\]］<〈(（＜［\[]|\d{4}\s*[.\-년])/.test(ln)){ zone='add'; add.push(ln); return; }
     const mc=ln.match(/^제\s*\d+\s*(장|절|관|편)\s*\S.{0,38}$/);
     if(mc && !/[.。]$/.test(ln) && !/^제\s*\d+\s*조/.test(ln)){ chap=ln; chapters.push(ln); return; }
-    const m=ln.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]([^)）]{0,60})[)）])?\s*(.*)$/);
+    const m=ln.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]((?:[^()（）]|[(（][^()（）]{0,40}[)）]){0,60}|[^)）]{0,60})[)）])?\s*(.*)$/);   // 제목 안의 괄호 한 겹(‘구성(등)’)까지
     if(m && (m[3]!=null || /^[<＜〔\[]?\s*삭\s*제/.test(m[4]||'')) && !(m[3]!=null && /^(?:에|의|을|를|과|와|로|으로|및|또는|에서|에도|에는)(?=\s|$|[,.])/.test(m[4]||''))){   // “제3조(정의)에 따른…”은 본문
       cur={no:m[1]+(m[2]?'의'+m[2]:''), title:(m[3]||'').trim(), body:(m[4]||'').trim(), chapter:chap, deleted:/^[<＜〔\[]?\s*삭\s*제\s*(?:[<＜〔\[(（][^)）>＞〕\]]{0,40}[)）>＞〕\]]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$/.test(m[4]||'')};
       if(cur.deleted) cur.body='';
@@ -557,7 +562,7 @@ function raRender(){
 // 같은 입력으로는 한 번만(실패해도 되풀이하지 않는다). 다시 하려면 화면의 단추를 누른다.
 const _raAuto={};
 function raWizAutoOnce(key){ if(_raAuto[key]) return false; _raAuto[key]=1; return true; }
-function raAmendSig(){ const A=RA.amend; return JSON.stringify([A.slug,raEffChanges().map(c=>[c.no,c.type,String(c.body).length,c.title]),raEffAppx().map(x=>[x.id,String(x.body).length]),raMoves()]); }
+function raAmendSig(){ const A=RA.amend; return JSON.stringify([A.slug,raEffChanges().map(c=>[c.no,c.type,raHash(c.body),c.title]),raEffAppx().map(x=>[x.id,raHash(x.body)]),raMoves()]); }
 async function raWizAuto(mode){
   if(RA.tab!==mode||_raBusy.runAll||_raBusy.enFast) return;            // 한 번에 진행 중이면 그쪽이 맡는다
   const i=raWizStep(mode);
@@ -566,7 +571,7 @@ async function raWizAuto(mode){
       if(!E.alioPre) raEnactAlioPre();                                  // 단계 막대로 바로 왔으면 여기서 찾기 시작(아래에서 끝나기를 기다린다)
       if(E.alioPre&&E.alioPre.st==='run') await new Promise(r=>{ const t=setInterval(()=>{ if(!E.alioPre||E.alioPre.st!=='run'){ clearInterval(t); r(); } },300); setTimeout(()=>{ clearInterval(t); r(); },20000); });
       await raEnactDraft(); }
-    else if(i===3&&E.draft&&!(E.lint&&E.review)&&raWizAutoOnce('enChk|'+String(E.draft.text||'').length+'|'+String(E.draft.text||'').slice(0,80))) raRunChecks('enact');
+    else if(i===3&&E.draft&&!(E.lint&&E.review)&&raWizAutoOnce('enChk|'+raHash(E.draft.text))) raRunChecks('enact');
     return; }
   const A=RA.amend;
   if(i===1&&_raArts&&!A.changes.length&&!raArr(A.appx).length&&raSelCount()&&!A.pendingSubs&&raWizAutoOnce('amFix|'+A.slug+'|'+Object.keys(A.sel).sort().join(',')+'|'+Object.keys(A.selx||{}).join(','))){
@@ -961,9 +966,10 @@ async function raLint(mode, silent){
   if(mode==='enact'){ const D=RA.enact.draft; if(!D) return; body={text:D.text, addenda:raDocCtx('enact').addenda, title:RA.enact.title}; }
   else { const t=raAmendFullText(); if(!t){ _toast('먼저 내규를 불러오세요.'); return; } body={text:t.text, addenda:raDocCtx('amend').addenda, title:RA.amend.title, base_slug:RA.amend.src==='reg'?RA.amend.slug:''}; }
   if(box && !silent) box.innerHTML=raSpin('점검 중…');
-  const gen=_raGen[mode], S=RA[mode];
+  const gen=_raGen[mode], S=RA[mode], ed=_raEdit[mode];
   const d=await raPost('/api/regagent/lint', body);
   if(gen!==_raGen[mode]||S!==RA[mode]) return;
+  if(ed!==_raEdit[mode]){ if(box) box.innerHTML=RA_STALE(); return; }
   S.lint=d.success?d.issues:null; S.lintFixed=d.success&&d.fixed?d.fixed:null; _raSave();
   if(box) box.innerHTML=d.success?raLintView(d.issues,mode==='amend'?raLintOnlySet():null,false,S.lintFixed):raErr(d.error||'점검 실패');   // “고친 조문 관련만 보기”를 따른다
   if(mode==='amend') raChkSumRefresh();
@@ -992,7 +998,7 @@ function raAmendView(){
   const A=RA.amend;
   const src=`<div class="ra-seg" style="margin-bottom:10px"><button class="${A.src!=='paste'?'on':''}" onclick="raAmendSrc('reg')">등록된 ${_e(RA_ORG.reg_word)}에서 고르기</button><button class="${A.src==='paste'?'on':''}" onclick="raAmendSrc('paste')">원문 붙여넣기</button></div>`;
   const s1=src+(A.src==='paste'
-    ?`<label class="ra-f"><span>${_e(RA_ORG.reg_word)}명</span><input class="ra-in" id="raPasteTitle" value="${_e(A.title)}" placeholder="예) ○○ 운영규칙" oninput="raSet('amend.title',this.value)"></label>`+
+    ?`<label class="ra-f"><span>${_e(RA_ORG.reg_word)}명</span><input class="ra-in" id="raPasteTitle" value="${_e(A.title)}" placeholder="예) ○○ 운영규칙" oninput="RA.amend.titleIn=true;raSet('amend.title',this.value)"></label>`+
       `<label class="ra-f"><span>현행 원문 ${raTip(`“제1조(목적) …” 형식 그대로 붙여 넣으세요. 등록되지 않은 ${RA_ORG.reg_word}나 다른 기관 규정도 됩니다.`)}</span><textarea class="ra-ta mono" id="raPasteText" rows="8" oninput="raSet('amend.pasteText',this.value)">${_e(A.pasteText)}</textarea></label>`+
       `<div class="ra-row"><button class="svc-btn" onclick="raPasteLoad()">조문 읽기</button></div><div id="raArts">${A.pasted?raArtsView():''}</div>`
     :`<div class="ra-row"><input id="raRegIn" class="ra-in" list="raRegList" aria-label="개정할 ${_e(RA_ORG.reg_word)}명" style="max-width:340px" placeholder="${_e(RA_ORG.reg_word)}명 (예: ${_e(raExReg())})" value="${_e(A.title)}" onkeydown="if(event.key==='Enter')raPickReg()"><datalist id="raRegList"></datalist>`+
@@ -1103,7 +1109,7 @@ async function raPasteLoad(restore){
   const same=A.pasted&&A.pasteLoaded===t;
   A.pasteText=t; A.pasteLoaded=t;
   const ttl=((document.getElementById('raPasteTitle')||{}).value||'').trim();
-  if(!same) A.title=ttl&&ttl!==A.title?ttl:((d.preamble||'').split('\n')[0].trim().slice(0,40)||ttl||'붙여넣은 규정');
+  if(!same) A.title=ttl&&(A.titleIn||ttl!==A.title)?ttl:((d.preamble||'').split('\n')[0].trim().slice(0,40)||ttl||'붙여넣은 규정');
   _raArts={title:A.title, revision:'붙여넣은 원문', articles:d.articles, pasted:true};
   if(!same){ raGenBump('amend'); raAmendFresh(Object.assign({src:'paste', pasted:true, slug:'', title:A.title, pasteText:t, pasteLoaded:t},
     A.pasted?{intent:A.intent||'', effective:A.effective||'', refText:A.refText||''}:{})); }   // 같은 붙여넣기 작업의 원문 고침이면 적어 둔 의도·시행일·참고 자료는 그대로
@@ -1610,6 +1616,21 @@ const RA_REQ_ART='제\\s*(\\d+)\\s*조(?:\\s*의\\s*(\\d+)(?![\\d,.]|\\s*(?:만\
 function raNamedArts(t){ if(!_raArts) return []; const out=[];
   String(t||'').replace(new RegExp(RA_REQ_ART+'(?!\\s*[^가-힣\\s]{0,3}\\s*삭제)','g'),(x,a,b)=>{ const no=b?`${a}의${b}`:a; if(raOld(no)&&!out.includes(no)) out.push(no); return x; });
   return out; }
+// 조를 통째로 지우라는 지시의 조 번호들 — “제7조와 제9조를 삭제”·“제7조부터 제9조까지 삭제”.
+// 조와 ‘삭제’ 사이에 항·호·단서·낱말이 끼면(“제7조제2항을 삭제”·“제5조에서 ‘원장’을 삭제”) 조 전체를 지우는 말이 아니므로 빈 목록 → 사람이 고친다
+function raDelArts(text){
+  const t=String(text||''), out=[], live=((_raArts&&_raArts.articles)||[]).filter(a=>!a.deleted).map(a=>a.no);
+  const ms=[...t.matchAll(new RegExp(RA_REQ_ART+'(?:\\s*[(（][^)）\\n]{0,60}[)）])?','g'))].map(m=>({no:m[2]?`${m[1]}의${m[2]}`:m[1], s:m.index, e:m.index+m[0].length}));
+  let g=[];
+  ms.forEach((m,i)=>{ g.push(m); const nx=ms[i+1], gap=nx?t.slice(m.e,nx.s):'';
+    m.to=/^\s*(?:부터|에서|~|∼|～|-)\s*$/.test(gap);                                       // 범위의 시작
+    if(nx&&(m.to||/^\s*(?:[,，·ㆍ]|및|와|과|하고|이랑|그리고)\s*(?:및\s*)?$/.test(gap))) return;
+    const tail=t.slice(m.e).match(/^\s*(까지)?\s*(?:의\s*)?(?:조항|조문|규정)?\s*(?:을|를|은|는|도)?\s*(?:(?:이제|더\s*이상)\s*)?(?:필요\s*없(?:으니|어서|으므로)\s*,?\s*)?(?:모두|전부|전체를?|완전히|통째로|각각)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/);
+    if(tail&&!g.some(x=>x.to&&/에서/.test(t.slice(x.e,x.e+4))&&!tail[1])) g.forEach((x,k)=>{ if(!out.includes(x.no)) out.push(x.no);
+      if(x.to&&g[k+1]) live.forEach(no=>{ if(raCmp(no,x.no)>0&&raCmp(no,g[k+1].no)<0&&!out.includes(no)) out.push(no); }); });
+    g=[]; });
+  return out;
+}
 function raRuleApply(A, text){
   const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t);
   if(raVqReq(t)){ let r=raVqApply(A,t);
@@ -1629,16 +1650,17 @@ function raRuleApply(A, text){
       (left.length?`다른 말에 붙은 “${rp.a}”(${left.slice(0,6).join(', ')}${left.length>6?' 외':''})는 뜻이 다를 수 있어 그대로 두었습니다. `:'')+'뒤 조사도 맞췄으니 문장이 자연스러운지 확인하세요.';
     if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`“${rp.a}”${raJosa(rp.a,['을','를'])} “${rp.b}”${ro} 변경하려는 것임.`;
     return {n:r.n, notes:[`“${rp.a}” → “${rp.b}” ${r.where.length}개 조·별표 ${r.n}곳(${raWhere(r.where)})`+(left.length?` · 다른 말에 붙은 곳 ${left.length}곳은 그대로`:'')], rep:rp}; }
-  const dm=t.match(new RegExp(RA_REQ_ART+'[^。.\\n]{0,12}?삭제'));
-  if(dm&&_raArts){ const no=dm[2]?`${dm[1]}의${dm[2]}`:dm[1], o=raOld(no);
-    if(o&&!o.deleted){ let c=A.changes.find(x=>x.no===no); if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); A.changes.sort((x,y)=>raCmp(x.no,y.no)); }
-      c.type='delete'; c.why='지시문대로 삭제';
+  const dels=_raArts?raDelArts(t).filter(no=>{ const o=raOld(no); return o&&!o.deleted; }):[];
+  if(dels.length){
+      dels.forEach(no=>{ const o=raOld(no); let c=A.changes.find(x=>x.no===no); if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); }
+        c.type='delete'; c.why='지시문대로 삭제'; });
       // 지운 조를 인용하는 같은 내규의 조 — 사람이 가장 자주 놓치는 곳이라 바로 수정안 칸에 담고 인용 부분을 짚어 준다
-      const cites=raCiting(no), add=[];
-      cites.forEach(x=>{ if(A.changes.some(y=>y.no===x.no)) return; A.sel[x.no]=true; A.changes.push({type:'modify',no:x.no,title:x.title,body:x.body,cite:no,why:`삭제한 ${raLbl(no)}를 인용 — “${x.hit}” 부분을 고치세요`}); add.push(x.no); });
+      const cites=[];
+      dels.forEach(no=>raCiting(no).forEach(x=>{ if(dels.includes(x.no)) return; if(!cites.some(y=>y.no===x.no)) cites.push(x);
+        if(A.changes.some(y=>y.no===x.no)) return; A.sel[x.no]=true; A.changes.push({type:'modify',no:x.no,title:x.title,body:x.body,cite:no,why:`삭제한 ${raLbl(no)}를 인용 — “${x.hit}” 부분을 고치세요`}); }));
       A.changes.sort((x,y)=>raCmp(x.no,y.no));
-      A.valNote=`지시문대로 ${raLbl(no)}(${o.title})를 삭제로 바꿨습니다. `+(cites.length?`이 조를 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')}${raJosa(raLbl(cites[cites.length-1].no),['을','를'])} 수정안 칸에 함께 담았으니 인용 부분(“${cites[0].hit}” 등)을 고치세요.`:'같은 내규 안에 이 조를 인용하는 곳은 없습니다. 다른 내규의 인용은 확인·검토 단계의 인용 영향에서 확인하세요.');
-      return {n:1, notes:[`${raLbl(no)} 삭제`+(cites.length?` · 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')} 함께 담음`:'')], cites:cites.map(x=>x.no)}; } }
+      A.valNote=`지시문대로 ${dels.map(no=>`${raLbl(no)}(${raOld(no).title})`).join(', ')}를 삭제로 바꿨습니다. `+(cites.length?`이 조를 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')}${raJosa(raLbl(cites[cites.length-1].no),['을','를'])} 수정안 칸에 함께 담았으니 인용 부분(“${cites[0].hit}” 등)을 고치세요.`:'같은 내규 안에 이 조를 인용하는 곳은 없습니다. 다른 내규의 인용은 확인·검토 단계의 인용 영향에서 확인하세요.');
+      return {n:1, notes:[`${dels.map(raLbl).join(', ')} 삭제`+(cites.length?` · 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')} 함께 담음`:'')], cites:cites.map(x=>x.no)}; }
   return raVqReq(t)?{q:raVqReq(t), n:0, notes:[]}:null;
 }
 function raChanged(c){
@@ -1910,7 +1932,8 @@ function raEffAll(){
   const m=raMoves(), has=Object.keys(m).length;
   const out=raEffChanges().map(c=>({...c, nno:m[c.no]||c.no}));
   if(!has||!_raArts) return out;
-  const byNo=new Map(out.map(c=>[c.no,c]));
+  const byNo=new Map(out.map(c=>[c.no,c])), live=new Set(_raArts.articles.filter(a=>!a.deleted).map(a=>a.no));
+  out.forEach(c=>{ if(c.type!=='delete'&&!live.has(c.no)) c.body=raRetargetRefs(c.body,m); });      // 새로 넣은 조의 인용도 — 전문(raMvApply)과 같게
   _raArts.articles.forEach(a=>{ if(a.deleted) return; const c=byNo.get(a.no); if(c&&c.type==='delete') return;
     const base=c?c.body:a.body, nb=raRetargetRefs(base,m); if(nb===base) return;
     if(c) c.body=nb; else { const x={type:'modify',no:a.no,nno:m[a.no]||a.no,title:a.title,body:nb,why:'조 번호 이동에 따른 인용 정정',mvfix:true}; out.push(x); byNo.set(a.no,x); } });
@@ -2029,9 +2052,10 @@ async function _raReview(mode){
   const body={...raReviewPayload(mode), ans:RA.proc.ans||{}, ai:raHasAi(), ...raAi()};
   if(!body.text.trim()){ _toast('검토할 조문이 없습니다.'); return; }
   const box=document.getElementById('raReview'); if(box) box.innerHTML=raSpin(raHasAi()?'심의기준별로 점검하고 AI 검토의견을 받는 중... (20~40초)':'심의기준별로 점검하는 중…');
-  const gen=_raGen[mode], S=RA[mode];
+  const gen=_raGen[mode], S=RA[mode], ed=_raEdit[mode];
   const d=await raPost('/api/regagent/review', body);
   if(gen!==_raGen[mode]||S!==RA[mode]) return;
+  if(ed!==_raEdit[mode]){ if(box) box.innerHTML=RA_STALE(); return; }
   if(!d.success){ if(box) box.innerHTML=raErr(d.error||'검토 실패'); return; }
   RA[mode].review=d; _raSave(); if(box) box.innerHTML=raReviewView(d); if(mode==='amend') raChkSumRefresh();
 }
@@ -2573,7 +2597,7 @@ function raAbBuild(mode){
   const when=B.eff==='date'&&String(B.date).trim()?`${String(B.date).trim()}부터`:B.eff==='after'?`발령 후 ${Math.max(1,+B.months||3)}개월이 경과한 날부터`:'발령한 날부터';
   const items=[['시행일',[`이 ${kind}${jo} ${when} 시행한다.`]]];
   if(B.apply){
-    const first=mode==='amend'?(S.changes.find(c=>c.type!=='delete')||{}).no:'';
+    const first=mode==='amend'?(raEffAll().find(c=>c.type!=='delete'&&!c.mvfix&&!c.mvonly)||{}).nno:'';     // 실제로 바뀐 첫 조(옮겼으면 새 번호)
     const subj=first?`${raLbl(first)}의 개정규정은`:`이 ${kind}${jo}`;
     items.push(['적용례',[`${subj} 이 ${kind} 시행 이후 최초로 ${String(B.applyWhat||'').trim()||'○○하는 경우'}부터 적용한다.`]]);
   }
@@ -2639,7 +2663,7 @@ function raClauseIns(mode, i){
     const arts=p.articles.map(a=>({...a}));
     if(pos) arts.slice(k).forEach(a=>{ a.no=String(raKey(a.no)[0]+1); });
     arts.splice(pos?k:arts.length,0,{no:String(n), title:c.t, body, chapter:(arts[(pos?k:arts.length)-1]||{}).chapter||''});
-    D.text=raDraftText(arts); raDirty('enact');
+    D.text=[raDraftText(arts),p.addenda,p.appendix].filter(Boolean).join('\n\n'); raDirty('enact');      // 조문 칸에 함께 적은 부칙·별표를 잃지 않게
     _raSave(); raRerender('enact'); _toast(`제${n}조(${c.t})를 넣었습니다. ○○ 자리를 채우세요.`);
   }else{
     const A=RA.amend; if(!_raArts){ _toast('먼저 내규를 불러오세요.'); return; }
@@ -3516,13 +3540,13 @@ async function raAgCheck(mode, step, fin){
   else fin(s,_e(rv.error||'검토 실패'),'warn');
 }
 async function raAgAmend(P, step, fin, stop){
-  const A=RA.amend; raGenBump('amend');
+  raGenBump('amend');
   if(!P.reg||!P.reg.slug) stop(step('대상 내규 찾기'),P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없습니다. 내규명을 확인해 다시 시도하세요.`:'개정할 내규를 찾지 못했습니다. 요청에 내규명을 넣어 다시 시도하세요(예: “여비규정 제15조…”).');
   let s=step(`「${P.reg.title}」 조문 불러오기`);
   const d=await raGet('/api/regagent/articles?slug='+encodeURIComponent(P.reg.slug));
   if(!d.success) stop(s,d.error||'불러오기 실패');
   _raArts=d;
-  Object.assign(A,{src:'reg',pasted:false,slug:d.slug,title:d.title,sel:{},selx:{},changes:[],appx:[],mv:{},impact:null,lint:null,review:null,valcmp:null,cf:null,purpose:'',main:[],addenda:'',notes:[],intent:P.intent||RA.agent.req,refText:'',model:'',valNote:''});
+  const A=raAmendFresh({src:'reg',pasted:false,slug:d.slug,title:d.title,intent:P.intent||RA.agent.req});      // 앞 작업의 시행일·부칙 설정·왕복 검증이 남지 않게 통째로 새로
   const tg=raArr(P.articles).map(a=>raOld(a.no)).filter(Boolean);
   tg.forEach(a=>A.sel[a.no]=true);
   fin(s,`${d.articles.length}개 조 중 ${tg.length?tg.map(a=>`${raLbl(a.no)}(${_e(a.title)})`).join(', '):'대상 조문 없음 — AI가 목차를 보고 고릅니다'}`+(raArr(P.missing).length?`<br>요청한 ${P.missing.map(raLbl).join(', ')}는 이 ${_e(RA_ORG.reg_word)}에 없어 내용이 가까운 조문을 골랐습니다.`:'')
@@ -3593,7 +3617,7 @@ async function raAgAmend(P, step, fin, stop){
 }
 async function raAgEnact(P, step, fin, stop){
   const E=RA.enact; raGenBump('enact');
-  Object.assign(E,{step:2,title:P.title||'',purpose:P.purpose||'',background:P.background||'',contents:P.contents||'',dels:[],sim:null,refs:{},draft:null,lint:null,review:null,nota:null,ab:null,picks:null});
+  Object.assign(E,{step:2,title:P.title||'',purpose:P.purpose||'',background:P.background||'',contents:P.contents||'',effective:'',alioPre:null,dels:[],sim:null,refs:{},draft:null,lint:null,review:null,nota:null,ab:null,picks:null});
   E.category=raCatOf(E.title)||E.category||'규칙';
   let s=step('유사 규정 조사');
   const sm=await raPost('/api/regagent/similar',{query:[E.title,E.purpose,E.contents].join(' ').slice(0,600),limit:6});
@@ -4417,7 +4441,10 @@ let _raTermsT=0;
 async function raTermsLoad(){
   const T=RA.terms, key=JSON.stringify([T.q,T.f,T.syn]); if(raTermsLoad._k===key) return; raTermsLoad._k=key;
   const d=await raPost('/api/regagent/terms',{q:T.q, filter:T.f, synonyms:T.syn||{}});
-  raTermsLoad._k=''; _raTerms={key, d}; if(RA.tab==='terms') raKeepFocus(()=>raRerender('terms'), '#raTermsQ');
+  if(raTermsLoad._k!==key) return;                                    // 더 새 검색이 나갔다
+  raTermsLoad._k='';
+  if(JSON.stringify([RA.terms.q,RA.terms.f,RA.terms.syn])!==key) return raTermsLoad();      // 기다리는 동안 더 적었다 — 입력 칸을 다시 그리지 않고 새 검색어로
+  _raTerms={key, d}; if(RA.tab==='terms') raKeepFocus(()=>raRerender('terms'), '#raTermsQ');
 }
 function raTermsSet(k,v){ RA.terms[k]=v; RA.terms.open=''; _raSave(); raRerender('terms'); }
 function raTermsQ(v){ RA.terms.q=v; _raSave(); clearTimeout(_raTermsT); _raTermsT=setTimeout(()=>{ raTermsLoad().then(()=>{ const el=document.getElementById('raTermsQ'); if(el&&document.activeElement!==el){ el.focus(); el.setSelectionRange(el.value.length,el.value.length); } }); },300); }
@@ -5108,11 +5135,11 @@ function raStepLanes(s){
   const to=(s.to||hit(t||'')).filter(x=>!from.includes(x));
   return {from, to};
 }
-function raProcDocMode(){ return RA.amend.changes.length?'amend':RA.enact.draft?'enact':null; }
+function raProcDocMode(){ return RA.amend.changes.length||raEffAppx().length?'amend':RA.enact.draft?'enact':null; }
 // auto 단계: 이 도구에서 만든 결과로 완료 근거를 보여 준다
 function raEvidence(s, mode){
   if(!s.auto||!mode) return null; const S=RA[mode];
-  if(s.auto==='draft') return [{ok:mode==='enact'?!!S.draft:S.changes.length>0, l:mode==='enact'?'제정안 초안':`수정안 ${S.changes.length}개 조`}];
+  if(s.auto==='draft') return [{ok:mode==='enact'?!!S.draft:S.changes.length>0||raEffAppx().length>0, l:mode==='enact'?'제정안 초안':`수정안 ${S.changes.length}개 조`+(raEffAppx().length?`·별표 ${raEffAppx().length}개`:'')}];
   if(s.auto==='check'){ const rv=S.review, w=rv?rv.rows.filter(r=>r.status==='warn').length:0;
     return [{ok:!!S.lint,l:'조문 점검'},{ok:!!rv&&!w,warn:!!rv&&w>0,l:rv?(w?`사전검토 보완 ${w}`:'심의 사전검토'):'심의 사전검토'}]; }
   return null;
