@@ -5316,7 +5316,9 @@ _ASK_RE = re.compile(r"(\?|？|나요|인가요|있나요|되나요|까요|습�
                      r"|알려\s*(?:줘|주세요|줄래|주실|달라)|며칠|몇\s*(?:일|시간|명|회|번|개월|년)|이야\s*$|가능해|한도|기준은)")
 # 고치라는 요청 — “개정된·신설된·삭제된·반영되” 같은 수식어는 고치라는 뜻이 아니다
 _EDIT_RE = re.compile(r"(개정(?![된되])|고쳐|고치|바꿔|바꾸|신설(?![된되])|삭제(?![된되])|만들어|제정(?![된되])|정비(?![된되])|반영(?![된되])|올려|내려|늘려|줄여|추가해|빼\s*줘|작성해)")
-_ASK_FIRST = re.compile(r"((?<=[가-힣])도\s*되나|해야\s*하나|해야\s*되나|하면\s*되나|할\s*수\s*있나)")   # “올려도 되나요?”는 묻는 말
+# “숙박비 한도를 2만원에서 3만원으로” — 값을 바꾸라는 말(‘한도’가 들었다고 질의로 보지 않는다)
+_FROM_TO = re.compile(r"\d\s*[가-힣%]{1,4}\s*(?:에서|→|->)\s*\d[\d,.]*\s*[가-힣%]{1,4}?(?:으로|로)?\s*(?:해\s*(?:줘|주세요))?[.!]?\s*$")
+_ASK_FIRST = re.compile(r"(어떻게\s*(?:개정|제정|고치|바꾸|만드|신설|삭제|정비)[가-힣]{0,4}?(?:나요|까요?|지요?|죠|는지|나|냐)|(?:개정|제정)\s*(?:절차|방법|순서)[가-힣]{0,2}\s*(?:\?|$|뭐|무엇|어떻|어떤|궁금|알려)|(?<=[가-힣])도\s*되나|해야\s*하나|해야\s*되나|하면\s*되나|할\s*수\s*있나)")   # “올려도 되나요?”는 묻는 말
 
 
 def _noun_purpose(why: str) -> str:
@@ -5391,7 +5393,7 @@ def _CORPUS_LAWS():
 def heuristic_plan(req: str) -> dict:
     t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
-    if ((_ASK_RE.search(t) and not _EDIT_RE.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
+    if ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
         plan["reasoning"].append("내규 해석·적용을 묻는 질의로 판단 — 근거 조문을 찾아 회신")
         return plan

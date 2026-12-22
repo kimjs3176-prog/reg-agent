@@ -28,7 +28,10 @@ test('조의 일부를 지우라는 말로 조 전체를 삭제하지 않는다'
   assert.equal(f('제7조를 삭제해줘'),'7'); assert.equal(f('제7조(지급)는 전부 삭제'),'7');
   assert.equal(f('제7조와 제9조를 삭제해줘'),'7,9'); assert.equal(f('제7조부터 제9조까지 삭제').split(',').sort().join(),'7,8,9');
   assert.equal(f('제5조를 고치고 제9조를 삭제'),'9');
-  const M=setup(c); assert.equal(c.raRuleApply(M,'제7조제2항을 삭제해줘'),null); assert.equal(M.changes.length,0);
+  const M=setup(c); // 항만 지우라는 말은 그 항만 “② 삭제”로 — 조 전체를 지우지 않는다
+  assert.equal(c.raRuleApply(M,'제7조제2항을 삭제해줘').n,1);
+  assert.equal(M.changes.map(x=>[x.type,x.no,x.body].join('|')).join(),'modify|7|① 여비를 지급한다. 다만, 출장비는 제외한다.\n② 삭제');
+  M.changes=[]; M.sel={}; assert.equal(c.raRuleApply(M,'제7조제5항을 삭제해줘').n,0); assert.match(M.valNote,/제7조제5항을 .*찾지 못해/); assert.equal(M.changes.length,0);
   c.raRuleApply(M,'제7조와 제9조를 삭제해줘'); assert.equal(M.changes.filter(x=>x.type==='delete').map(x=>x.no).join(),'7,9');
 });
 
@@ -74,4 +77,23 @@ test('용어 사전: 기다리는 동안 더 적으면 새 검색어의 결과�
   const asked=[], c=load(async(u,b)=>{ asked.push(b.q); if(b.q==='여') c.__RA().terms.q='여비'; return {success:true,q:b.q}; });
   c.__RA().tab='terms'; c.__RA().terms.q='여'; await c.raTermsLoad();
   assert.equal(asked.join(),'여,여비'); assert.equal(vm.runInContext('_raTerms.d.q',c),'여비');
+});
+test('인원·나이 단위도 현행 값으로 바꾼다(“5명”은 “5인”과 같다)',()=>{
+  const c=load(); const list=[A('3','구성','위원회는 위원장을 포함한 5인 이내의 위원으로 구성한다.'),A('9','정년','직원의 정년은 만 60세로 한다.')];
+  let M=setup(c,list); assert.equal(c.raRuleApply(M,'제3조 위원을 5명에서 7명으로 늘려줘').n,1); assert.match(M.changes.find(x=>x.no==='3').body,/7인 이내/);
+  M=setup(c,list); assert.equal(c.raRuleApply(M,'정년을 60세에서 61세로').n,1); assert.match(M.changes.find(x=>x.no==='9').body,/만 61세/);
+});
+test('호 하나만 지우면 다른 호와 항은 그대로 둔다',()=>{
+  const c=load(); const M=setup(c,[A('4','사유','① 다음과 같다.\n1. 갑\n2. 을\n가. 병\n3. 정\n② 끝')]);
+  assert.equal(c.raRuleApply(M,'제4조 제1항 제2호 삭제').n,1);
+  assert.equal(M.changes[0].body,'① 다음과 같다.\n1. 갑\n2. 삭제\n3. 정\n② 끝');
+});
+test('조 삭제와 항 삭제를 함께 적으면 조 삭제를 빠뜨리지 않는다',()=>{
+  const c=load(); const M=setup(c); c.raRuleApply(M,'제9조를 삭제하고 제7조 제2항을 삭제해줘');
+  assert.ok(M.changes.some(x=>x.no==='9'&&x.type==='delete'));
+});
+test('위원 수를 바꾸라는 말로 의사정족수를 바꾸지 않는다',()=>{
+  const c=load(); const list=[A('9','의결','인사위원회는 위원장을 포함한 5인 이상의 출석과 출석위원 과반수의 찬성으로 의결한다.')];
+  for(const q of ['인사위원회 위원을 5명에서 7명으로 늘려줘','제9조 위원을 5명에서 7명으로','제9조 위원장을 7명으로']){ const M=setup(c,list); const r=c.raRuleApply(M,q); assert.equal(r?r.n:0,0,q); assert.ok(M.changes.every(x=>/5인 이상의 출석/.test(x.body)),q); }
+  const M=setup(c,list); assert.equal(c.raRuleApply(M,'제9조 출석 위원을 5명에서 7명으로').n,1); assert.match(M.changes[0].body,/7인 이상의 출석/);
 });
