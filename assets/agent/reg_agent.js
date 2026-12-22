@@ -2097,6 +2097,12 @@ function raTitleApply(A, t){
 }
 // “제20조제3항 신설: …”·“제20조에 항을 추가: …” — 내용을 적어 준 항을 맨 뒤에 붙인다. 가운데 끼우면 뒤 항 번호와 인용이 바뀌므로 안내만 한다
 function raUnitInsApply(A, t){
+  const e=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,24}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*항(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|넣어|만들어)[^:：\n]*$/);
+  if(e&&!/^(?:새|새로운|다음|제\s*\d+)$/.test(e[3].trim())){                 // “제17조에 연차 저축 항을 추가해줘” — 내용은 쓰지 않고 자리만 만든다
+    const no0=e[1]+(e[2]?`의${e[2]}`:''), o0=raOld(no0); if(!o0||o0.deleted) return null; const what=e[3].trim(), n0=Math.max(1,...raUnits(o0.body).map(u=>u.h))+1; if(n0>20) return null;
+    const r=raUnitInsApply(A,`${raLbl(no0)}제${n0}항 신설: ○○(${what}에 관한 내용을 쓰세요)`); if(!r||!r.n) return r;
+    A.valNote=`${raLbl(no0)}에 제${n0}항(${what}) 자리를 만들었습니다. 내용은 지어내지 않고 ○○으로 비워 두었으니 개정안 칸에 쓰세요.`; A.purpose=`${raLbl(no0)}(${o0.title})에 ${what}에 관한 사항을 신설하려는 것임.`;
+    return Object.assign(r,{ins:no0,insLb:`${raLbl(no0)}제${n0}항`,title:what}); }
   const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)?\s*(?:제\s*(\d+)\s*항|(?:다음\s*)?(?:새\s*|새로운\s*)?항)\s*(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가)(?:하고|하여|해\s*줘|해\s*주세요|한다)?\s*(?:[:：,.\n]|\s-)\s*([\s\S]{6,})$/);
   if(!m) return null; const no=m[1]+(m[2]?`의${m[2]}`:''), o=raOld(no); if(!o||o.deleted) return null;
   let c=A.changes.find(x=>x.no===no); if(c&&c.type==='delete') return null; const body=c?c.body:o.body, txt=m[4].trim().replace(/^[①-⑳]\s*/,'').replace(/^[“"]([\s\S]*)[”"]$/,'$1').trim();
@@ -2164,15 +2170,27 @@ function raInsApply(A, q){
   if(q.title&&(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose))) A.purpose=`${q.title}에 관한 사항을 신설하려는 것임.`;
   return {n:1, ins:no, title:q.title, notes:[`${raLbl(no)}${q.title?`(${q.title})`:''} 신설 칸`]};
 }
+// “복무규정에 난임치료휴가를 신설해줘” — ‘조항’이라 하지 않아도 내규에 넣으라는 말. 항·호·별표를 넣는 말과 “징계사유에 …을 추가”(있는 목록에 더하기)는 새 조가 아니다
+function raNewArtSaid(t){
+  const m=String(t||'').match(/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:\s*\([^)]*\))?\s*(?:에|에다)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)(?:을|를)\s*(?:새로\s*)?(?:신설|추가|넣어)/);
+  return m&&!/(?:항|호|목|단서|별표|서식|별지|부칙|조)$|에\s|\d/.test(m[1].trim())&&!raVqReq(t)&&!raRepReq(t)?m:null; }
+// 새 조를 넣을 자리 — 이름이 비슷한 조 다음, 없으면 끝말(‘휴가’·‘근무’)이 같은 조 다음, 그것도 없으면 맨 뒤(끝의 세부사항·준용 조보다는 앞)
+function raNewArtAt(title, live){
+  const sq=s=>String(s||'').replace(/\s+/g,''), T=sq(title), ws=title.split(/\s+/).filter(w=>w.length>=3&&!/^(?:직원|임직원)/.test(w));
+  let near=live.filter(a=>sq(a.title).includes(T)||ws.some(w=>sq(a.title).includes(w))); if(near.length) return {b:near[near.length-1],near};
+  const tail=T.slice(-2); if(T.length>=4&&!/^(?:금지|의무|사용|신청|지급|관리|운영|기준|절차|방법|제한|사항|처리|보호|지원)$/.test(tail)){ near=live.filter(a=>sq(a.title).endsWith(tail)); if(near.length) return {b:near[near.length-1],near,tail}; }
+  let i=live.length-1; while(i>0&&/세부|시행세칙|위임|준용|보칙|시행규칙|별도로|운영세칙/.test(sq(live[i].title))) i--;
+  return i<live.length-1?{b:live[i],near:[],before:live[i+1]}:{b:null,near:[]};
+}
 // 위치를 적지 않은 “육아기 근로시간 단축 조항 신설” — 제목이 비슷한 조가 있으면 그 다음, 없으면 맨 뒤에 빈 칸을 만든다
 function raNewArtApply(A, t){
   if(/제?\s*\d+\s*조/.test(t)) return null;
-  const m=String(t||'').match(/(?:^|(?:규정|규칙|지침|세칙|요령|정관|기준|강령)(?:\s*\([^)]*\))?\s*(?:에|에다|의|에서)?\s+)([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*(?:조항|조문)(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|만들어|넣어)/); if(!m) return null;
+  const m=String(t||'').match(/(?:^|(?:규정|규칙|지침|세칙|요령|정관|기준|강령)(?:\s*\([^)]*\))?\s*(?:에|에다|의|에서)?\s+)([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,28}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*(?:조항|조문)(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|만들어|넣어)/)||raNewArtSaid(t); if(!m) return null;
   const title=m[1].replace(/^.*(?:규정|규칙|지침|세칙|요령|정관|기준|강령)\s*(?:에|에다|의|에서)\s+/,'').trim(), sq=s=>String(s||'').replace(/\s+/g,''), live=_raArts.articles.filter(a=>!a.deleted); if(!title||/^(?:새|새로운|신규|관련|해당)$/.test(title)||!live.length) return null;
-  const ws=title.split(/\s+/).filter(w=>w.length>=3), near=live.filter(a=>sq(a.title).includes(sq(title))||ws.some(w=>sq(a.title).includes(w))), used=new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]);
-  const b=near[near.length-1], last=Math.max(..._raArts.articles.map(a=>raKey(a.no)[0])), k=b?raKey(b.no):null; let no=b?raInsNo(k[0],k[1]||0,used):String(last+1); while(used.has(no)) no=String(+no+1);
+  const at=raNewArtAt(title,live), near=at.near, used=new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]);
+  const b=at.b, last=Math.max(..._raArts.articles.map(a=>raKey(a.no)[0])), k=b?raKey(b.no):null; let no=b?raInsNo(k[0],k[1]||0,used):String(last+1); while(used.has(no)) no=String(+no+1);
   A.changes.push({type:'insert',no,title,body:'',why:b?`${raLbl(b.no)}(${b.title}) 다음에 신설`:'맨 뒤에 신설'}); A.changes.sort((x,y)=>raCmp(x.no,y.no));
-  A.valNote=(b?`${near.slice(-3).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ')}에 비슷한 내용이 있어 그 다음에 `:'넣을 자리를 적지 않아 맨 뒤에 ')+`${raLbl(no)}(${title}) 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었습니다. 다른 자리에 넣으려면 “제○조 다음에”를 함께 적어 다시 요청하세요.`;
+  A.valNote=(at.before?`넣을 자리를 적지 않아 끝의 ${raLbl(at.before.no)}(${at.before.title}) 앞에 `:b?`${near.slice(-3).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ')}${at.tail?`에 같은 갈래(${at.tail})의 내용이`:'에 비슷한 내용이'} 있어 그 다음에 `:'넣을 자리를 적지 않아 맨 뒤에 ')+`${raLbl(no)}(${title}) 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었습니다. 다른 자리에 넣으려면 “제○조 다음에”를 함께 적어 다시 요청하세요.`;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${title}에 관한 사항을 신설하려는 것임.`;
   return {n:1, ins:no, title, notes:[`${raLbl(no)}(${title}) 신설 칸`]};
 }
@@ -3440,7 +3458,7 @@ async function raResearch(mode){
   const keys=raKeyWords([S.title,purpose].join(' '), isA?S.title:'');
   R.keys=keys;
   const sm=keys.length?await raPost('/api/regagent/similar',{query:keys.join(' '),limit:8}).catch(()=>null):null;
-  const core=isA?[]:raKeyWords(S.title), must=core.length?core:keys;   // 제정은 내규명의 핵심 낱말(“드론”)이 있어야 관련 내규로 본다
+  const c0=isA?[]:raKeyWords(S.title), c1=c0.filter(k=>!/^(?:지원|이용|활용|처리|시행|설치|구성|제도|계획|추진|실시|근무|교육|사업|시설|정보|출근|동반|사내|평가|포상|신청|사용|지급|부서|임직원)$/.test(k)), core=c1.length?c1:c0, must=core.length?core:keys;   // 제정은 내규명의 핵심 낱말(“드론”)이 있어야 관련 내규로 본다
   const hit=t=>must.some(k=>String(t||'').includes(k));                 // “운영지침”처럼 흔한 말로만 걸린 내규는 뺀다 — 핵심 낱말이 실제로 있는 것만
   if(sm&&sm.success) R.own=raArr(sm.regs).filter(g=>(!isA||g.slug!==S.slug)&&(hit(g.title)||raArr(g.articles).some(a=>hit(a.title)||hit(a.body))))
     .slice(0,4).map(g=>({reg:g.title,slug:g.slug,arts:raArr(g.articles).filter(a=>hit(a.title)||hit(a.body)).concat(raArr(g.articles)).filter((a,i,ar)=>ar.findIndex(x=>x.no===a.no)===i).slice(0,2).map(a=>({no:a.no,title:a.title}))}));
@@ -3450,7 +3468,7 @@ async function raResearch(mode){
     R.own=R.own.slice(0,5); }
   const texts=[];                                                  // 법령은 대상 내규(개정) 또는 관련 내규(제정)가 인용한 것
   if(isA&&_raArts) _raArts.articles.forEach(a=>texts.push(a.body||''));
-  else for(const g of R.own.slice(0,3)){ const d=await raGet('/api/regagent/articles?slug='+encodeURIComponent(g.slug)).catch(()=>null); if(d&&d.success) d.articles.forEach(a=>texts.push(a.body||'')); }
+  else for(const g of R.own.slice(0,3)){ const d=await raGet('/api/regagent/articles?slug='+encodeURIComponent(g.slug)).catch(()=>null); if(d&&d.success) d.articles.filter(a=>hit(g.reg)||hit(a.title)||hit(a.body)).forEach(a=>texts.push(a.body||'')); }   // 이름에 주제가 없는 내규는 그 주제를 다룬 조문이 인용한 법령만
   const cnt={}, shown={};                                          // 띄어쓰기만 다른 같은 법령(「개인정보보호법」·「개인정보 보호법」)은 하나로 — 띄어 쓴 이름을 보인다
   texts.join('\n').replace(/「([^」「]{2,40}?(?:법률|법|시행령|시행규칙))」/g,(x,n)=>{ n=n.replace(/\s+/g,' ').trim(); const k=n.replace(/\s/g,''); cnt[k]=(cnt[k]||0)+1; if(!shown[k]||n.split(' ').length>shown[k].split(' ').length) shown[k]=n; return x; });
   R.laws=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,n])=>({name:shown[k],n}));
@@ -3950,7 +3968,7 @@ function raAgProc(category){
   if(prev.level!==level){ RA.proc.ans={level}; RA.proc.chk={}; }
   const a=RA.proc.ans;
   const st=raProcSteps();
-  if(!st.length||!raHasProc()) return `${_e(RA_ORG.reg_word)} 단계 <b>${a.level==='reg'?'규정':a.level==='ye'?'예규':'규칙·시행세칙'}</b>로 보았습니다. 이 기관의 제·개정 절차(의결 기구·의견수렴 기간)는 등록돼 있지 않아 절차 단계는 만들지 않았습니다 — 기관 규정에서 확인하세요.`;
+  if(!st.length||!raHasProc()) return `${_e(RA_ORG.reg_word)} 단계 <b>${a.level==='reg'?'규정':a.level==='ye'?'예규':'규칙·시행세칙'}</b>${a.level==='reg'?'으로':'로'} 보았습니다. 이 기관의 제·개정 절차(의결 기구·의견수렴 기간)는 등록돼 있지 않아 절차 단계는 만들지 않았습니다 — 기관 규정에서 확인하세요.`;
   return `${_e(RA_ORG.reg_word)} 단계 <b>${a.level==='reg'?'규정(이사회 의결)':a.level==='ye'?'예규':'규칙·시행세칙(내규심의)'}</b>로 보고 ${st.length}단계 절차를 구성: `+st.map(s=>_e(s.t)).join(' → ');
 }
 async function raAgentRun(){
@@ -4073,7 +4091,7 @@ async function raAgAmend(P, step, fin, stop){
     if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':vr.del?'항·호 삭제':vr.xdel?'별표 삭제':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
   if(vr&&vr.ins){                                                   // 신설 칸은 내용을 사람이 써야 점검·문서가 의미 있다
     A.changes=A.changes.filter(c=>c.type!=='modify'||raChanged(c)); A.step=1; _raSave();
-    RA.agent.done={title:`${raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',
+    RA.agent.done={title:`${vr.insLb||raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」에 넣었습니다. 대상이 맞는지 먼저 확인하세요. `:'')+'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',
       acts:[['내용 쓰러 가기',"RA.amend.step=1;raTab('amend')",1]]}; return; }
   if(!raEffChanges().length&&!raEffAppx().length){                // 아직 고친 곳이 없으면 점검·문서는 의미가 없다
     s=step('조문 고치기');
@@ -4129,7 +4147,7 @@ async function raAgEnact(P, step, fin, stop){
   Object.assign(E,{step:2,title:P.title||'',purpose:P.purpose||'',background:P.background||'',contents:P.contents||'',effective:'',alioPre:null,dels:[],sim:null,refs:{},draft:null,lint:null,review:null,nota:null,ab:null,picks:null});
   E.category=raCatOf(E.title)||E.category||'규칙';
   let s=step('유사 규정 조사');
-  const sm=await raPost('/api/regagent/similar',{query:[E.title,E.purpose,E.contents].join(' ').slice(0,600),limit:6});
+  const sm=await raPost('/api/regagent/similar',{topic:true,title:E.title,query:[E.title,E.purpose,E.contents].join(' ').slice(0,600),limit:6});
   if(sm.success&&sm.regs.length){ E.sim={regs:sm.regs,semantic:sm.semantic,tokens:sm.tokens};
     sm.regs.slice(0,2).forEach(g=>g.articles.slice(0,2).forEach(a=>{ E.refs[g.slug+'|'+a.no]={reg:g.title,no:a.no,title:a.title,body:a.body}; }));
     fin(s,'참고 조문: '+Object.values(E.refs).map(r=>`「${_e(r.reg)}」 ${raLbl(r.no)}(${_e(r.title)})`).join(', ')); }
@@ -6140,7 +6158,7 @@ async function raEnactFast(){
   await raEnactAlioPre();
   if(RA.enact!==E) return;
   if(!Object.values(E.refs||{}).some(r=>r&&r.src!=='alio')){                 // 우리 기관의 비슷한 조문도 두어 개 담는다
-    const sm=await raPost('/api/regagent/similar',{query:[E.title,E.purpose,E.contents].join(' ').slice(0,600),limit:4});
+    const sm=await raPost('/api/regagent/similar',{topic:true,title:E.title,query:[E.title,E.purpose,E.contents].join(' ').slice(0,600),limit:4});
     if(sm.success) raArr(sm.regs).slice(0,2).forEach(g=>raArr(g.articles).slice(0,1).forEach(a=>{ E.refs[g.slug+'|'+a.no]={reg:g.title,no:a.no,title:a.title,body:a.body,auto:true}; }));
   }
   _raAuto['enDraft|'+raBasis('enact')]=1;                                  // 고리가 한 번 더 부르지 않게
