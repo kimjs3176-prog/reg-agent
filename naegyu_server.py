@@ -189,6 +189,27 @@ def _law_versions(laws, name: str) -> tuple:
     return same, cur
 
 
+def _law_all_versions(law_name: str) -> tuple:
+    """법령의 모든 판(연혁·현행·시행예정)을 시행 순서로 → (판 목록, 현행 판의 위치).
+    target=law 목록은 현행만 주므로 시행일 법령 목록(eflaw)에서 찾고, 거기 없을 때만 law 로 되돌아간다."""
+    lid = (_lookup_law(law_name) or {}).get("id") or ""
+    for params in ({"target": "eflaw", "query": law_name, "display": "100", "sort": "efdes", **({"LID": lid} if lid else {})},
+                   {"target": "law", "query": law_name, "display": "20"}):
+        laws = (_law_get_json(params).get("LawSearch") or {}).get("law") or []
+        if isinstance(laws, dict):
+            laws = [laws]
+        by_mst: dict = {}                     # 조문마다 시행일이 다른 판은 같은 일련번호로 여러 줄 온다 → 한 판으로(현행 줄 우선, 다음은 먼저 시행된 줄)
+        rank = lambda l: (str(l.get("현행연혁코드") or "").strip() != "현행", str(l.get("시행일자") or ""))
+        for i, l in enumerate(laws):
+            k = l.get("법령일련번호") or f"#{i}"
+            if k not in by_mst or rank(l) < rank(by_mst[k]):
+                by_mst[k] = l
+        same, cur = _law_versions(list(by_mst.values()), law_name)
+        if same:
+            return same, cur
+    return [], -1
+
+
 def _bad_body():
     return jsonify({"error": "요청 형식이 올바르지 않습니다(JSON 객체가 필요합니다)."}), 400
 
@@ -289,27 +310,18 @@ def _read_timed_out(e) -> bool:
 
 
 def _law_get_json(params: dict, timeout=None) -> dict:
-    timeout = timeout or _T_JSON
-    last_err = None
-    for attempt in range(2):                  # 세션 재시도(2회)와 합쳐 최대 6회 시도
-        try:
-            r = _LAW_SESSION.get(
-                f"{BASE}/lawSearch.do",
-                params={**params, "OC": OC, "type": "JSON"},
-                timeout=timeout, verify=_LAW_CA,
-            )
-            r.raise_for_status()
-            return json.loads(_decode(r.content))
-        except (req_lib.exceptions.ConnectionError,
-                req_lib.exceptions.ChunkedEncodingError) as e:
-            if _read_timed_out(e):            # 이미 제한 시간만큼 기다렸다 — 또 기다리면 함수 제한(60초)을 넘는다
-                raise
-            last_err = e
-            # 공유 세션을 close() 하면 동시 실행 중인 다른 워커 스레드의 연결이
-            # 끊긴다. 재시도는 풀에서 새 연결을 자동으로 받으므로 sleep만 한다.
-            time.sleep(0.6 * (attempt + 1))
-            continue
-    raise last_err
+    """법제처 목록 조회(lawSearch.do) → {"LawSearch": {"totalCnt": …, "law": [{…}]}} 모양의 dict.
+    JSON 응답은 오류 없이 빈 목록을 주는 때가 있어(같은 검색이 XML 로는 나온다) XML 로 받아 같은 모양으로 바꾼다."""
+    root = _law_get_xml("lawSearch.do", params, timeout=timeout)
+    if not root.tag.endswith("Search"):       # 키 오류·점검 안내 등 — '결과 없음'으로 굳히지 않는다
+        raise ValueError("법제처 목록 응답이 아닙니다")
+    out: dict = {}
+    for el in root:
+        if len(el):
+            out.setdefault(el.tag, []).append({c.tag: (c.text or "").strip() for c in el})
+        else:
+            out[el.tag] = (el.text or "").strip()
+    return {root.tag: out}
 
 def _law_get_xml(endpoint: str, params: dict, timeout=None) -> ET.Element:
     timeout = timeout or _T_XML
@@ -2465,12 +2477,9 @@ def get_law_amendments():
 
         # ── Step 3: 태그 없으면 이전 버전 XML과 비교 ─────────────────────────
         # 법제처 JSON 검색으로 동일 법령 이전 버전 목록 취득
-        hist_data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
-        hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
-        if isinstance(hist_laws, dict): hist_laws = [hist_laws]
 
         # 현재 법령과 이름이 같은 것만 → 현행 바로 앞 판(시행예정 판을 현행으로, 현행을 이전 판으로 보지 않게)
-        same_laws, cur_i = _law_versions(hist_laws, law_name_real or law_name)
+        same_laws, cur_i = _law_all_versions(law_name_real or law_name)
 
         prev_root = None
         if cur_i >= 1:
@@ -2539,25 +2548,15 @@ def get_law_history():
     if not law_name:
         return jsonify({"error": "name 필요"}), 400
     try:
-        # 법령 검색으로 이력 정보 수집
-        data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
-        laws = data.get("LawSearch", {}).get("law", []) or []
-        if isinstance(laws, dict): laws = [laws]
-
-        # 같은 법령명의 이력 추출
+        same, cur_i = _law_all_versions(law_name)
         history = []
-        for law in laws:
-            name_k = law.get("법령명한글", "")
-            # 이름이 유사한 것만 (정확히 같거나 포함)
-            if law_name in name_k or name_k in law_name:
-                pdate = law.get("공포일자", "")
-                pno   = law.get("공포번호", "")
-                typ   = law.get("법령구분명", "")
-                if pdate:
-                    date_str = re.sub(r"(\d{4})(\d{2})(\d{2})", r"\1.\2.\3", pdate)
-                    desc = f"{typ} 공포" + (f" (법률 제{pno}호)" if pno else "")
-                    history.append({"date": date_str, "desc": desc})
-
+        for i, law in enumerate(same):
+            if not law.get("공포일자"):
+                continue
+            typ, pno = law.get("법령구분명", ""), law.get("공포번호", "")
+            desc = " ".join(x for x in (typ, f"제{pno}호" if pno else "", law.get("제개정구분명", ""),
+                                        "(시행예정)" if i > cur_i else "") if x)
+            history.append({"date": _fmt_law_date(law["공포일자"]), "desc": desc})
         history.sort(key=lambda x: x["date"], reverse=True)
         return jsonify({"success": True, "law_name": law_name, "history": history})
     except Exception as e:
@@ -2572,10 +2571,7 @@ def get_prev_article():
     if not law_name:
         return jsonify({"error": "name 필요"}), 400
     try:
-        hist_data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
-        hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
-        if isinstance(hist_laws, dict): hist_laws = [hist_laws]
-        same, cur_i = _law_versions(hist_laws, law_name)
+        same, cur_i = _law_all_versions(law_name)
         if cur_i < 1:
             return jsonify({"content": "(이전 버전 없음)"})
         prev = same[cur_i - 1]
@@ -2624,6 +2620,7 @@ def _art_is(a: dict, no: str, branch: str = "") -> bool:
     return ab in ("", "0") if not branch else ab == branch
 
 
+_ART_HIST_MAX = 20             # 견줄 판 수(최근 것부터)
 _ART_HIST_BUDGET = 20          # 조문 연혁: 옛 판 본문을 한꺼번에 받되 전체 이 초 안에서 끊는다(서버리스 시간 상한)
 
 
@@ -2637,10 +2634,9 @@ def get_art_history():
     if not law_name:
         return jsonify({"error": "name 필요"}), 400
     try:
-        hist_data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
-        hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
-        if isinstance(hist_laws, dict): hist_laws = [hist_laws]
-        same, cur_i = _law_versions(hist_laws, law_name)
+        same, cur_i = _law_all_versions(law_name)
+        cut = max(0, len(same) - _ART_HIST_MAX)          # 판이 많은 법령은 최근 판만 견준다
+        same, cur_i = same[cut:], cur_i - cut
 
         def _load(lsi):
             for param in ("MST",):                # 법령일련번호는 MST 다 — ID 에 넣으면 다른 법령이 올 수 있다
@@ -2687,7 +2683,8 @@ def get_art_history():
                 date_fmt = re.sub(r"(\d{4})(\d{2})(\d{2})", r"\1.\2.\3", date_raw)
 
                 if prev_content is None:
-                    entry_type = "신설"
+                    # 앞 판들을 다 보지 못했으면 이 글이 처음 생긴 때라고 말할 수 없다
+                    entry_type = "이전" if cut or any(not versions.get(j) for j in range(i)) else "신설"
                 elif content.strip() != prev_content.strip():
                     entry_type = "개정"
                 else:
@@ -2713,7 +2710,7 @@ def get_art_history():
             now[-1]["type"] = "현행"
         history.reverse()
         return jsonify({"success": True, "law_name": law_name,
-                        "art_no": art_no, "branch": branch, "history": history, "truncated": truncated})
+                        "art_no": art_no, "branch": branch, "history": history, "truncated": truncated, "older_cut": cut})
     except Exception as e:
         _log_exc()
         return jsonify({"error": _safe_err(e)}), _err_status(e)

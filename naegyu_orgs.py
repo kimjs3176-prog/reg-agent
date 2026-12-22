@@ -1689,7 +1689,7 @@ def _agent_empty() -> dict:
 
 
 _HEADS = ("이사장", "사장", "원장", "총장", "회장", "청장")
-_RULES_T = re.compile(r"^(?:내규|사규|제규정|규정|규칙)\s*(?:의\s*)?(?:관리|제정|운영)")
+_RULES_T = re.compile(r"^(?:내규|사규|원규|제규정|규정|규칙)\s*(?:의\s*)?(?:관리|제정|운영)")
 
 
 def infer_org(d: str, name: str) -> dict:

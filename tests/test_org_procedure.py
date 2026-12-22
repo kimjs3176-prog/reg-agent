@@ -193,3 +193,15 @@ def test_scanned_rules_regulation_is_reported(ng, fake_alio, monkeypatch):
     txt = r["result"]["content"][0]["text"]
     assert "원문 조문을 읽지 못했습니다" in txt and "「내규관리세칙」 https://www.alio.go.kr/x" in txt
     assert "직제규정" not in txt
+
+
+def test_wongyu_rules_regulation_is_recognised(tmp_path):
+    """규정을 '원규'라고 부르는 기관(원규관리규정)도 내규 관리 규정을 찾는다."""
+    import naegyu_orgs as O
+    assert O._RULES_T.search("원규관리규정") and not O._RULES_T.search("직원규칙")
+    src = (ROOT / "naegyu_mcp.py").read_text(encoding="utf-8")
+    import re
+    rx = re.compile(re.search(r'rx = re\.compile\(r"(\^\(\?:원규[^"]+)"\)', src).group(1))
+    assert rx.match("원규관리규정") and rx.match("제규정관리규정")
+    m = rx.match("연구원규제심의위원회운영규정")
+    assert not m
