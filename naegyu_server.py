@@ -2943,6 +2943,17 @@ def _match_forms(keyword: str, kinds=("별지", "별표"), all_in_name: bool = F
     return [h[2] for h in hits]
 
 
+def _match_forms_near(keyword: str, kinds=("별지",)) -> tuple:
+    """이름으로 못 찾았을 때 — 같은 서식의 다른 이름으로('해외출장 서류' → '국외출장'). (찾은 말, 서식 목록)."""
+    import reg_talk
+    names = [_norm_key(it["title"]) for it in _reg_forms_index() if it["kind"] in kinds]
+    for w in reg_talk.form_names(keyword, lambda t: any(_norm_key(t) in n for n in names)):
+        got = _match_forms(w, kinds=kinds)
+        if got:
+            return w, got
+    return "", []
+
+
 def _form_name_hits(query: str, limit: int = 6) -> list:
     """검색창에 서식 이름을 넣었을 때('휴직신청서', '연차저축 신청서', '출장 서식') 맞는 별지 서식 후보."""
     q = re.sub(r"\s+", " ", str(query or "")).strip()
@@ -2953,6 +2964,7 @@ def _form_name_hits(query: str, limit: int = 6) -> list:
         m = re.match(r"^([가-힣A-Za-z0-9]{2,})(신청서|신고서|확인서|동의서|보고서|서약서|계획서|요청서|통보서|통지서|명세서|의뢰서)$", _norm_key(q))
         got = [it for it in _reg_forms_index() if it["kind"] == "별지" and m.group(1) in _norm_key(it["title"])
                and m.group(2) in _norm_key(it["title"])] if m else []
+    got = got or _match_forms_near(q)[1]
     return [{k: it[k] for k in ("reg", "kind", "no", "ref", "label", "title", "basis", "category")} for it in got[:limit]]
 
 
@@ -2962,7 +2974,10 @@ def internal_forms():
     try:
         q = (request.args.get("q") or "").strip()[:100]
         forms = _match_forms(q) if q else _reg_forms_index()
-        return jsonify({"success": True, "count": len(forms), "forms": forms})
+        said = ""
+        if q and not forms:                        # 이름이 없으면 같은 서식의 다른 이름으로
+            said, forms = _match_forms_near(q, ("별지", "별표"))
+        return jsonify({"success": True, "count": len(forms), "forms": forms, **({"said": said} if said else {})})
     except Exception as e:
         return jsonify({"success": False, "error": f"서식 목록 조회 실패: {_safe_err(e)}"})
 

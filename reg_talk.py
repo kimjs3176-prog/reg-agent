@@ -44,3 +44,24 @@ def to_terms(q: str, has):
                 q = rx.sub(f" {w} ", q, count=1)
                 said.append([w] + [t for t in have if t != w])
     return re.sub(r"\s+", " ", q).strip() if said else q, said
+
+
+# 서식 이름 — 같은 서식을 기관마다 달리 부른다
+_FORM_SAME = [("해외출장", "국외출장", "공무국외", "국외여행"), ("사직서", "사직원", "퇴직원", "퇴직신청"),
+              ("휴가신청", "휴가원", "휴가계"), ("육아휴직", "휴직신청", "휴직원", "휴직계", "휴직"),
+              ("이의신청", "재심청구", "재심신청", "재심의"), ("겸직", "겸업", "영리업무")]
+_FORM_FILL = re.compile(r"(?<![가-힣])(?:갈|할|쓸|낼|받을|하는|내는|쓰는|제출하는|제출할|필요한|때|관련|서류|양식|서식)(?![가-힣])")
+
+
+def form_names(q: str, has) -> list:
+    """서식 이름으로 못 찾은 말 → 그 기관 서식 이름에 있는 비슷한 말들. has(말) — 이름에 그 말이 든 서식이 있는지."""
+    q2, said = to_terms(q, has)
+    out = [t for ts in said for t in ts]
+    q2 = re.sub(r"\s+", " ", _FORM_FILL.sub(" ", q2)).strip()
+    sq = q2.replace(" ", "")
+    for g in _FORM_SAME:
+        if any(w in sq for w in g):
+            out += [w for w in g if w not in sq and has(w)]
+    if q2 != str(q or "").strip() and len(q2) >= 2:
+        out.append(q2)
+    return list(dict.fromkeys(out))

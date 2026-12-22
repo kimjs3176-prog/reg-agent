@@ -670,9 +670,14 @@ def register(app, A):
             raise ToolError("찾을 서식 이름을 입력하세요(예: 휴가 신청서).")
         kinds = ("별지", "별표") if kind not in ("별지", "별표") else (kind,)
         hits = A._match_forms(kw, kinds=kinds)          # 웹 서식 라이브러리와 같은 셈법
+        said = ""
+        if not hits:
+            said, hits = A._match_forms_near(kw, kinds)
         if not hits:
             raise ToolError(f"'{_short(kw)}' 이름의 서식·별표를 찾지 못했습니다." + _form_near(kw, kinds))
         lines = [f"'{_short(kw)}' 서식·별표 {min(len(hits), 20)}개" + (f"(전체 {len(hits)}개 중)" if len(hits) > 20 else "")]
+        if said:
+            lines.insert(0, f"※ '{_short(kw)}' 이름의 서식은 없어 '{said}'(으)로 찾았습니다.")
         for it in hits[:20]:
             tool = "get_form" if it["kind"] == "별지" else "get_annex"
             lines.append(f"- 「{it['reg']}」 {it['label']}" + (f" {it['title']}" if it["title"] else "")
