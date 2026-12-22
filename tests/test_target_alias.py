@@ -61,3 +61,20 @@ def test_value_home_prefers_article_with_that_value():
     # 1위 조문에 같은 단위의 값이 있으면 그대로 둔다
     top[0]["body"] = "위원회는 회의록을 작성하여 5년간 둔다."
     assert RA._value_home("회의록은 10년간 보존하도록", "년", list(top), regs) is None
+
+
+def test_list_add_goes_to_the_article_that_lists_reasons():
+    body = "다음 각 호의 어느 하나에 해당하는 직원의 직위를 해제할 수 있다.\n1. 능력이 부족한 자\n2. 기소된 자"
+    regs = _regs(("보수규정", [("16의2", "직위해제기간 중의 보수", "1. 가\n2. 나")]), ("인사규정", [("32", "직위해제", body)]),
+                 ("옴부즈만 운영지침", [("8", "결격사유", "다음 각 호에 해당하는 사람은 옴부즈만이 될 수 없다.\n1. 의원\n2. 정당인")]))
+    r = RA._list_home("직위해제 사유에 성비위를 추가해줘", regs)
+    assert r[0]["title"] == "인사규정" and r[1]["no"] == "32"
+    assert RA._list_home("채용 결격사유에 스토킹범죄를 추가해줘", regs) is None
+    assert RA._edit_core("휴직 사유에 난임치료를 추가해줘") == "휴직 사유에"
+
+
+def test_given_text_is_not_read_as_instruction():
+    """고칠 글을 적어 준 지시 — 대상과 모드는 앞부분만으로 정한다."""
+    assert RA._given_head("인사규정 제5조를 다음과 같이 바꿔줘: 직원은 근로기준법이 개정되면 어떻게 하는지 정한다.") == "인사규정 제5조를 다음과 같이 바꿔줘"
+    assert RA._given_head("드론 운영지침을 만들어줘: 목적은 안전이다.") == "드론 운영지침을 만들어줘: 목적은 안전이다."
+    assert RA._given_head("여비규정 제15조의 일비를 3만원으로") == "여비규정 제15조의 일비를 3만원으로"
