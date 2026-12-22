@@ -2440,6 +2440,8 @@ const RA_DOCS={
   amend:[['report','검토 보고서'],['request','심의 요청 공문'],['agenda','심의안건서'],['law','개정문'],['reason','개정 이유서'],['cmp','신구조문대비표'],['notice','대국민 사전예고문'],['staff','직원 의견수렴 공고'],['opinion','의견수렴 결과'],['regul','자체 규제심사서'],['corrupt','부패영향평가 기초자료'],['review','사전검토 의견서']],
 };
 const RA_DOC_IC={report:'search',request:'info',law:'doc',reason:'tip',cmp:'amend',notice:'info',staff:'proc',review:'check',amend:'doc',addenda:'bulk',agenda:'doc',opinion:'proc',regul:'check',corrupt:'alert'};
+// 문서에 적는 규정 이름 — 기관이 목록용으로 붙인 분류번호(“여비규정(4200)”·“709. 장외발매소…규정”)는 규정 이름이 아니다
+function raPlainTitle(t){ return String(t||'').replace(/^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])/,'').replace(/\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$/,'').trim(); }
 function raDocCtx(mode){
   if(mode==='enact'){
     const E=RA.enact, D=E.draft||{}; const p=raParse(D.text||'');
@@ -2448,7 +2450,7 @@ function raDocCtx(mode){
     return {mode, title, kind, word:'제정', dept:raSub_(mode).dept||E.dept||'○○팀', purpose:D.purpose||'', main:String(D.main||'').split('\n').map(s=>s.trim()).filter(Boolean),
       addenda:(D.addenda||'').trim()||pAdd||`이 ${kind}${raJosa(kind)} ${raLawDate(E.effective)||raEffDefault(kind)}부터 시행한다.`, appendix:p.appendix, arts:p.articles, dels:E.dels||[]};
   }
-  const A=RA.amend; const title=A.title||'○○규정'; const kind=raKind(title);
+  const A=RA.amend; const title=raPlainTitle(A.title)||'○○규정'; const kind=raKind(title);
   return {mode, title, kind, word:'개정', dept:raSub_(mode).dept||'○○팀', purpose:A.purpose||'', main:(A.main||[]).map(s=>String(s).trim()).filter(Boolean),
     addenda:(A.addenda||'').trim()||`이 ${kind}${raJosa(kind)} ${raLawDate(A.effective)||raEffDefault(kind)}부터 시행한다.`, changes:raEffAll(), moves:raMoves(), dels:[], fine:A.lawStyle!=='art', full:!!A.fullRev&&!!_raArts,
     // 별표·서식: 일부개정은 고친·신설한 것만 부칙 뒤에 “별지”로, 전부개정은 전체를 붙인다
@@ -2568,6 +2570,8 @@ function raSubst(o, n){
     if(mo&&mn){ const eO=l2+mo[0].length, eN=l2+mn[0].length;
       if(rO-eO>=3&&/[^\d,.\s]/.test(mo[0])&&/[가-힣]/.test(o[eO]||'')&&eO>=o.length-s&&eN>=n.length-s&&o.slice(eO)===n.slice(eN)&&o.indexOf(mo[0])===l2){ l=l2; rO=eO; rN=eN; } }
   }
+  // “별표 4”의 번호만 바뀌면 “별표”까지(“4에”를 “5에”로 → “별표 4”를 “별표 5”로)
+  const bp=/^\d/.test(o[l]||'')&&o.slice(0,l).match(/별[표지]\s+(?:제\s*)?$/); if(bp) l-=bp[0].length;
   // 공통 조사는 따옴표 밖으로 뺀다: “3만원”을 → “5만원”으로
   const JS=/(으로|에서|에게|까지|부터|이나|이며|이고|과|와|을|를|이|가|은|는|에|로|도|만)$/;   // ‘의’는 빼지 않는다(“2분의 1”)
   // 받침에 따라 모양이 바뀌는 조사(이↔가·을↔를)는 모양이 같을 때만 따옴표 밖으로 뺀다 — 다르면 “입주기업이”를 “신규위원회가”로 처럼 조사까지 쓴다
@@ -2575,7 +2579,7 @@ function raSubst(o, n){
   // 남는 말이 용언 어간(“지급하”·“있”)이거나 한 글자(“공가”의 “공”)면 조사가 아니라 낱말의 일부다
   const stem=jo?o.slice(l,rO-jo.length).split(/\s/).pop():'', stemN=jn?n.slice(l,rN-jn.length).split(/\s/).pop():'';
   const verbish=t=>/(하|되|있|없|않|같|이|한|된|할|될|싶|지)$/.test(t);
-  if(jo&&jn&&jo===jn && rO-jo.length>l && rO-jo.length>=p && rN-jn.length>=p && stem.length>=2 && stemN.length>=2 && !verbish(stem) && !verbish(stemN)){ rO-=jo.length; rN-=jn.length; }
+  if(jo&&jn&&jo===jn && rO-jo.length>l && rO-jo.length>=p && rN-jn.length>=p && (bp||(stem.length>=2 && stemN.length>=2)) && !verbish(stem) && !verbish(stemN)){ rO-=jo.length; rN-=jn.length; }
   const cnt=t=>t?o.split(t).length-1:0;
   // 다른 낱말 속(“부원장”의 “원장”)에만 또 나오고 첫 자리가 바꿀 자리면 한 번 나오는 것으로 본다(역적용은 첫 자리를 바꾼다)
   const one=t=>{ if(cnt(t)===1) return true; if(o.indexOf(t)!==l||/^[가-힣]/.test(t)===false) return false; let k=-1, w=0; while((k=o.indexOf(t,k+1))>=0) if(!/[가-힣]/.test(o[k-1]||'')) w++; return w===1; };

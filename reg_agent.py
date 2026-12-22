@@ -388,11 +388,11 @@ _DINGBAT_HANG = {0x2780 + i: 0x2460 + i for i in range(10)}     # ➀➁…➉ �
 # 정규식은 미리 한 번만 만든다(건강검진은 내규 전체의 줄·조문마다 부르므로 re.sub(문자열) 의 캐시 조회도 쌓인다).
 # 줄 단위 판(_TIDY_*)과 글 전체를 한 번에 다루는 판(_TIDY_*_T: 줄바꿈을 넘지 않는 공백만)은 줄마다 결과가 같다.
 _TIDY_OPEN = re.compile(r"([「『“‘(\[［〔])\s+")
-_TIDY_CLOSE = re.compile(r"\s+([」』”’)\]］〕])")
+_TIDY_CLOSE = re.compile(r"\s+([」』”)\]］〕]|’(?!\s?\d))")          # “<개정 ’15. 2. 13.>”의 ’는 닫는 따옴표가 아니라 줄인 연도
 _TIDY_DOT = re.compile(r"\s*·\s*")
 _TIDY_OPEN_T = re.compile(r"([「『“‘(\[［〔])[^\S\n]+")
 # 빈칸 묶음의 첫 자리에서만 맞춰 본다(?<!…) — 긴 빈칸 줄에서 자리마다 다시 훑어 오래 걸리지 않게
-_TIDY_CLOSE_T = re.compile(r"(?<![^\S\n])[^\S\n]+([」』”’)\]］〕])")
+_TIDY_CLOSE_T = re.compile(r"(?<![^\S\n])[^\S\n]+([」』”)\]］〕]|’(?![^\S\n]?\d))")
 _TIDY_DOT_T = re.compile(r"(?<![^\S\n])[^\S\n]*·[^\S\n]*")
 _TIDY_SP = re.compile(r"[^\S\n]+")          # 빈칸 묶음(전각 빈칸 U+3000·NBSP 포함)을 한 칸으로 — 남겨 두면 뒤 정규식들이 긴 빈칸에서 느려진다
 

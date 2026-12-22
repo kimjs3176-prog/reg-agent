@@ -87,6 +87,71 @@
     return out;
   }
 
+  // get_annex 가 준 Markdown 표를 고쳐 보낸 별표 본문 → 현행과 같은 꼴(“칸 | 칸” 또는 칸마다 한 줄). 그대로 두면 개정문 별지에 “<br>”·“|---|”가
+  // 실리고 대비표가 표 전체를 바뀐 것으로 본다. 바뀌지 않은 줄은 현행 글을 그대로 쓰고, 고친 행은 고친 칸만 바꾼다.
+  function mdBody(md, ox, warn) {
+    let src = String(md || '').replace(/\r/g, '');
+    const cut = src.search(/\n…\(길어서 앞부분만/);                      // 길어서 앞부분만 준 별표 — 받지 못한 뒷부분은 현행 그대로 둔다
+    if (cut >= 0) src = src.slice(0, cut).replace(/\n[^\n]*$/, '');
+    const isRow = l => /^\s*\|.*\|\s*$/.test(l), isSep = l => /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(l);
+    if (!src.split('\n').some(isSep)) return src;
+    const key = s => String(s || '').replace(/<br\s*\/?>/gi, '').replace(/｜/g, '|').replace(/[․ㆍ･‧∙]/g, '·').replace(/[｢⸢⌜]/g, '「').replace(/[｣⸥⌟]/g, '」').replace(/[\s\u3000]+/g, '');
+    const cellsOf = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim().replace(/｜/g, '|'));
+    const M = [];
+    src.split('\n').forEach(l => {
+      if (!l.trim() || isSep(l) || /^\s*※ (?:개정 표기:|표는 원본의 칸)/.test(l)) return;
+      if (isRow(l)) { const c = cellsOf(l); M.push({ c, k: key(c.join('')) }); } else M.push({ k: key(l), t: l.trim().replace(/[․ㆍ･‧]/g, '·') });
+    });
+    const T = ox && raXTable({ id: ox.id, body: ox.body, layout: ox.layout });
+    const inRow = !T || raArr(ox.layout).some(s => s.row);
+    const line = c => { const v = c.map(x => x.replace(/\s*<br\s*\/?>\s*/gi, inRow ? ' ' : '\n').replace(/[․ㆍ･‧]/g, '·')); return inRow ? v.join(' | ') : v.filter(Boolean).join('\n'); };
+    if (!T) return M.map(m => m.c ? line(m.c.filter(Boolean)) : m.t).join('\n');
+    const C = [], raw = String(ox.body || '').split('\n').filter(l => l.trim()); let at = 0;
+    T.forEach(s => {
+      if (s.lines) return s.lines.forEach(t => { C.push({ k: key(t), out: t }); at++; });
+      const n = s.table.length, G = s.table.map(() => []), I = s.table.map(() => []);
+      s.table.forEach((r, i) => { let c = 0; r.forEach((x, j) => { while (G[i][c] !== undefined) c++;
+        for (let a = 0; a < x.rs && i + a < n; a++) for (let b = 0; b < x.cs; b++) { G[i + a][c + b] = b ? '' : x.t; I[i + a][c + b] = a || b ? -1 : j; } c += x.cs; }); });
+      const w = Math.max(...G.map(r => r.length)), keep = [...Array(w).keys()].filter(c => G.some(r => String(r[c] || '').trim()));      // 빈 열은 Markdown 에서 빠진다
+      s.table.forEach((r, i) => C.push({ k: key(keep.map(c => G[i][c] || '').join('')), out: inRow ? raw[at++] : r.map(x => x.t).filter(Boolean).join('\n'),
+        r, g: keep.map(c => G[i][c] || ''), ix: keep.map(c => I[i][c] === undefined ? -1 : I[i][c]) }));
+    });
+    // 앞뒤로 같은 줄은 그대로 두고, 남은 가운데만 최장 공통 줄로 맞춘다 — 그 사이 구간끼리만 짝을 짓는다
+    const head = [], tail = [], pull = (from, to, add) => { while (C.length && (!C[from()].k || (M.length && C[from()].k === M[to()].k))) { if (C[from()].k) M.splice(to(), 1); add(C.splice(from(), 1)[0].out); } };
+    C.reverse(); M.reverse(); pull(() => C.length - 1, () => M.length - 1, t => head.push(t));
+    C.reverse(); M.reverse(); pull(() => C.length - 1, () => M.length - 1, t => tail.unshift(t));
+    const a = C.length, b = M.length, L = Array.from({ length: a + 1 }, () => new Int32Array(b + 1));
+    for (let i = a - 1; i >= 0; i--) for (let j = b - 1; j >= 0; j--) L[i][j] = C[i].k === M[j].k ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = [];
+    const up = new Set();
+    const fix = (o, m) => {                                          // 고친 행: 칸 자리가 같으면 바뀐 칸만
+      const r = o.r.map(x => x.t); m.c.forEach((v, j) => { if (key(v) === key(o.g[j])) return;
+        if (o.ix[j] >= 0) { r[o.ix[j]] = line([v]); up.add(j + '|' + key(v)); }
+        else if (key(v) && !up.has(j + '|' + key(v)) && warn) warn.push(`${ox.id}: “${v.replace(/<br\s*\/?>/gi, ' ').slice(0, 40)}”은 위 행과 합친 칸이라 반영하지 않았습니다. 합친 칸의 첫 행에서 고치세요.`); });
+      return inRow ? r.join(' | ') : r.filter(Boolean).join('\n'); };
+    const gap = (cs, ms) => {
+      let from = 0;
+      ms.forEach(m => {
+        if (!m.c) {                                                  // 줄 전체를 차지하는 칸은 Markdown 에서 표 밖의 글이 된다
+          out.push(m.t); return; }
+        let best = -1, bs = 0;
+        for (let i = from; i < cs.length; i++) { const o = cs[i]; if (!o.r || o.g.length !== m.c.length) continue;
+          const same = m.c.filter((v, j) => key(v) && key(v) === key(o.g[j])).length, all = m.c.filter(v => key(v)).length || 1, sc = same / all + (cs.length === ms.length && i === ms.indexOf(m) ? 0.5 : 0);
+          if (sc > bs) { bs = sc; best = i; } }
+        if (best >= 0 && bs >= 0.34) { out.push(fix(cs[best], m)); from = best + 1; } else out.push(line(m.c));
+      });
+    };
+    let i = 0, j = 0, cs = [], ms = [];
+    while (i < a || j < b) {
+      if (i < a && !C[i].k) { if (ms.length || cs.length) { gap(cs, ms); cs = []; ms = []; } out.push(C[i++].out); continue; }      // 빈 행은 Markdown 에 없다 — 그대로 둔다
+      if (i < a && j < b && C[i].k === M[j].k) { gap(cs, ms); cs = []; ms = []; out.push(C[i].out); i++; j++; }
+      else if (j < b && (i >= a || L[i][j + 1] >= L[i + 1][j])) ms.push(M[j++]);
+      else cs.push(C[i++]);
+    }
+    if (cut >= 0) { gap(cs.slice(0, ms.length), ms); out.push(...cs.slice(ms.length).map(o => o.out)); } else gap(cs, ms);
+    return head.concat(out, tail).join('\n');
+  }
+
   async function opAmend(inp, RA) {
     let d;
     const src = String(inp.source_text || '').replace(/\r/g, '');
@@ -117,7 +182,7 @@
       const key = String(x.id || '').replace(/\s+/g, '');                  // “별표2”·“별표 2” 모두
       const ox = raArr(_raArts && _raArts.appendix).find(y => String(y.id || '').replace(/\s+/g, '') === key);
       if (!ox) { errors.push(d.pasted ? `${x.id}: 원문으로 받은 규정은 별표·서식 개정을 아직 지원하지 않습니다(조문만).` : `${x.id}가 「${d.title}」에 없습니다.`); continue; }
-      appx.push({ type: 'modify', id: ox.id, head: x.head != null ? String(x.head) : ox.head, body: String(x.body || '') });
+      appx.push({ type: 'modify', id: ox.id, head: x.head != null ? String(x.head) : ox.head, body: mdBody(x.body, ox, errors) });
     }
     if (errors.length && !changes.length && !appx.length) return { error: errors.join(' ') };
     Object.assign(RA.amend, { src: d.pasted ? 'paste' : 'reg', pasted: !!d.pasted, pasteText: d.pasted ? src : '', pasteLoaded: d.pasted ? src : '',
