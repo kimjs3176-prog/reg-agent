@@ -5631,7 +5631,10 @@ def ra_graph():
 _ENACT_RE = re.compile(r"(제정|새로\s*만들|새\s*(?:내규|규정|규칙|지침)|만들어\s*(?:줘|주세요|야)|만들고\s*싶|신규\s*(?:내규|규정|지침))")
 # 만들라는 말은 없지만 새 내규가 있어야 한다는 말 — 이미 있는 내규·조문을 가리키면 개정으로 본다(_soft_enact)
 _ENACT_SOFT = re.compile(r"(?:(?:내규|규정|규칙|지침|세칙|기준|요령|매뉴얼|가이드라인)(?:을|를)?\s*새로\s*(?:정하|정해|마련|세우|쓰|작성)|(?:에\s*(?:대한|관한)|관련)\s*(?:내규|규정|규칙|지침|세칙|매뉴얼|가이드라인)(?:이|가)\s*(?:없어|필요))")
-_BULK_RE = re.compile(r"[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:을|를|에서)\s*[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:으로|로)\s*[가-힣\s]{0,14}?(?:바꾸|바꿔|바뀌|변경|정비|교체|고치|고쳐)")
+_BULK_RE = re.compile(r"[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:을|를|에서)\s*[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:으로|로)\s*[가-힣\s]{0,14}?(?:바꾸|바꿔|바뀌|변경|정비|교체|통일|고치|고쳐)")
+# “명칭을 경영지원팀에서 경영관리팀으로” 는 A→B 명칭 정비, “위원장을 부원장에서 외부위원으로” 는 그 자리를 맡는 사람을 바꾸는 말이다(“위원장”이란 낱말을 바꾸라는 뜻이 아니다)
+_FROM_WHO = re.compile(r"([가-힣A-Za-z·]{2,16})(?:을|를)\s+[“\"'「]?([가-힣A-Za-z0-9·]{2,20}?)[”\"'」]?에서\s+[“\"'「]?([가-힣A-Za-z0-9·]{2,20}?)[”\"'」]?(?:으로|로)\s*[가-힣\s]{0,14}?(?:바꾸|바꿔|바뀌|변경|정비|교체|고치|고쳐)")
+_NAME_WORD = re.compile(r"(?:명칭|이름|용어|표현|표기|부서명|조직명|기관명|직위명|직위|직책|직명)$")
 # 앞이 숫자·쉼표면 잡지 않는다(“25,000원→30,000원”의 “000원”을 낱말로 읽지 않게)
 _ARROW_RE = re.compile(r"(?:(?<![\d,.，가-힣A-Za-z0-9·()])|(?<=[.,，)）])(?!\d))(?!\d+[.)）])[“\"'「‘]?([가-힣A-Za-z0-9·()]{2,24})[”\"'」’]?\s*(?:→|->|=>)\s*[“\"'「‘]?([가-힣A-Za-z0-9·()]{2,24})[”\"'」]?")
 # 요청문 속 조 번호 — “제8조의 14일”·“제17조의 2만원”·“제8조의 2항”의 ‘의’는 소유격이지 가지번호가 아니다
@@ -5833,8 +5836,15 @@ def heuristic_plan(req: str) -> dict:
             plan.update(mode="compare", keyword=kw)
             plan["reasoning"].append(f"다른 공공기관 사례를 묻는 요청으로 판단 — 알리오에서 “{kw}” 규정 조회")
             return plan
+    who = _FROM_WHO.search(t)
+    if who and _NAME_WORD.search(who.group(1)):             # “부서명을 A에서 B로” → “A를 B로”
+        t = t[:who.start()] + f"{who.group(2)}{_josa(who.group(2), ('을', '를'))} {who.group(3)}{_euro(who.group(3))} 명칭 변경" + t[who.end():]
+        who = None
+    elif who and not re.search(r"(?:모든|전체|전|각)\s*(?:내규|규정|규칙)", t[:who.start()]) and any(who.group(1).split()[-1] in a["body"] for r in all_regs() for a in r["articles"]):
+        plan["reasoning"].append(f"“{who.group(1)}”{_josa(who.group(1), ('을', '를'))} 맡는 사람·값을 “{who.group(2)}”에서 “{who.group(3)}”{_euro(who.group(3))} 바꾸는 요청으로 판단 — 낱말 “{who.group(1)}”{_josa(who.group(1), ('은', '는'))} 바꾸지 않습니다")
+        return plan
     bulk_kw = re.search(r"(모든|전체|일괄|모두|전\s*내규|(?<![가-힣])(?:전|각)\s+(?:규정|규칙|내규)(?=\s*(?:에서|의|을|를|에|\s|$))|"
-                        r"(?<![가-힣])(?:규정|내규)\s*전반|명칭|부서명|직위|기관명|이름이\s*바뀌)", t)
+                        r"(?<![가-힣])(?:규정|내규)\s*전반|명칭|부서명|직위|기관명|이름이\s*바뀌|(?:으로|로)\s*통일)", t)
     if not bulk_kw and not re.search(r"(규정|규칙|지침|세칙|요령|정관|기준|매뉴얼|제\s*\d+\s*조)", t):
         mb = _BULK_RE.search(t)                # “경영지원팀을 경영관리팀으로 바꿔줘” — 특정 내규 없이 조직·직위명만 바꾸면 일괄 정비
         if mb and re.search(r"(팀|부|실|처|본부|단|센터|과|원장|사장|이사|위원회|위원장|관|국)$", mb.group(1).strip()):
@@ -5980,6 +5990,9 @@ def _edit_core(req: str) -> str:
     m = _LIST_ADD.search(t)
     if m:                                           # “직위해제 사유에 성비위를 추가” — 새로 넣을 말은 아직 내규에 없으니 찾는 말에서 뺀다
         t = t[:m.start(3)].rstrip()
+    x = re.sub(r"(?<![가-힣])별표\s*(?:제\s*)?\d+\s*(?:호|번)?\s*(?:의|에서|중|에)?\s+(?=[가-힣]{2,})", " ", t)      # “별표 1의 일비를” — 별표 번호는 내규마다 있어 찾는 데 방해만 된다
+    if re.search(r"[가-힣]{2,}(?:을|를)", x):
+        t = x
     t = _EDIT_NEW.sub(" ", t)
     for _ in range(3):
         n = _EDIT_TAIL.sub("", t).strip()
@@ -6030,7 +6043,7 @@ _VAL_KEY = re.compile(r"([가-힣]{2,12}?)(?:은|는|을|를|의|이|가)?\s*(?:
 
 def _value_home(req, unit, src, regs):
     """값을 바꾸라는 지시 — 1위 조문에 그 말의 값이 없는데 다른 곳에 있으면 그 조문. “회의록은 10년간 보존” → 회의록 보존 연수를 정한 내규"""
-    m = _VAL_KEY.search(req)
+    m = _VAL_KEY.search(re.sub(r"(?<![가-힣])(?:별표|별지|서식)\s*(?:제\s*)?\d+\s*(?:호|번)?\s*(?:의|에서|중|에)?", " ", req))      # “별표 1의 일비” — 값의 이름은 별표가 아니라 일비
     key = m.group(1) if m else ""
     if len(key) < 2 or re.fullmatch(r"(?:일수|금액|기간|기한|한도|횟수|최대|최소|직원|임직원|임원|위원|현행|신청|신고|제출|보고|통보|처리|지급|시효|자격|요건|조건|대상|사유|기준)", key):
         return None
@@ -6077,6 +6090,21 @@ def _committee_target(req: str, regs: list):
     return best[1:] if best else None
 
 
+_NO_TOPIC = re.compile(r"(?:별표|별지|서식|부칙|시행일|경과\s*조치|단서|각\s*호|조항|조문|규정|내규|규칙|지침|내용|문장|문구|표현|용어|제목|본문|목적|정의|적용\s*범위|순서|번호|전체|전부|일부|부분|모두|다음|아래|위|이|그|해당|현행|최신|관련|상위|법령|개정안?|취지|"
+                       r"부터|까지|각각|알기|쉽게|맞게|맞춰|간결하게|명확하게|자연스럽게|같이|새로|신설|추가|삭제|폐지|개정|수정|변경|정비|정리|보완|반영|삽입|시행|적용|"
+                       r"바꾸\S*|바꿔\S*|고치\S*|고쳐\S*|다듬\S*|없애\S*|지우\S*|지워\S*|빼\S*|넣\S*|늘려\S*|늘리\S*|줄여\S*|줄이\S*|올려\S*|올리\S*|내려\S*|만들\S*|정하\S*|정해\S*|"
+                       r"해\s*줘\S*|해주\S*|하고|하여|해서|하는|하도록|하세요|합니다|한다|할|주세요|줘요?|좀|이상|이하|이내|미만|초과)")
+
+
+def _topicless(req: str) -> bool:
+    """무엇에 관한 내규인지 알 말이 하나도 없는 지시 — “제5조부터 제7조까지 삭제해줘”·“시행일을 2027년 1월 1일로”. 비슷한 내규를 골라 고치면 엉뚱한 조를 지운다."""
+    t = re.sub(_REQ_ART, " ", str(req or ""))
+    t = re.sub(r"제?\s*\d+\s*(?:조|항|호|목|장|절)", " ", t)
+    t = re.sub(r"\d[\d,.]*\s*(?:만|천|백|억)?\s*(?:원|개월|년|월|일|시간|주|명|인|회|세|%|퍼센트|점|배|건|부)?", " ", t)
+    left = [_NO_TOPIC.sub("", w) for w in re.findall(r"[가-힣A-Za-z]+", t)]
+    return not any(len(w) >= 2 and not re.fullmatch(r"(?:으로|에서|에는|에도|에|을|를|은|는|이|가|의|로|도|과|와|만)+", w) for w in left)
+
+
 def _resolve_targets(plan: dict, req: str):
     """개정: 대상 내규·조문을 고른다(명시된 내규명 우선, 없으면 유사 검색).
     요청에 적은 내규명이 등록된 내규에 없으면 비슷한 내규로 조용히 바꾸지 않고 reg_missing 으로 알린다(화면은 ‘확인 필요’)."""
@@ -6106,6 +6134,10 @@ def _resolve_targets(plan: dict, req: str):
         reg = None                                  # “여비규정시행세칙”이 없는데 그 안의 “여비규정”을 고른 경우 — 이름이 다르다
     if not reg and plan.get("reg_hint") and not lost:
         reg = find_reg("", plan["reg_hint"])
+    if not reg and not lost and _topicless(req):
+        plan["reg_need"] = True
+        plan["reasoning"].append(f"어느 {ORG['reg_word']}인지 알 수 있는 말이 없어 대상을 고르지 않았습니다(확인 필요)")
+        return
     q = " ".join(x for x in [plan.get("intent") or req, req] if x)[:600]
     if lost:                                        # 없는 이름은 주제로 — “여비규정” → 여비를 다룬 내규를 찾는다
         q += " " + " ".join(re.sub(_REG_NAME_SUFFIX + r"$", "", n) for n in lost)
@@ -6244,7 +6276,9 @@ def ra_plan():
         plan.setdefault("intent", req)
         _resolve_targets(plan, said)
         if not plan.get("reg"):
-            return jsonify({"success": False, "error": "개정할 내규를 찾지 못했습니다. 내규명을 함께 적어 주세요.", "plan": plan}), 404
+            err = (f"어느 {ORG['reg_word']}인지 적지 않아 고치지 않았습니다. “인사규정 {req.strip()[:30]}”처럼 이름을 앞에 적어 다시 요청하세요." if plan.get("reg_need")
+                   else "개정할 내규를 찾지 못했습니다. 내규명을 함께 적어 주세요.")
+            return jsonify({"success": False, "error": err, "plan": plan}), 404
     if plan["mode"] == "enact":
         plan.setdefault("purpose", "")
         plan["title"] = plan.get("title") or ""

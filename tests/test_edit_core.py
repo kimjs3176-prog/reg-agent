@@ -30,6 +30,9 @@ def test_unnamed_request_picks_regulation(monkeypatch):
     p = R.heuristic_plan("결혼 휴가를 7일로 변경")
     R._resolve_targets(p, "결혼 휴가를 7일로 변경")
     assert asked == ["결혼 휴가를"] and p["reg"]["title"] == "복무규정" and p["articles"] == [{"no": "18", "title": "특별휴가"}]
-    p = R.heuristic_plan("제22조를 7일로 변경")                       # 조 번호를 적으면 종전 찾기
-    R._resolve_targets(p, "제22조를 7일로 변경")
+    p = R.heuristic_plan("제22조의 경조사를 7일로 변경")               # 조 번호를 적으면 종전 찾기
+    R._resolve_targets(p, "제22조의 경조사를 7일로 변경")
     assert len(asked) == 1 and p["reg"]["title"] == "임직원 행동강령"
+    p = R.heuristic_plan("제22조를 7일로 변경")                       # 조 번호뿐이면 고르지 않고 내규 이름을 묻는다
+    R._resolve_targets(p, "제22조를 7일로 변경")
+    assert p.get("reg_need") and not p.get("reg")
