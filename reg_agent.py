@@ -1094,7 +1094,9 @@ def term_check(arts: list, cap: int = 8) -> list:
 
 # lint_articles 가 조문마다 쓰는 정규식
 _L_BRANCH0 = re.compile(r"\d+의0+")
-_L_HANG = re.compile(r"(?:^|\n|[.。]\s+)\s*([" + _HANG_CH + "])")
+# 항 기호 앞에 낀 개정 표기 “(개정 2016.10.31.) ① …”·“<신설 …>” — 표기는 건너뛰고 센다
+_L_REVNOTE = r"[(（<＜〈\[](?:전문\s*|일부\s*)?(?:개정|신설|제정|시행|삭제|본조\s*신설|본조\s*개정)[^()（）<>＜＞〈〉\[\]\n]{0,120}[)）>＞〉\]]\s*"
+_L_HANG = re.compile(r"(?:^|\n|[.。]\s+|" + _L_REVNOTE + r")\s*([" + _HANG_CH + "])")
 _L_HANG_SPLIT = re.compile(r"(?:^|\n)\s*[" + _HANG_CH + "]")
 _L_HO = re.compile(r"(?:^|\n)\s*(\d{1,2})\.(?!\d)")
 _L_HO2 = re.compile(r"(?:^|\n|[.:：다]\s+|\s/\s|\s)(\d{1,2})\.(?!\d)\s*(?=\S)")
@@ -5390,9 +5392,29 @@ def _CORPUS_LAWS():
     return v
 
 
+# “인사규정 점검해줘”·“복무규정에 문제점 찾아줘” — 내규명 바로 뒤에 점검·검토를 시키는 말(고치라는 말이 없을 때)
+_CHECK_RE = re.compile(r"(?:규정|규칙|지침|세칙|요령|정관|기준|매뉴얼|강령)」?\s*(?:에서|에|의|을|를|좀)?\s*(?:조문|내용|형식|전체|전반)?(?:에서|에|의|을|를)?\s*"
+                       r"(?:(?:점검|검진|검토|진단)\s*(?:을|를)?\s*(?:좀\s*)?(?:해|하[자고]|부탁|[.!]?\s*$)"
+                       r"|(?:문제점?|문제\s*있는\s*(?:곳|데|조문)|오류|오타|잘못된\s*(?:곳|점|데|조문))\s*(?:을|를|이|가)?\s*(?:좀\s*)?(?:찾|있는지|알려|확인|봐))")
+
+
+def _check_target(t: str):
+    """점검만 시키는 요청이면 그 내규, 아니면 None(고치라는 말·조 번호가 있거나 등록되지 않은 내규)."""
+    if not _CHECK_RE.search(t) or _EDIT_RE.search(t) or re.search(r"제\s*\d+\s*조", t):
+        return None
+    regs = all_regs()
+    hit = next((r for r in sorted(regs, key=lambda r: -len(_nk(r["title"]))) if _nk(r["title"]) and _nk(r["title"]) in _nk(t)), None)
+    return hit or next((r for r in (_named_match(n, regs) for n in _named_regs(t)) if r), None)
+
+
 def heuristic_plan(req: str) -> dict:
     t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
+    ck = _check_target(t)
+    if ck:
+        plan.update(mode="check", title=ck["title"], reg={"slug": ck["slug"], "title": ck["title"]})
+        plan["reasoning"].append(f"「{ck['title']}」{_josa(ck['title'], ('을', '를'))} 고치지 않고 점검만 하는 요청으로 판단")
+        return plan
     if ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
         plan["reasoning"].append("내규 해석·적용을 묻는 질의로 판단 — 근거 조문을 찾아 회신")
@@ -5589,7 +5611,7 @@ def ra_plan():
     plan = heuristic_plan(req)
     provider, key, model = _ai_conf(b)
     plan["ai"] = False
-    if _ai_on(provider, key):
+    if plan["mode"] != "check" and _ai_on(provider, key):   # 점검은 규칙으로 하므로 AI 계획이 필요 없다
         gated = _server_ai_gate(b, provider, key)      # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
         if gated is not None:
             return gated
