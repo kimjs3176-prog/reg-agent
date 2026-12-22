@@ -5972,6 +5972,41 @@ def _edit_core(req: str) -> str:
     return t if len(re.sub(r"[^가-힣A-Za-z]", "", t)) >= 2 else str(req or "")
 
 
+_QUORUM_REQ = re.compile(r"정족수|(?:과반수|\d+\s*분의\s*\d+(?:\s*이상)?)(?:의)?\s*(?:출석|찬성)")
+# 회의체마다 있는 사항 — (지시에 든 말, 그 조문에 있어야 할 말)
+_COMMITTEE_ITEM = ((re.compile(r"연임"), re.compile(r"위원(?!회)[^\n]{0,80}연임")),
+                   (re.compile(r"임기"), re.compile(r"위원(?!회)[^.\n]{0,40}임기|임기[^.\n]{0,20}위원(?!회)")),
+                   (re.compile(r"위원(?:회)?[^.]{0,16}(?:\d+\s*(?:명|인)|구성)"), re.compile(r"위원[^.]{0,80}(?:\d+\s*(?:명|인)|구성)")))
+_QUORUM_TXT = re.compile(r"(?:과반수|\d+\s*분의\s*\d+(?:\s*이상)?)(?:의|이|가)?\s*(?:출석|찬성)")
+_COMMITTEE = re.compile(r"[가-힣]{1,20}(?:위원회|이사회|심의회|협의회)|이사회")
+
+
+def _committee_target(req: str, regs: list):
+    """“인사위원회 의결정족수를 3분의 2로”·“인사위원회 위원 임기를 3년으로” — 그 회의체의 그 사항을 정한 (내규, 조).
+    회의체 이름이 없거나 못 찾으면 None(내용이 비슷한 다른 위원회를 고르기 쉬워 이름을 먼저 본다)."""
+    want = _QUORUM_TXT if _QUORUM_REQ.search(req) else next((b for a, b in _COMMITTEE_ITEM if a.search(req)), None)
+    m = _COMMITTEE.search(req) if want else None
+    if not m:
+        return None
+    k, best, home = m.group(0), None, None
+    for r in regs:
+        t = _nk(r["title"])
+        for a in r["articles"]:
+            if a["deleted"]:
+                continue
+            head = _nk((a.get("chapter") or "") + a["title"])
+            s = 4 if t.startswith(k) or t.startswith(_nk(str(ORG.get("name") or "")) + k) else 3 if k in t else 0
+            s += 3 if k in head else 1 if k in _nk(a["body"]) else 0
+            s += 0.5 if re.search(r"의결|회의|정족수" if want is _QUORUM_TXT else r"임기|구성|설치", a["title"]) else 0
+            s -= 1 if _ADV_SUBGROUP.search(t) and not _ADV_SUBGROUP.search(req) else 0
+            if s >= 1 and want.search(a["body"]) and (best is None or s > best[0]):
+                best = (s, r, a)
+            if s >= 3 and (home is None or s > home[0]):
+                home = (s, r, a)
+    best = best or home                             # 그 사항을 정한 조가 없으면 그 회의체를 둔 내규로 — 다른 위원회의 값을 고치지 않는다
+    return best[1:] if best else None
+
+
 def _resolve_targets(plan: dict, req: str):
     """개정: 대상 내규·조문을 고른다(명시된 내규명 우선, 없으면 유사 검색).
     요청에 적은 내규명이 등록된 내규에 없으면 비슷한 내규로 조용히 바꾸지 않고 reg_missing 으로 알린다(화면은 ‘확인 필요’)."""
@@ -6006,6 +6041,10 @@ def _resolve_targets(plan: dict, req: str):
         q += " " + " ".join(re.sub(_REG_NAME_SUFFIX + r"$", "", n) for n in lost)
     sim = similar_search(q, "", 15, target=True)
     first = None                                    # 내규명을 적지 않은 지시 — 자문과 같은 찾기로 고른다(조 제목·일상어를 더 잘 맞춘다)
+    qt = _committee_target(req, regs) if not reg and not lost and not plan.get("repeal") else None
+    if qt:
+        reg, first = qt[0], {"no": qt[1]["no"], "title": qt[1]["title"]}
+        plan["reasoning"].append(f"「{_COMMITTEE.search(req).group(0)}」{_josa(_COMMITTEE.search(req).group(0), ('을', '를'))} 정한 「{reg['title']}」 {art_label(first['no'])}{'(' + first['title'] + ')' if first['title'] else ''}를 대상으로 선택")
     if not reg and not lost and not plan.get("repeal") and not re.search(_REQ_ART, req):   # 조 번호를 적었으면 내규명도 일부 적은 것 — 이름 맞춤을 보는 유사 검색으로
         src = [s for s in advise_sources(_edit_core(req), cap=6)["sources"] if s.get("role") == "main"]
         if src and find_reg(src[0]["slug"]):
@@ -6029,6 +6068,12 @@ def _resolve_targets(plan: dict, req: str):
         plan["reasoning"].append(f"요청한 「{lost[0]}」{_josa(lost[0], ('은', '는'))} 등록된 {ORG['reg_word']}에 없습니다(확인 필요)")
     if not reg:
         return
+    if first and re.search(r"위원(?!회)", req) and not _COMMITTEE.search(req):      # “위원 임기를 3년으로” — 위원회마다 있는 조라 어느 것인지 알 수 없다
+        k = next((w for w in ("임기", "연임", "해촉", "위촉", "수당", "구성") if w in req), "")
+        same = [r["title"] for r in regs if k and any(not a["deleted"] and k in a["title"] + a["body"] and "위원" in a["title"] for a in r["articles"])]
+        if len(same) > 1:
+            plan["reg_vague"] = len(same)
+            plan["reasoning"].append(f"위원의 {k}{_josa(k, ('을', '를'))} 정한 {ORG['reg_word']}가 {len(same)}개라 어느 위원회인지 확인하세요(확인 필요)")
     plan["reg"] = {"slug": reg["slug"], "title": reg["title"], "category": reg["category"]}
     if plan.get("repeal"):
         plan["articles"] = []

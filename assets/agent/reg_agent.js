@@ -1839,7 +1839,8 @@ function raRepLeft(a){
   return [...out];
 }
 // 찾는 말이 표의 칸 이름으로만 있는 별표(“일비 | 25,000”) — 어느 칸인지 규칙으로 못 정해도 어디를 고치면 되는지는 알려 준다
-function raAppxHas(key){
+function raAppxHas(key){ if(/^(?:위원|임기|연임)$/.test(key)) return [];   // 위원회 구성·임기는 조문에 있다(별표 평가표의 ‘위원’이 아니다)
+ 
   const k=String(key||'').replace(/\s+/g,''); if(!_raArts||k.length<2) return [];
   return raArr(_raArts.appendix).filter(x=>/^별\s*표/.test(x.id)&&/\d/.test(String(x.body||''))&&(String(x.head||'')+String(x.body||'')).replace(/[ \t]+/g,'').includes(k))
     .map(x=>({id:x.id, name:String(x.body||'').split('\n').map(s=>s.trim()).find(s=>s&&!/[|]/.test(s)&&s.length<=40)||'', cell:String(x.body||'').split('\n').some(l=>/[|]/.test(l)&&l.split('|').some(c=>c.replace(/[(（][^)）]*[)）]|\s+/g,'')===k))}))
@@ -1929,7 +1930,7 @@ function raRepPairs(t){
 }
 function raSplitReq(t){
   t=String(t||''); const rp=raRepPairs(t); if(rp) return rp; if(/[:：“”"'‘’「\n]/.test(t.replace(/「[^」]*」/g,''))) return [t];
-  const p=t.split(/\s*(?:(?<=삭제|신설|폐지|변경|조정|인상|인하|상향|하향|완화|강화|확대|축소|(?:으로|로)\s*)하고|(?<=바꾸|고치|늘리|줄이|올리|내리|낮추|높이)고|그리고)\s*,?\s+/).map(x=>x.trim()).filter(x=>x.length>=4);
+  const p=t.split(/(?<=\d\s*[가-힣%]{1,3}(?:으로|로)),\s+|\s*(?:(?<=삭제|신설|폐지|변경|조정|인상|인하|상향|하향|완화|강화|확대|축소|(?:으로|로)\s*)하고|(?<=바꾸|고치|늘리|줄이|올리|내리|낮추|높이)고|그리고)\s*,?\s+/).map(x=>x.trim()).filter(x=>x.length>=4);
   return p.length>1&&p.length<=6&&p.every(x=>/\d|삭제|폐지|신설/.test(x))?p:[t];
 }
 // “2027년 1월 1일부터 시행”·“시행일은 2027. 1. 1.로” — 부칙의 시행일로 넣고 나머지 지시만 돌려준다
@@ -1946,20 +1947,22 @@ function raRuleApply(A, text){
   A.valNote=`${msg} ${String(A.valNote||'').trim()||'함께 고칠 조문 내용은 지시문에서 찾지 못했으니 아래 칸에서 고치세요.'}`; return Object.assign({n:0,notes:[]},r||{},{delMiss:A.valNote});
 }
 function raRuleApplyN(A, text){
+  const qr=_raArts?raQuorumReq(text):null; if(qr&&qr.items.length>1){ const r=raQuorumApply(A,text); if(r) return r; }   // “재적 3분의 2 출석과 출석 3분의 2 찬성으로”를 ‘과’에서 나누지 않는다
   const ps=_raArts?raSplitReq(text):[text]; if(ps.length<2) return raRuleApply1(A,text);
   const p0=String(A.purpose||''), gen=!p0.trim()||/의 내용을 정비하려는 것임\.$/.test(p0), notes=[], says=[], pps=[], miss=[], logs=[]; let n=0, amb=null, cites=[];
   ps.forEach(p=>{ if(gen) A.purpose=''; A.valNote=''; A.vqLog=null; const q=/삭제|폐지|신설|(?:으로|로)$/.test(p)?p:/(?:으로|로)\s*\S+$/.test(p)?p:p+' 변경', r=raRuleApply1(A,q);
     if(r&&r.n){ n+=r.n; notes.push(...raArr(r.notes)); says.push(A.valNote); if(gen&&A.purpose) pps.push(A.purpose); logs.push(...raArr(A.vqLog)); cites.push(...raArr(r.cites)); }
-    else { miss.push(p); if(A.valNote) says.push(A.valNote); if(r&&r.ambiguous) amb=(amb||[]).concat(r.ambiguous); } });
+    else { if(!(r&&r.same)) miss.push(p); if(A.valNote) says.push(A.valNote); if(r&&r.ambiguous) amb=(amb||[]).concat(r.ambiguous); } });
   if(!n&&!amb){ A.purpose=p0; A.valNote=''; return raRuleApply1(A,text); }
   A.purpose=gen?(pps.length?pps.map((x,i)=>i<pps.length-1?x.replace(/하려는 것임\.$/,'하고'):x).join(', '):p0):p0;
   A.vqLog=logs.length?logs:null;
   A.valNote=says.filter(Boolean).join(' ')+(miss.length?` 다만 ${miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했습니다. 그 부분만 따로 요청하거나 직접 고치세요.`:'');
-  return Object.assign({n, notes}, amb?{ambiguous:amb}:{}, cites.length?{cites}:{});
+  return Object.assign({n, notes}, amb?{ambiguous:amb}:{}, cites.length?{cites}:{}, miss.length?{miss}:{});
 }
 function raRuleApply1(A, text){
   const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t), nx=_raArts?raNamedAppx(t):[];
   if(nx.length){ const r=raDelAppx(A,t,nx)||raXvApply(A,t,nx); if(r&&(r.n||r.ambiguous)) return r; }   // 별표를 짚은 지시 — 그 별표의 표에서 칸을 찾는다
+  const qm=raQuorumApply(A,t)||raRenewApply(A,t)||raTopicDelApply(A,t); if(qm) return qm;
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
   if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t); if(r) return r; }
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
@@ -2005,6 +2008,8 @@ function raRuleApply1(A, text){
   const dn=_raArts?raDelArts(t):[];                                 // 이미 삭제되었거나 없는 조를 지우라는 지시
   if(dn.length){ const g=dn.filter(no=>raOld(no)), x=g.length?g:dn, l=raLbl(x[x.length-1]);
     A.valNote=`${x.map(raLbl).join(', ')}${raJosa(l,['은','는'])} 현행 「${A.title}」에 ${g.length?'이미 삭제되어 있습니다':'없습니다'}. 조 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  if(_raArts){ const L=[...t.matchAll(new RegExp(RA_REQ_ART,'g'))].map(m=>m[2]?`${m[1]}의${m[2]}`:m[1]), g=[...new Set(L)];   // 짚은 조가 모두 없거나 삭제된 조
+    if(g.length&&g.every(no=>{ const o=raOld(no); return !o||o.deleted; })){ const o=raOld(g[g.length-1]), l=raLbl(g[g.length-1]); A.valNote=`${g.map(raLbl).join(', ')}${raJosa(l,['은','는'])} 현행 「${A.title}」에서 ${o?'삭제된 조':'찾을 수 없는 조'}입니다. 조 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; } }
   return raVqReq(t)?{q:raVqReq(t), n:0, notes:[]}:null;
 }
 function raChanged(c){
@@ -2103,8 +2108,83 @@ function raTitleApply(A, t){
 function raTargetNote(P, title){
   const w=RA_ORG.reg_word;
   if(P.reg_missing) return `요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${w}에 없어 「${title}」${raJosa(title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `;
+  if(P.reg_vague) return `어느 위원회인지 적지 않아 여러 ${w} 가운데 「${title}」${raJosa(title,['을','를'])} 골랐습니다. 다른 위원회라면 ${w} 이름을 적어 다시 요청하세요. `;
   if(P.reg_alias) return `「${P.reg_alias}」${raJosa(P.reg_alias,['이라는','라는'])} 이름의 ${w}${raJosa(w,['이','가'])} 따로 없어 「${title}」${raJosa(title,['을','를'])} 골랐습니다. 적용 대상이 맞는지 먼저 확인하세요. `;
   return '';
+}
+// 연임 횟수 — “연임은 1회로”·“연임을 두 차례까지로”. 현행이 쓰는 꼴(숫자·한글)에 맞춰 횟수만 바꾼다
+const RA_NUMK={'한':1,'두':2,'세':3,'네':4};
+function raRenewApply(A, t){
+  const s=String(t||''), m=s.match(/연임(?:\s*(?:횟수|제한|가능\s*횟수))?(?:은|는|을|를)?\s*(?:최대\s*)?(\d{1,2}|한|두|세|네)\s*(?:회|차례|번)(?:까지|만)?\s*(?:으로|로|만|까지|가능)/); if(!m||!_raArts) return null;
+  const n=RA_NUMK[m[1]]||+m[1], named=raNamedArts(s), nk=x=>String(x||'').replace(/\s+/g,''), org=(s.match(/[가-힣]+(?:위원회|이사회|심의회|협의회)/)||[''])[0], hits=[], open=[];
+  raArr(_raArts.articles).filter(a=>!a.deleted&&(!named.length||named.includes(a.no))).forEach(a=>{ const c=A.changes.find(x=>x.no===a.no); if(c&&c.type==='delete') return; const b=c?c.body:a.body;
+    const own=(c&&raChanged(c)?4:0)+(org&&nk((a.chapter||'')+a.title).includes(nk(org))?2:org&&nk(b).includes(nk(org))?1:0), f0=hits.length;
+    [...String(b).matchAll(/(\d{1,2}|한|두|세|네)(\s*(?:회|차례|번|차)(?:에|만|까지)?[가-힣\d\s]{0,14}?연임)|(연임은?\s*)(\d{1,2}|한|두|세|네)(\s*(?:회|차례|번))/g)].forEach(x=>{ const w=x[1]||x[4]; hits.push({a,own,at:x.index+(x[1]?0:x[3].length),w,v:RA_NUMK[w]||+w}); });
+    if(hits.length===f0) [...String(b).matchAll(/연임할\s*수\s*있다/g)].forEach(x=>open.push({a,own,at:x.index,w:'',v:0})); });
+  const best=L=>{ const w=Math.max(0,...L.map(x=>x.own)); return L.filter(x=>x.own===w); }, fail=x=>{ A.valNote=x; return {n:0,notes:[],delMiss:x}; };
+  let L=best(hits), O=best(open); if(O.length&&(!L.length||O[0].own>L[0].own)) L=O;
+  const oth=org&&!/^(?:위원회|심의회|협의회)$/.test(org)&&!named.length&&!nk(A.title).includes(nk(org))&&!L.some(x=>x.own%4);
+  if(oth) L=[];
+  if(!L.length) return fail(`「${A.title}」에서 ${oth?org+'의 ':''}연임을 정한 문장을 찾지 못했습니다. 조 번호를 적어 다시 요청하세요.`);
+  if(L.length>1) return fail(`연임을 정한 곳이 여럿이라(${L.slice(0,5).map(x=>`${raLbl(x.a.no)}(${x.a.title})`).join(', ')}) 고치지 않았습니다. 조 번호를 함께 적어 다시 요청하세요.`);
+  const x=L[0]; if(x.v===n) return Object.assign(fail(`${raLbl(x.a.no)}의 연임 횟수는 이미 ${n}회입니다.`),{same:true});
+  let c=A.changes.find(y=>y.no===x.a.no); if(!c){ A.sel[x.a.no]=true; c={type:'modify',no:x.a.no,title:x.a.title,body:x.a.body,why:''}; A.changes.push(c); A.changes.sort((p,q)=>raCmp(p.no,q.no)); }
+  const nw=/^\d/.test(x.w)?String(n):Object.keys(RA_NUMK).find(k=>RA_NUMK[k]===n)||String(n);
+  c.body=c.body.slice(0,x.at)+(x.w?nw+c.body.slice(x.at+x.w.length):`${n}회에 한하여 `+c.body.slice(x.at)); c.why=c.why||'지시문대로 연임 횟수 변경';
+  const say=x.w?`연임 횟수를 ${x.v}회에서 ${n}회로`:`횟수 제한이 없던 연임을 ${n}회로`;
+  A.valNote=`지시문대로 ${raLbl(x.a.no)}의 ${say} ${x.w?'바꿨습니다':'제한했습니다'}.`; if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${say} ${x.w?'조정':'제한'}하려는 것임.`;
+  return {n:1,notes:[`${raLbl(x.a.no)} 연임 ${x.w?x.v+'회 → ':''}${n}회`]};
+}
+// “유연근무 조항 삭제” — 조 제목이 그 말인 조가 하나뿐이면 그 조를 지운다. 조 순서를 옮기라는 지시는 까닭을 알린다
+function raTopicDelApply(A, t){
+  const s=String(t||''), fail=x=>{ A.valNote=x; return {n:0,notes:[],delMiss:x}; }; if(!_raArts) return null;
+  if(/제?\s*\d+\s*조\S*\s+제?\s*\d+\s*조\S*\s*(?:다음|뒤|앞)(?:으로|에|로)?\s*(?:옮|이동)/.test(s)) return fail('조를 옮기면 뒤따르는 조 번호와 이를 인용하는 곳이 모두 바뀌므로 자동으로 하지 않습니다. 옮길 자리에 새 조를 신설하고 원래 조를 삭제하는 방법으로 다시 요청하세요.');
+  const m=s.match(/(?:^|\s|」)([가-힣A-Za-z0-9·]{2,14}(?:\s[가-힣A-Za-z0-9·]{2,14})?)\s*(?:에\s*(?:관한|대한)|관련)?\s*(?:조항|조문)(?:을|를|은|는)?\s*(?:모두\s*|전부\s*)?(?:삭제|폐지|없애|빼)/); if(!m||/제?\s*\d+\s*조/.test(s)) return null;
+  const w=m[1].split(/\s+/).filter(x=>!/(?:규정|규칙|지침|세칙|요령|정관|강령)(?:에서|의|에)?$/.test(x)).join(' '), nk=x=>String(x||'').replace(/[\s·ㆍ]+/g,''); if(nk(w).length<2) return null;
+  const live=raArr(_raArts.articles).filter(a=>!a.deleted), T=live.filter(a=>nk(a.title).includes(nk(w))), ex=T.filter(a=>nk(a.title)===nk(w)), H=ex.length===1?ex:T, nm=L=>L.slice(0,6).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ');
+  if(H.length===1) return raRuleApply1(A,`${raLbl(H[0].no)} 삭제`);
+  if(H.length) return fail(`제목에 “${w}”${raJosa(w,['이','가'])} 든 조가 여럿입니다: ${nm(H)}. 지울 조 번호를 적어 다시 요청하세요.`);
+  const B=live.filter(a=>nk(a.body).includes(nk(w)));
+  return fail(`「${A.title}」에 “${w}”${raJosa(w,['을','를'])} 제목으로 한 조가 없습니다.`+(B.length?` 본문에 그 말이 나오는 조: ${nm(B)}. 지울 조·항 번호를 적어 다시 요청하세요.`:' 다른 이름으로 정했을 수 있으니 조 번호를 확인하세요.'));
+}
+// 정족수 지시 — “의결정족수를 3분의 2 이상으로”·“과반수 출석을 3분의 2 출석으로”. 개의(출석)와 의결(찬성)을 가려 읽는다.
+const RA_QV='과반수|전원|\\d+\\s*분의\\s*\\d+(?:\\s*이상)?';
+function raQuorumReq(t){
+  const s=String(t||''); if(!/정족수|과반수|출석|찬성/.test(s)||(/구성/.test(s)&&!/정족수|출석|찬성/.test(s))) return null;   // “외부위원 과반수로 구성”은 정족수가 아니다
+  const fr=s.match(new RegExp(`(${RA_QV})(?:의)?\\s*(출석|찬성)?\\s*(?:을|를|에서|인\\s*것을)\\s`)), rest=fr?s.slice(fr.index+fr[0].length):s;
+  const it=[...rest.matchAll(new RegExp(`(${RA_QV})(?:의)?\\s*(출석|찬성)?`,'g'))], z=it[it.length-1]; if(!z||it.length>2) return null;
+  if(!/^\s*(?:으로|로)(?![가-힣])/.test(rest.slice(z.index+z[0].length))) return null;
+  const kd=/의결|찬성|가결|출석\s*(?:위원|이사|인원)/.test(s)?'찬성':/개의|개회|의사\s*정족수|성립|출석/.test(s)?'출석':'';
+  const nv=v=>/분의/.test(v)?v.replace(/\s*분의\s*/,'분의 ').replace(/\s*이상$/,'')+' 이상':v;
+  if(it.length===2&&(!it[0][2]||!it[1][2]||it[0][2]===it[1][2])) return null;
+  return {old:fr?nv(fr[1]):'', items:it.map(m=>({v:nv(m[1]), kind:m[2]||(fr&&fr[2])||kd, base:(rest.slice(0,m.index).match(/(재적|출석)\s*(?:위원|이사|인원)(?:의)?\s*$/)||[])[1]||''})), org:(s.match(/[가-힣]*(?:위원회|이사회|심의회|협의회)/)||[''])[0]};
+}
+function raQuorumApply(A, t){
+  const q=raQuorumReq(t); if(!q||!_raArts) return null; const named=raNamedArts(t), KN={'출석':'개의(출석)','찬성':'의결(찬성)'};
+  const nk=x=>String(x||'').replace(/\s+/g,''), inReg=q.org&&nk(A.title).includes(nk(q.org)), hits=[];
+  raArr(_raArts.articles).filter(a=>!a.deleted&&(!named.length||named.includes(a.no))).forEach(a=>{ const c=A.changes.find(x=>x.no===a.no); if(c&&c.type==='delete') return;
+    raUnits(c?c.body:a.body).forEach((u,k)=>{ const re=/(과반수|전원|\d+\s*분의\s*\d+(?:\s*이상)?)((?:의|이|가)?\s*)(출석|찬성)/g; let m;
+      while((m=re.exec(u.text))) hits.push({a,k,at:m.index,len:m[1].length,cur:m[1].replace(/\s*분의\s*/,'분의 ').replace(/\s*이상$/,' 이상'),kind:m[3],lb:`${raLbl(a.no)}${u.h?`제${u.h}항`:''}`,base:u.text.slice(0,m.index).match(/(재적|출석)(\s*(?:위원|이사|인원)(?:의)?\s*)$/), own:!q.org?0:nk((a.chapter||'')+a.title).includes(nk(q.org))?2:nk(a.body).includes(nk(q.org))?1:0}); }); });
+  const fail=x=>{ A.valNote=x; return {n:0,notes:[],delMiss:x}; }, show=xs=>[...new Set(xs.map(x=>`${x.lb} ${KN[x.kind]} ${x.cur}`))].slice(0,6).join(' / ');
+  if(!hits.length) return /정족수/.test(t)?fail(`${named.length?named.map(raLbl).join('·'):`「${A.title}」`}에서 정족수(과반수·○분의 ○의 출석·찬성)를 정한 문장을 찾지 못했습니다. 정족수를 정한 ${RA_ORG.reg_word}나 조 번호를 적어 다시 요청하세요.`):null;
+  const top=Math.max(0,...hits.map(x=>x.own)), gen=/^(?:위원회|심의회|협의회)$/.test(q.org);
+  if(q.org&&!gen&&!inReg&&!named.length&&!top) return fail(`「${A.title}」에서 ${q.org}의 정족수를 정한 문장을 찾지 못했습니다. ${q.org}${raJosa(q.org,['을','를'])} 둔 ${RA_ORG.reg_word}나 조 번호를 적어 다시 요청하세요.`);
+  const pick=[];
+  for(const it of q.items){ let xs=hits.filter(x=>(!it.kind||x.kind===it.kind)&&(!q.old||x.cur===q.old));
+    if(!inReg&&xs.length){ const w=Math.max(...xs.map(x=>x.own)); xs=xs.filter(x=>x.own===w); }   // 회의체 이름이 조 제목에 든 조를 먼저
+    if(!xs.length) return fail(`${q.old?`현행이 ‘${q.old}’인 `:''}${it.kind?KN[it.kind]+' ':''}정족수를 찾지 못했습니다. 현행: ${show(hits)}. 바꿀 값을 확인해 다시 요청하세요.`);
+    if(xs.length>1) return fail(`정족수가 여러 곳에 있어 어느 것인지 추측하지 않았습니다. 현행: ${show(xs)}. ${it.kind?'조·항 번호':'“의결정족수”나 “개의정족수”, 조 번호'}를 함께 적어 다시 요청하세요.`);
+    const rb=it.base&&xs[0].base&&xs[0].base[1]!==it.base?it.base:'';
+    if(xs[0].cur===it.v&&!rb) return fail(`${xs[0].lb}의 ${KN[xs[0].kind]} 정족수는 이미 ‘${it.v}’입니다.`);
+    pick.push({x:xs[0],v:it.v,rb}); }
+  pick.sort((a,b)=>b.x.at-a.x.at).forEach(({x,v,rb})=>{ let c=A.changes.find(y=>y.no===x.a.no);
+    if(!c){ A.sel[x.a.no]=true; c={type:'modify',no:x.a.no,title:x.a.title,body:x.a.body,why:''}; A.changes.push(c); A.changes.sort((p,q)=>raCmp(p.no,q.no)); }
+    const us=raUnits(c.body), u=us[x.k]; u.text=(rb?u.text.slice(0,x.at-x.base[0].length)+rb+x.base[2]:u.text.slice(0,x.at))+v+u.text.slice(x.at+x.len); c.body=us.map(y=>y.text).join('\n'); c.why=c.why||'지시문대로 정족수 변경'; });
+  const say=pick.reverse().map(({x,v})=>`${x.lb}의 ${KN[x.kind]} 정족수를 ‘${x.cur}’에서 ‘${v}’${raJosa(v,['으로','로'])}`).join(', ');
+  const rbs=pick.filter(y=>y.rb).map(({x,rb})=>`${KN[x.kind]}의 기준 인원도 ‘${x.base[1]}’에서 ‘${rb}’으로 바꿨습니다. `).join('');
+  A.valNote=`지시문대로 ${say} 바꿨습니다. ${rbs}정관이나 상위 법령이 정한 정족수가 있으면 그보다 느슨해지지 않는지 확인하세요.`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${say} 조정하려는 것임.`;
+  return {n:pick.length, notes:pick.map(({x,v})=>`${x.lb} ${KN[x.kind]} 정족수 ${x.cur} → ${v}`)};
 }
 // 내용을 적지 않은 항 신설 — 맨 뒤에 ○○으로 빈 자리만 만든다
 function raUnitInsBlank(A, no, what){
@@ -4003,7 +4083,7 @@ async function raAgentRun(){
     const d=await raPost('/api/regagent/plan',{request:G.req,...raAi()});
     if(!d.success) stop(s,d.error||'계획을 세우지 못했습니다.');
     const P=G.plan=d.plan;
-    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing||P.reg_alias||P.others?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
+    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing||P.reg_alias||P.reg_vague||P.others?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
     const wm=raAgWorkMsg(P.mode);                                // 진행 중인 작업을 덮어쓰기 전에 묻는다
     if(wm&&!confirm(wm)) stop(step('작업 시작'),'진행 중인 작업을 지키려고 멈췄습니다. 해당 탭에서 작업을 마치거나 백업한 뒤 다시 실행하세요.');
     if(P.mode==='amend') await raAgAmend(P,step,fin,stop);
@@ -4143,7 +4223,7 @@ async function raAgAmend(P, step, fin, stop){
         acts:near.map((w,i)=>[`“${w}”${raJosa(w,['으로','로'])} 다시 요청`,`raAgentRetryKey('${w}')`,i?0:1]).concat([['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",near.length?0:1]])}
       :vr&&vr.delMiss?{title:/^부칙의 시행일을/.test(vr.delMiss)?`「${A.title}」 시행일을 정하고 대상 조문을 준비했습니다`:'지시대로 고치지 못했습니다',sub:raTargetNote(P,A.title)+vr.delMiss,   // 못 고친 까닭을 결론 줄에
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
-      :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:raTargetNote(P,A.title)+'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
+      :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:raTargetNote(P,A.title)+(ok?'':'값·낱말 바꾸기나 조·항의 신설·삭제가 아닌 지시라 문장은 고치지 않고 관련 조문만 담았습니다. ')+'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]};
     return;
   }
@@ -4160,7 +4240,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   A.docTab='report';
-  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias?' — 대상 확인 필요':''),sub:raTargetNote(P,A.title)+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
+  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias||P.reg_vague?' — 대상 확인 필요':vr&&raArr(vr.miss).length?' — 일부는 반영하지 못했습니다':''),sub:raTargetNote(P,A.title)+(vr&&raArr(vr.miss).length?`${vr.miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했으니 따로 요청하거나 직접 고치세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
 async function raAgEnact(P, step, fin, stop){
