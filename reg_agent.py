@@ -318,6 +318,44 @@ _APPX_CITE = re.compile(r"^[\[［〔【<＜]\s*(?:별표|별지)[^\]］〕】>�
 
 def _appx_head(ln: str) -> bool:
     return bool(_APPX_LINE.match(ln)) and not _APPX_CITE.match(ln)
+
+
+# 둥근 괄호·괄호 없는 머리 — “(별지 제1호 서식) <개정 …>”·“별지 제3호 서식 <신설>”. 본문 속 “(별표 1)”과 겹쳐서 본문·부칙이 끝난 자리에서만 머리로 본다
+_APPX_SOFT = re.compile(r"^(?:[(（]\s*(?:별표|별지)\s*(?:제?\s*\d+(?:\s*[-–]\s*\d+)?\s*호?(?:\s*의\s*\d+)?)?\s*(?:서식)?\s*\d*\s*[)）]"
+                        r"|(?:별표|별지)\s*제?\s*\d+\s*호?(?:\s*의\s*\d+)?\s*(?:서식)?(?=\s*[<＜〈]))\s*(?:$|[<＜〈\[［(（]|삭\s*제)")
+_APPX_GAP = re.compile(r"^([\[［〔【<＜(（]?\s*)별\s+([표지])(?=\s*(?:제?\s*\d|[\]］〕】>＞)）]))")   # “[별 표 1]”
+_APPX_OPEN = re.compile(r"^[\[［〔【(（]\s*별\s*[표지]\s*(?:제?\s*\d*)?$")
+
+
+def _join_appx_heads(lines: list) -> list:
+    """별표 머리의 낱말 사이 띄어쓰기를 없애고(“[별 표 1]”), 줄로 갈린 머리(“[별표”↵“1]”)를 잇는다."""
+    out, i = [], 0
+    while i < len(lines):
+        ln = lines[i]
+        if ln[:3].find("별") >= 0:
+            if _APPX_OPEN.match(ln):
+                for k in (1, 2, 3):
+                    j = " ".join(lines[i:i + k + 1])
+                    if i + k < len(lines) and len(j) <= 40 and re.fullmatch(r"[\[［〔【(（]\s*별\s*[표지]\s*제?\s*\d*\s*호?(?:\s*의\s*\d+)?\s*(?:서식)?\s*[\]］〕】)）]", j):
+                        ln, i = j, i + k
+                        break
+            ln = _APPX_GAP.sub(r"\1별\2", ln)
+        out.append(ln)
+        i += 1
+    return out
+
+
+# “(별표 1) 공무직근로자 정원표” — 둥근 괄호 뒤에 표 이름이 이어진 머리. 조사로 이어지거나 “…한다.”로 끝나면 문장이다
+_APPX_SOFT_T = re.compile(r"^[(（]\s*(?:별표|별지)\s*(?:제?\s*\d+(?:\s*[-–]\s*\d+)?\s*호?(?:\s*의\s*\d+)?)?\s*(?:서식)?\s*\d*\s*[)）]\s*"
+                          r"(?!(?:을|를|에서|에|과|와|의|은|는|이|가|및|으로|로|중|또는)(?![가-힣]))[^.。]{1,50}$")
+
+
+def _appx_soft(lines: list, i: int, no: str = "") -> bool:
+    """본문에서는 뒤에 더 큰 번호의 조도 부칙도 없을 때만, 부칙에서는 뒤에 다른 부칙이 없을 때만 머리로 본다."""
+    ln = lines[i]
+    if not (_APPX_SOFT.match(ln) or (_APPX_SOFT_T.match(ln) and not ln.endswith(("다", ",", "·")))):
+        return False
+    return not (no and _later_main_art(lines, i, no)) and not any(_ADDENDA_LINE.match(x) for x in lines[i + 1:])
 _HANG_CH = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 _MOK_CH = "가나다라마바사아자차카타파하"
 
@@ -582,7 +620,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
         split_lines.append(ln[cut:].strip())
     split_lines = [x for ln in split_lines for x in (_split_del_range(ln) if "삭" in ln else [ln])]
 
-    split_lines = _drop_toc(split_lines)
+    split_lines = _drop_toc(_join_appx_heads(split_lines))
     arts, chapters = [], []
     pre, add, appx = [], [], []
     zone = "pre"            # pre → body → addenda → appendix
@@ -594,7 +632,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
                 zone = "addenda"
                 add.append(ln)
                 continue
-            if _appx_head(ln) and arts:
+            if arts and (_appx_head(ln) or _appx_soft(split_lines, li, arts[-1]["no"])):
                 zone = "appendix"
                 appx.append(ln)
                 continue
@@ -643,7 +681,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
             elif cur is not None:
                 cur["lines"].append(ln)
         elif zone == "addenda":
-            if _appx_head(ln):
+            if _appx_head(ln) or _appx_soft(split_lines, li):
                 zone = "appendix"
                 appx.append(ln)
             else:
@@ -1439,7 +1477,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
             if appendix or exist:
                 add("warn", "appx", "", f"본문에서 별표 {c}{_josa(c, ('을', '를'))} 인용하지만 별표가 없습니다.")
         cited_f = own_cites(r"별지\s*제?\s*(\d+)\s*호")
-        exist_f = set(re.findall(_OPEN + r"별지\s*제?\s*(\d+)\s*호", appendix or ""))
+        exist_f = set(re.findall(_OPEN + r"별지\s*(?:서식)?\s*제?\s*(\d+)", appendix or ""))     # “(별지 3)”·“(별지서식1)”·“(별지 제8-1호 서식)”도
         for c in sorted(cited_f - exist_f, key=int):
             if appendix or exist_f:
                 add("warn", "appx", "", f"본문에서 별지 제{c}호 서식을 인용하지만 서식이 없습니다.")
@@ -1472,7 +1510,7 @@ _SYN_BASE = {
     "경조사비": ["경조금", "경조사"], "축의금": ["경조금", "경조사"], "조의금": ["경조금", "경조사"], "재택": ["재택근무"],
 }
 # 자문 질의에만 쓰는 구어 → 내규 표기(“계산해” → 산정, “70만원 넘는” → 초과, “보관 기간” → 보유). 개정 대상 고르기(유사 검색)에는 넣지 않는다
-_ADV_SYN = {"보관": ["보유", "보존"], "이의신청": ["재심의", "재심"], "이월": ["저축"], "정족수": ["출석", "과반수"], "경조휴가": ["특별휴가", "청원휴가"], "경조사휴가": ["특별휴가", "청원휴가"], "깎여": ["감액"], "깎이": ["감액"], "깎아": ["감액"], "선물": ["금품등", "금품"], "영상": ["영상정보", "화상정보"]}
+_ADV_SYN = {"병가": ["인병휴가", "질병휴가"], "질병휴직": ["인병휴직"], "보관": ["보유", "보존"], "이의신청": ["재심의", "재심"], "이월": ["저축"], "정족수": ["출석", "과반수"], "경조휴가": ["특별휴가", "청원휴가"], "경조사휴가": ["특별휴가", "청원휴가"], "깎여": ["감액"], "깎이": ["감액"], "깎아": ["감액"], "선물": ["금품등", "금품"], "영상": ["영상정보", "화상정보"]}
 _ADV_COVER = {"계산": ["산정"], "넘는": ["초과"], "넘으면": ["초과"]}   # 검색어는 늘리지 않고 ‘함께 다룬 조문’ 판정에만 쓰는 구어
 _SYN = dict(_SYN_BASE)
 _SYN.update({str(k): [str(x) for x in v if str(x).strip()] for k, v in
@@ -5878,7 +5916,7 @@ _ADV_QSTOP = {"얼마", "얼마나", "얼마까지", "얼마씩", "언제까지"
               "있나요", "없나요", "받을", "받나요", "받아야", "하면", "되면", "되는", "하는", "다른", "해야", "해도", "되어", "인가요",
               "알려", "알려줘", "알려주세요", "궁금", "궁금합니다", "나오", "나와", "주나", "줘야", "되요", "돼요", "경우에", "때", "가능", "가능한가요", "필요", "필요한가요", "내규",
               "규정상", "규정에", "따르면", "기준", "연간", "서면", "이야", "뭐야", "뭔가요", "있어", "돼", "되나",
-              "그럼", "그러면", "그리고", "그런데", "그래서", "그건", "쓰면", "써도", "쓸", "되는지", "하는지"}
+              "최대", "최소", "최장", "최고", "상한은", "그럼", "그러면", "그리고", "그런데", "그래서", "그건", "쓰면", "써도", "쓸", "되는지", "하는지"}
 _ADV_TAIL = re.compile(r"(?:(?<=[가-힣]{2})이라면|(?<=[가-힣]{2})이면|인가요|이에요|예요|인지요|인지|나요|ㄴ가요|습니까|ㅂ니까|까요|으려면|려면|으면|면서|해야|이야|야|이죠|죠|은지|는지)$")
 _ADV_HA = re.compile(r"(?:하려면|하면|했는데|하는데|해서)$")          # “야근하면” → 야근(“겸하려면”은 두 글자가 안 남아 위 규칙으로)
 # 구어 용언 어미 — “가능해·계산해·포함되·결재하·임신한” → 가능·계산·포함·결재·임신(어간이 원문에 있을 때만 뗀다)
@@ -5921,6 +5959,14 @@ _ADV_GENERIC = {"기간", "절차", "방법", "대상", "지급", "사용", "신
                 "포함", "해당", "인정"}
 
 
+_DUR_Q = re.compile(r"몇\s*(?:년|개월|달|일)|며칠|최대|얼마나|얼마\s*동안|기간|언제까지")
+
+
+def _leave_term(w: str, q: str) -> list:
+    """“육아휴직은 몇 년” — 휴직기간 조는 “제53조제2항제4호에 따른 휴직기간은 …”이라고만 적어 ‘육아휴직’이라는 말이 없다."""
+    return ["휴직기간"] if re.fullmatch(r"[가-힣]{1,6}휴직", w or "") and _DUR_Q.search(q or "") else []
+
+
 def _adv_query(q: str, user_syn=None):
     """질의 → (검색 문장, 검색어, 어디에도 없는 검색어, 낱말 묶음). 묻는 말을 빼고, 본문에 없는 4자 이상 복합어는 두 글자씩 나눠 본다
     (“연차휴가” → 연차·휴가: 원문은 “연차유급휴가”). 일상어는 내규 용어를 더한다(“출장비” → 여비).
@@ -5948,7 +5994,7 @@ def _adv_query(q: str, user_syn=None):
     for w in words:
         parts = [w[i:i + 2] for i in range(0, len(w) - 1, 2)] if re.fullmatch(r"[가-힣]{4,}", w) else []
         parts = [p for p in parts if p in corpus and p not in _ADV_QSTOP]
-        syn = _syn(w) + [x for x in usyn.get(w, []) + _ADV_SYN.get(w, []) if re.sub(r"\s+", "", x) in corpus and x not in _syn(w)]   # 화면에서 더한 동의어·자문용 구어
+        syn = _syn(w) + [x for x in usyn.get(w, []) + _ADV_SYN.get(w, []) + _leave_term(w, q) if re.sub(r"\s+", "", x) in corpus and x not in _syn(w)]   # 화면에서 더한 동의어·자문용 구어
         if w not in corpus and not syn:
             miss.append(w)                                    # 원문에 그대로는 없는 말(“가족수당”) — 쪼갠 말로 찾아도 단정하지 않는다
         use = parts if parts and (w not in corpus or len(w) >= 4) else []
@@ -5992,6 +6038,12 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
         for a in g["articles"][:3]:
             w = 0.4 if _ADV_WEAK_TITLE.match(str(a.get("title") or "").strip()) else 1.0                       # 목적·정의·기타 조는 뒤로
             flat.append((a["score"] * w * tboost, g["slug"], a["no"]))
+    lv = [w["w"] for w in groups if _leave_term(w["w"], q)]
+    if lv and not any(re.sub(r"\s+", "", a["title"]) in lv for r in regs.values() for a in r["articles"]):   # “육아휴직은 몇 년” → 제30조(휴직기간)을 맨 앞에(제68조(육아휴직)처럼 따로 정한 조가 없을 때)
+        best = max([x[0] for x in flat if x[0] < 1e6] or [1.0])
+        for r in regs.values():
+            if (not slug or r["slug"] == slug) and not _ADV_SUBGROUP.search(r["title"]):
+                flat += [(best * 1.2, r["slug"], a["no"]) for a in r["articles"] if not a["deleted"] and re.sub(r"\s+", "", a["title"]) == "휴직기간"]
     # 질의 낱말이 내규명이면(“공무국외출장 …”) 그 내규 안에서 나머지 낱말(쪼갠 말 포함)이 나오는 조문을 앞에
     top0 = max([x[0] for x in flat if x[0] < 1e6] or [1.0])
     for r in regs.values():

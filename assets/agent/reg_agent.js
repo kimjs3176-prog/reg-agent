@@ -1609,8 +1609,8 @@ function raDelAppx(A, t, ids){
 const RA_VQ_UP=/늘려|늘리|확대|연장|상향|올려|올리|인상|높여|높이/, RA_VQ_DN=/줄여|줄이|축소|단축|하향|내려|내리|인하|낮춰|낮추/;
 // 그 낱말에 붙은 값들. 셈하는 값(“누계 8시간은 병가 1일로 계산한다”)은 고칠 값이 아니다. lim: 한도를 정한 값(“연 60일의 범위 안에서 병가를”)
 function raVqSpots(body, q){
-  const s=String(body||''), K=raVqKeyRe(q.key), U=q.unit==='원'?'(?:만\\s*원|천\\s*원|원)':q.unit==='%'?'(?:%|퍼센트)':q.unit==='명'?'(?:명|인)':q.unit, N=`(?<![\\d,.])\\d[\\d,]*(?:\\.\\d+)?\\s*${U}`, out=[];
-  const put=(i,x)=>{ if(out.some(o=>o.i===i)) return; const post=s.slice(i+x.length);
+  const s=String(body||''), K=(q.unit==='원'&&q.key.length===2?'(?<![가-힣])':'')+raVqKeyRe(q.key), U=q.unit==='원'?'(?:만\\s*원|천\\s*원|원)':q.unit==='%'?'(?:%|퍼센트)':q.unit==='명'?'(?:명|인)':q.unit, N=`(?<![\\d,.])\\d[\\d,]*(?:\\.\\d+)?\\s*${U}`, out=[];
+  const put=(i,x)=>{ if(out.some(o=>o.i===i)||/[=＝×]\s*$/.test(s.slice(0,i))) return; const post=s.slice(i+x.length);   // “(1식=8,330원)”은 셈식
     if(/^\s*(?:은|는|을|를)?\s*\d+\s*(?:시간|분|일)/.test(post)||/^\s*(?:으로|로)\s*(?:계산|환산|본다|보아|보며|간주|산정|친다)/.test(post)||(q.noQuo&&RA_VQ_QUO.test(post))||(!q.thr&&/^\s*(?:을|를)?\s*(?:이상|초과|미만|넘)/.test(post))) return;   // “30일 이상 계속되는 경우”·“6일을 초과하면”은 조건이다
     const v=raVqAmt(x); if(!isFinite(v)||v===q.val||(q.dir>0&&v>q.val)||(q.dir<0&&v<q.val)) return;
     out.push({i, s:x, v, lim:/^\s*(?:의\s*)?(?:범위|한도|이내)/.test(post)}); };
@@ -1619,6 +1619,14 @@ function raVqSpots(body, q){
   if(!out.length){ const c=new RegExp(`(${N})(?:\\s*간)?(?:\\s*의)?\\s*(?:[가-힣]{1,4}\\s+)?${K}`,'g'); while((m=c.exec(s))) put(m.index, m[1]); }
   return out.sort((x,y)=>x.i-y.i); }
 // 조 제목이 그 말일 때(“징계 시효” ↔ 제51조(징계사유의 시효)) — 첫 항의 본문(괄호·단서 밖)에 같은 단위의 값이 하나뿐이면 그 값
+// “광역시 숙박비를 9만원으로” — 표의 한 칸에 지역마다 값을 적은 꼴(“실비(상한액: 특별시 100,000, 광역시 80,000, 그 외 지역 70,000)”)
+const RA_VQ_PLACE=[[/서울|(?<![가-힣])특별시/,'(?:서울(?:특별시)?|(?<![가-힣])특별시)'],[/광역시/,'광역시'],[/제주/,'제주(?:특별자치도|도)?'],[/(?:그\s*[외밖]|기타|나머지)(?:의|에)?\s*지역/,'(?:그\\s*[외밖]|기타|나머지)(?:의|에)?\\s*지역']];
+function raVqPlace(text){ const L=RA_VQ_PLACE.filter(p=>p[0].test(String(text))); return L.length===1?L[0][1]:''; }
+function raVqPlaceSpots(body, q, P){
+  const s=String(body||''), out=[]; if(!new RegExp(raVqKeyRe(q.key)).test(s)) return out;
+  const re=new RegExp(`${P}[^\\d|]{0,18}?(\\d{1,3}(?:,\\d{3})+)(?:\\s*원)?`,'g'); let m;
+  while((m=re.exec(s))){ const x=m[1], i=m.index+m[0].indexOf(x), v=raVqAmt(x+'원'); if(v===q.val||(q.dir>0&&v>q.val)||(q.dir<0&&v<q.val)) continue; out.push({i,s:x,v}); }
+  return out; }
 function raVqSwap(body, L, val){ let b=String(body||''); [...L].reverse().forEach(o=>{ b=b.slice(0,o.i)+raVqFmtAmt(val,o.s)+b.slice(o.i+o.s.length); }); return {n:L.length, body:b, olds:L.map(o=>o.s.replace(/\s+/g,''))}; }
 function raVqByTitle(c, q){
   const T=String(c.title||'').replace(/\s+/g,''); const kw=raArr(q.fullW).length?q.fullW:[q.key]; if(!kw.every(w=>raVqKeyNear(T,w))) return [];
@@ -1641,14 +1649,18 @@ function raVqApply(A, text){
   if(sp.some(x=>x.L.some(o=>o.lim))&&new Set(sp.flatMap(x=>x.L.map(o=>o.v))).size>1) sp=sp.map(x=>({c:x.c, L:x.L.filter(o=>o.lim)}));   // 값이 여럿이면 한도를 정한 값만
   if(!sp.some(x=>x.L.length)) sp=live.map(c=>({c, L:raVqByTitle(c,q)}));
   sp.forEach(({c,L})=>{ const r=raVqSwap(c.body,L,q.val); if(r.n){ const neu=neuOf(r.olds[0]); plan.push([c,r.body,r.olds,`${raLbl(c.no)} ${r.olds.join('·')} → ${neu}`,0,{col:'',where:'',old:[...new Set(r.olds)].join('·'),neu}]); } });
-  raArr(A.appx).forEach(x=>{ if(x.type==='delete') return; const t=raVqInTable(x.body,q), r=t&&t.n?t:raVqSwap(x.body,raVqSpots(x.body,q),q.val);
+  const place=q.unit==='원'?raVqPlace(tx):'';
+  raArr(A.appx).forEach(x=>{ if(x.type==='delete') return; const t=place?null:raVqInTable(x.body,q);
+    if(place){ const L=raVqPlaceSpots(x.body,q,place); if(!L.length) return; const olds=L.map(o=>o.s), neu=q.val.toLocaleString('en-US'); let b=String(x.body); [...L].reverse().forEach(o=>{ b=b.slice(0,o.i)+neu+b.slice(o.i+o.s.length); });
+      plan.push([x,b,olds.map(o=>o+'원'),`${x.id} ${olds.join('·')} → ${neu}`,1,{col:'',where:'',old:[...new Set(olds)].join('·')+'원',neu:neu+'원'}]); return; }
+    const r=t&&t.n?t:raVqSwap(x.body,raVqSpots(x.body,q),q.val);
     if(r.n){ const tb=t&&t.n, u=q.unit==='원'?'원':q.unit, neu=tb?raVqFmt(q.val,t.olds[0],'')+u:neuOf(r.olds[0]);
       plan.push([x,r.body,tb?t.olds.map(o=>o+u):r.olds,tb?`${x.id} 표 “${t.col}” 열 ${t.where.join('·')} ${[...new Set(t.olds)].join('·')} → ${raVqFmt(q.val,t.olds[0],'')}`:`${x.id} ${r.olds.join('·')} → ${neu}`,1,
         tb?{col:t.col,where:t.where.join('·'),old:[...new Set(t.olds)].map(o=>o+u).join('·'),neu}:{col:'',where:'',old:[...new Set(r.olds)].join('·'),neu}]); } });
   // “서울 숙박비”인데 서울이 나오지 않는 별표(친지 집 숙박 기준)의 값, 열 배 넘게 달라지는 값(1일 → 90일)은 그 값이 아닐 가능성이 크다 — 손대지 않는다
   const ctx=raVqCtxWords(tx,q.key,'').filter(w=>!/\d/.test(w)&&!String(q.full).includes(w)&&!RA_VQ_UP.test(w)&&!RA_VQ_DN.test(w));
   for(let i=plan.length-1;i>=0;i--){ const p=plan[i], src=(String(p[0].head||p[0].title||'')+String(p[0].body||'')).replace(/\s+/g,''), v0=raVqAmt(p[2][0]);
-    if((p[4]&&ctx.length&&!ctx.some(w=>src.includes(w)))||(v0>0&&(q.val/v0>10||v0/q.val>10))) plan.splice(i,1); }
+    if((p[4]&&!place&&ctx.length&&!ctx.some(w=>src.includes(w)))||(v0>0&&(q.val/v0>10||v0/q.val>10))) plan.splice(i,1); }
   if(!plan.length) return {q, n:0, notes:[]};
   const vals=new Set(plan.flatMap(p=>p[2]).map(o=>raVqNum(String(o).replace(/[^\d,.]/g,''),String(o).replace(/[\d,.\s]/g,''))));
   if(vals.size>1){                                                // “일수를 20일로” — 1일·5일·30일이 다 걸리면 어느 것인지 사람도 헷갈린다. 추측하지 않는다
