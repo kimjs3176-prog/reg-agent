@@ -2051,6 +2051,32 @@ def _std_articles(title: str, purpose: str, kind: str, head_ga: str) -> list:
         who = (f"{_thing_obj(subj)} 사용하려는" if thing else f"{core}{_josa(core, ('을', '를'))} 하려는")
         out += [("신청", f"{who} 직원은 ○일 전까지 다음 각 호의 사항을 적어 ○○부서의 장에게 신청하여야 한다.\n1. 신청인의 소속과 성명\n2. {'사용 ' if thing else ''}목적과 기간\n3. 그 밖에 필요한 사항"),
                 ("승인", "① ○○부서의 장은 제5조에 따른 신청을 받으면 ○일 이내에 승인 여부를 정하여 신청인에게 알려야 한다.\n② ○○부서의 장은 신청한 내용이 사실과 다르거나 승인한 목적과 다르게 쓰인 때에는 승인을 취소할 수 있다.")]
+    if not thing and re.search(r"(?:포상|표창)$", subj):
+        return out[:1] + [
+            ("포상 대상", f"{subj}의 대상은 다음 각 호의 어느 하나에 해당하는 사람으로 한다.\n1. ○○\n2. ○○"),
+            ("포상의 종류", "① 포상의 종류는 다음 각 호와 같다.\n1. ○○: 상장과 ○○원 이내의 포상금\n2. ○○\n② 포상금은 예산의 범위에서 지급한다."),
+            ("추천", "부서의 장은 제5조에 해당하는 사람이 있으면 ○월 ○일까지 공적조서를 붙여 ○○부서의 장에게 추천하여야 한다."),
+            ("심사 및 결정", f"① ○○부서의 장은 제7조에 따라 추천된 사람의 공적을 확인하여 ○○위원회의 심사를 거쳐야 한다.\n② 포상 대상자는 제1항에 따른 심사 결과에 따라 {head_ga} 결정한다."),
+            ("포상의 제한", "다음 각 호의 어느 하나에 해당하는 사람은 포상 대상에서 제외한다.\n1. 징계 절차가 진행 중인 사람\n2. ○○"),
+            ("포상의 취소", f"{ORG['head']}{_josa(ORG['head'], ('은', '는'))} 거짓 공적으로 포상을 받은 사실을 확인하면 포상을 취소하고 상장과 포상금을 회수하여야 한다."),
+            ("기록", "○○부서의 장은 포상 내용을 포상대장과 인사기록에 적어야 한다.")]
+    if not thing and re.search(r"(?:지원|장려|보조)$", subj):      # 돈·물품을 주는 내규 — 대상·내용·신청·선정·정산·환수
+        noun = core if core.endswith(("지원", "장려", "보조")) else core + " 지원"
+        return out[:1] + [
+            ("지원 대상", f"{noun}{_josa(noun, ('은', '는'))} 다음 각 호의 요건을 모두 갖춘 경우에 한다.\n1. ○○\n2. ○○"),
+            ("지원 내용", "① 지원하는 내용은 다음 각 호와 같다.\n1. ○○: ○○원 이내\n2. ○○\n② 제1항에 따른 지원은 예산의 범위에서 한다."),
+            ("신청", "지원을 받으려는 사람은 ○월 ○일까지 신청서에 다음 각 호의 서류를 붙여 ○○부서의 장에게 제출하여야 한다.\n1. ○○ 계획서\n2. 그 밖에 ○○부서의 장이 필요하다고 인정하는 서류"),
+            ("선정", "① ○○부서의 장은 제7조에 따른 신청 내용을 검토하여 지원 여부와 금액을 정한다.\n② ○○부서의 장은 제1항에 따라 정한 결과를 신청한 날부터 ○일 이내에 신청인에게 알려야 한다."),
+            ("정산", "지원을 받은 사람은 사용을 마친 날부터 ○일 이내에 사용 내역과 증명 서류를 ○○부서의 장에게 제출하여야 한다."),
+            ("지원 중지 및 환수", "○○부서의 장은 다음 각 호의 어느 하나에 해당하면 지원을 중지하거나 이미 지급한 금액의 전부 또는 일부를 환수할 수 있다.\n1. 거짓이나 그 밖의 부정한 방법으로 지원을 받은 경우\n2. 지원 목적과 다르게 사용한 경우\n3. 정당한 사유 없이 제9조에 따른 정산을 하지 않은 경우")]
+    if not thing and re.search(r"교육|연수|훈련", subj):
+        ed = core
+        return out[:1] + [
+            ("교육계획", f"① ○○부서의 장은 매년 ○월까지 다음 연도의 {ed} 계획을 수립하여야 한다.\n② 제1항에 따른 계획에는 다음 각 호의 사항이 포함되어야 한다.\n1. 목표와 기본 방향\n2. 과정별 대상·기간과 내용\n3. 소요 예산"),
+            ("대상 및 시간", f"{ed}의 대상은 ○○으로 하고, 연간 ○시간 이상으로 한다."),
+            ("교육 방법", "교육은 집합교육, 온라인교육 또는 외부기관 위탁의 방법으로 할 수 있다."),
+            ("이수 관리", "① 교육을 마친 사람은 ○일 이내에 이수를 증명하는 자료를 ○○부서의 장에게 제출하여야 한다.\n② ○○부서의 장은 교육 이수 현황을 기록하고 ○년간 보관하여야 한다."),
+            ("평가", "○○부서의 장은 교육 결과를 연 ○회 이상 평가하고, 그 결과를 다음 연도 계획에 반영하여야 한다.")]
     out.append(("준수사항", "직원은 다음 각 호의 사항을 지켜야 한다.\n1. ○○\n2. ○○\n3. ○○"))
     if thing:
         out += [("기록 관리", "○○부서의 장은 사용 현황을 관리대장에 기록하고 ○년간 보관하여야 한다."),
@@ -2071,6 +2097,10 @@ def template_enact(b: dict) -> dict:
     # “안전관리에 관한 사항을 정함” → “안전관리” (뒤에 “에 필요한 사항”을 붙이므로 겹치지 않게)
     purpose = re.sub(r"\s*(?:을|를)?\s*(?:정|규정|마련)(?:함|한다|하기\s*위함|하기\s*위하여|하기\s*위해|하려는\s*것임|하고자\s*함|하려\s*함)(?:을\s*목적으로\s*(?:함|한다))?$", "", purpose)
     purpose = re.sub(r"\s*(?:에\s*관한|에\s*필요한)\s*사항$", "", purpose).strip() or "○○"
+    if _purpose_of(title) != purpose and _nk(_purpose_of(title)).startswith(_nk(purpose)):
+        purpose = _purpose_of(title)                          # “업무용 노트북” → “업무용 노트북 관리”(“업무용 노트북에 필요한 사항”은 어색하다)
+    term = re.sub(r"\s*(?:운영|관리|이용|사용|활용|지원|보조|장려|포상|운용)$", "", _purpose_of(title)) or "○○"
+    term = "○○" if re.search(r"(?:위원회|협의회|심의회)$", term) else term      # 위원회는 제4조가 설치를 정한다
     dels = b.get("delegations") or []
     basis = ""
     if dels:
@@ -2090,7 +2120,7 @@ def template_enact(b: dict) -> dict:
     arts = [
         {"no": "1", "title": "목적", "body": purpose_body},
         {"no": "2", "title": "정의",
-         "body": f"이 {kind}에서 사용하는 용어의 뜻은 다음과 같다.\n1. “○○”이란 ○○을 말한다.\n2. “△△”이란 △△을 말한다."},
+         "body": f"이 {kind}에서 사용하는 용어의 뜻은 다음과 같다.\n1. “{term}”{'이란' if term == '○○' else _josa(term, ('이란', '란'))} ○○을 말한다.\n2. “△△”이란 △△을 말한다."},
         {"no": "3", "title": "적용범위",
          "body": f"{purpose if purpose != '○○' else '○○'}에 관하여 다른 내규에 특별한 규정이 있는 경우를 제외하고는 이 {kind}에서 정하는 바에 따른다."},
     ]
@@ -2109,7 +2139,7 @@ def template_enact(b: dict) -> dict:
                     f"\n1. ○○\n2. ○○")
         arts.append({"no": str(n), "title": t or "○○", "body": body})
         n += 1
-    if n == 4 and not parent and not dels and not (b.get("outline") or b.get("refs")):   # 담을 내용을 적지 않았으면 내규 성격에 맞는 표준 조로 채운다
+    if n == 4 and not parent and not dels and not outline_sections(b.get("outline")) and not any(isinstance(r, dict) and r.get("org") for r in b.get("refs") or []):   # 담을 내용을 적지 않았으면 내규 성격에 맞는 표준 조로 채운다
         for t, body in _std_articles(title, purpose, kind, head_ga):
             arts.append({"no": str(n), "title": t, "body": body})
             n += 1
@@ -2603,6 +2633,16 @@ def _with_layouts(r: dict) -> list:
     return blocks
 
 
+# 어느 내규에나 나와 주제가 되지 못하는 말
+_TOPIC_GENERIC = _TGT_WEAK | {"운영", "관리", "지원", "업무", "이용", "활용", "처리", "시행", "설치", "임직원", "부서", "사항", "규정", "규칙", "지침", "세칙", "요령",
+                              "내규", "제도", "계획", "추진", "실시", "근무", "교육", "사업", "시설", "정보", "구성", "출근", "동반", "사내", "우리", "기관", "평가", "포상"}
+
+
+def _topic_words(title: str) -> list:
+    """내규명에서 주제를 가리키는 말 — “직원 동호회 지원 지침” → [동호회]. 남는 말이 없으면 빈 목록(가리지 않는다)."""
+    return [t for t in _tokens(_purpose_of(title)) if t not in _TOPIC_GENERIC and t != "○○" and len(t) >= 2]
+
+
 @bp.route("/api/regagent/similar", methods=["POST"])
 def ra_similar():
     b = _body()
@@ -2611,6 +2651,9 @@ def ra_similar():
         return jsonify({"success": False, "error": "검색할 내용을 입력하세요."}), 400
     lim = _clamp_int(b.get("limit"), 1, 15, 8)
     res = similar_search(q[:600], b.get("exclude") or "", lim)
+    if b.get("topic"):                                       # 제정: 주제 말(“동호회”)이 없는 조문은 비슷한 규정이 아니다
+        ts = _topic_words(str(b.get("title") or q))
+        res["regs"] = [g for g in res["regs"] if (g.update(articles=[a for a in g["articles"] if any(t in re.sub(r"\s+", "", a["title"] + a["body"]) for t in ts)]) or g["articles"])] if ts else res["regs"]
     return jsonify({"success": True, **res})
 
 
@@ -5586,6 +5629,8 @@ def ra_graph():
 # 12. 에이전트 모드 — 한 문장 지시 → 작업 계획(종류·대상 내규·조문·의도)
 # ══════════════════════════════════════════════════════════════════════════
 _ENACT_RE = re.compile(r"(제정|새로\s*만들|새\s*(?:내규|규정|규칙|지침)|만들어\s*(?:줘|주세요|야)|만들고\s*싶|신규\s*(?:내규|규정|지침))")
+# 만들라는 말은 없지만 새 내규가 있어야 한다는 말 — 이미 있는 내규·조문을 가리키면 개정으로 본다(_soft_enact)
+_ENACT_SOFT = re.compile(r"(?:(?:내규|규정|규칙|지침|세칙|기준|요령|매뉴얼|가이드라인)(?:을|를)?\s*새로\s*(?:정하|정해|마련|세우|쓰|작성)|(?:에\s*(?:대한|관한)|관련)\s*(?:내규|규정|규칙|지침|세칙|매뉴얼|가이드라인)(?:이|가)\s*(?:없어|필요))")
 _BULK_RE = re.compile(r"[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:을|를|에서)\s*[“\"'「]?([가-힣A-Za-z0-9·()\s]{2,24}?)[”\"'」]?\s*(?:으로|로)\s*[가-힣\s]{0,14}?(?:바꾸|바꿔|바뀌|변경|정비|교체|고치|고쳐)")
 # 앞이 숫자·쉼표면 잡지 않는다(“25,000원→30,000원”의 “000원”을 낱말로 읽지 않게)
 _ARROW_RE = re.compile(r"(?:(?<![\d,.，가-힣A-Za-z0-9·()])|(?<=[.,，)）])(?!\d))(?!\d+[.)）])[“\"'「‘]?([가-힣A-Za-z0-9·()]{2,24})[”\"'」’]?\s*(?:→|->|=>)\s*[“\"'「‘]?([가-힣A-Za-z0-9·()]{2,24})[”\"'」]?")
@@ -5725,6 +5770,17 @@ def _repeal_req(t: str) -> bool:
     return bool(k) and any(_nk(r["title"]) == k for r in all_regs())
 
 
+def _soft_enact(t: str) -> bool:
+    """“생성형 AI 사용에 대한 내규가 필요해” — 그 주제를 다루는 내규가 없을 때만 새 내규로 본다."""
+    m = _ENACT_SOFT.search(t)
+    if not m or re.search(r"(?:규정|규칙|지침|세칙|요령)(?:에|의|에서|\s+제\s*\d+\s*조)?\s+\S.*(?:내규|규정|규칙|지침|세칙|기준|요령|매뉴얼|가이드라인)", t[:m.end()]):
+        return False
+    head = re.split(r"\s*(?:에\s*(?:대한|관한)|관련)?\s*(?:내규|규정|규칙|지침|세칙|기준|요령|매뉴얼|가이드라인)", t[:m.end()])[0]
+    words = [w for w in (_nk(x) for x in head.split()) if len(w) >= 2 and w not in _TOPIC_GENERIC and w not in ("새로", "신규", "관련")]
+    known = _nk(" ".join(r["title"] + " " + " ".join(a["title"] for a in r["articles"]) for r in all_regs()))
+    return bool(words) and not all(w in known for w in words)
+
+
 def _new_reg_req(t: str) -> bool:
     """“드론 안전관리 규정 신설해줘” — 이름을 대고 신설·도입·마련하라는 요청이 새 내규를 뜻하는지.
     ‘휴가 규정 신설’처럼 기존 내규가 다루는 말이면 조항을 넣으라는 뜻일 때가 많아 개정으로 둔다."""
@@ -5835,18 +5891,33 @@ def heuristic_plan(req: str) -> dict:
                     arts=[law_art_no] if (law_art and lm == law_art and law_art_no) else [re.sub(r"\s+", "", x) for x in re.findall(_REQ_ART, t)])
         plan["reasoning"].append(f"상위 법령 「{plan['law']}」 개정에 따른 영향 분석으로 판단")
         return plan
-    if (_ENACT_RE.search(t) or _new_reg_req(t)) and not re.search(r"개정", t):
+    if (_ENACT_RE.search(t) or _new_reg_req(t) or _soft_enact(t)) and not re.search(r"개정", t):
         # “업무용 드론을 안전하게 운영하기 위해 드론 운영지침을 새로 만들어줘” — 목적 구절은 떼어 목적으로, 내규명은 나머지에서
         why, t_name = "", t
         pm = re.match(r"\s*(.{4,80}?)\s*(?:을|를)?\s*위(?:해서|해|하여|한)\s+(.+)$", t) or re.match(r"\s*(.{4,80}?)\s*(?:하려고|하고자)\s+(.+)$", t)
+        if not pm:
+            pm = re.match(r"\s*(.{4,80}?도록)\s+(.+)$", t)                  # “직원들이 드론을 안전하게 쓰도록 규정 만들어줘”
         if pm and not re.search(r"(?:제정|신설|마련|도입)$", pm.group(1)):      # “규정을 제정하려고 해”의 앞말은 목적이 아니라 내규명이다
             why, t_name = pm.group(1).strip(), pm.group(2)
-        tm = re.search(r"([가-힣A-Za-z0-9·\s]{2,30}?(?:규정|규칙|지침|요령|기준|세칙|가이드라인|매뉴얼))", t_name)
+        tm = re.search(r"([가-힣A-Za-z0-9·\s]{2,30}?(?:규정|규칙|지침|요령|기준|세칙|강령|헌장|수칙|예규|관리계획|가이드라인|매뉴얼)(?:\s*(?:시행\s*)?(?:세칙|규칙)(?![가-힣]*\s*제\s*\d))?)", t_name)   # “여비규정 시행세칙”까지
         title = re.sub(r"^(새로운?|신규|새)\s*", "", tm.group(1).strip()) if tm else ""
-        if not title:                                  # “드론 관련 내규를 새로 만들어줘” → “드론 운영지침”
-            kw = compare_keyword(t)
+        bare = re.match(r"\s*(?:새로운?\s*)?(규정|규칙|지침|매뉴얼|가이드라인|내규)", t_name) if why and not title else None
+        if bare:                                       # 이름 없이 “규정”뿐 — 앞말의 대상에서 이름을 짓는다(“드론을 … 쓰도록 규정” → 드론 운영규정)
+            ob = re.search(r"([가-힣A-Za-z0-9]{2,12}?)(?:을|를)\s", why + " ")
+            sfx = "지침" if bare.group(1) == "내규" else bare.group(1)
+            title = f"{ob.group(1)} 운영{sfx}" if ob else ""
+        nm = re.search(r"(?:^|[,.]\s*)([가-힣A-Za-z0-9·\s]{2,30}?)\s*(?:에\s*(?:대한|관한)|관련)\s*내규", t_name) if not title else None
+        if nm:                                         # “생성형 AI 사용에 대한 내규” → 생성형 AI 사용 지침
+            title = nm.group(1).strip() + (" 지침" if re.search(r"(?:사용|이용|활용|운영|관리|지원|처리)$", nm.group(1).strip()) else " 운영지침")
+        title = re.sub(r"(?:에\s*대한|관련)\s*(규정|규칙|지침|세칙|매뉴얼|가이드라인)$", r"\1", title)
+        if not title and not bare:                     # “드론 관련 내규를 새로 만들어줘” → “드론 운영지침”
+            kw = compare_keyword(re.sub(r"(?<![가-힣])(?:하나|한\s*개|좀|하나만)(?![가-힣])", " ", t))
             title = f"{kw} 운영지침" if kw else ""
-        core = re.sub(r"\s*(시행세칙|운영지침|운영규정|운영규칙|관리규정|관리규칙|관리지침|규정|규칙|세칙|지침|요령|기준|가이드라인|매뉴얼)$", "", title).strip()
+        core = re.sub(r"\s*(?:시행세칙|시행규칙)$", "", title)
+        core = re.sub(r"\s*(시행세칙|운영지침|운영규정|운영규칙|관리규정|관리규칙|관리지침|규정|규칙|세칙|지침|요령|기준|강령|헌장|수칙|예규|가이드라인|매뉴얼)$", "", core).strip()
+        core = re.sub(r"\s*에\s*관한$", "", core)
+        if re.search(r"도록$", why):                    # “…쓰도록”은 조문에 넣을 명사구가 되지 않는다 — 배경에만 남긴다
+            plan["background"], why = why, ""
         purpose = _noun_purpose(why) if why else ""                         # “업무용 드론을 안전하게 운영하기” → “업무용 드론의 안전한 운영”
         plan.update(mode="enact", title=title, purpose=purpose or (f"{core}에 관한 사항" if core else ""), contents="")
         if why:
