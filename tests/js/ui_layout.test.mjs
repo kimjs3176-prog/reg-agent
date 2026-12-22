@@ -77,3 +77,9 @@ test('“제N조 뒤에 ○○ 신설” 요청을 읽는다', () => {
   assert.equal(q('재택근무 지침을 새로 만들어줘'), null);
   assert.equal(f.raInsNo(5, 0, new Set(['5', '5의2'])), '5의3');
 });
+test('별표 표: 옆으로 합친 머리 칸은 한 칸으로 그린다', () => {
+  const f = new Function('escHtml', fn(html, '_annexMdHtml') + '\nreturn _annexMdHtml;')(x => x);
+  const h = f('| 구분 | 운임 |  |  | 일비 |\n|---|---|---|---|---|\n| 원장 | 실비 |  | 1등 | 25,000 |', '');
+  assert.match(h, /<th colspan="3">운임<\/th><th>일비<\/th>/);
+  assert.equal((h.match(/<td>/g) || []).length, 5);
+});

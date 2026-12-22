@@ -449,7 +449,7 @@ console.log("11) 고장 난 버튼 — 최근 개정일순 정렬·내규 오류
     "내규 창 ⤢ = 크게 보기(전문 패널로 옮기지 않음), 툴팁에 없앤 'AI' 기능 없음");
   check(pi.includes('onclick="_wsOrig(7)"') && pi.includes('onclick="_wsToc(7)"') && pi.includes('onclick="wsRuleCheck(7)"'),
     "내규 창 머리에 목차·오류 점검·원본 보기(예전엔 ⤢ 전문 패널에만 있던 원본 보기)");
-  check(pz.includes("ws-pane ws-zoom") && pz.includes("⤡") && pz.includes('aria-pressed="true"'), "크게 본 상태: ws-zoom·⤡·눌림 표시(다시 그려도 유지)");
+  check(pz.includes("ws-pane ws-zoom") && pz.includes("원래") && pz.includes('aria-pressed="true"'), "크게 본 상태: ws-zoom·원래·눌림 표시(다시 그려도 유지)");
   check(pl.includes('onclick="wsExpand(7)"') && pl.includes("개정이력·비교·인쇄"), "법령 창 ⤢ 는 전체화면(개정이력·비교·인쇄)");
 }
 
@@ -468,6 +468,7 @@ console.log("13) 통합 검토 2차 고침 — 크게 보기를 닫으면 페이
   };
   const c13 = { document, window: win, _wsPanes: [{ id: 1, zoom: false }, { id: 2, zoom: false }] };
   vm.createContext(c13);
+  c13._icon = () => "";
   const zy = html.match(/let _wsZoomY=null;\n/);
   check(!!zy, "index.html 에 _wsZoomY(크게 보기 직전 페이지 위치)");
   vm.runInContext([zy ? zy[0] : "", ...["_wsZoomFace", "wsZoom", "_wsZoomOff", "_wsSyncZoom"].map(extract)].join("\n"), c13);
@@ -936,12 +937,12 @@ console.log("18) 전문 창 머리 도구 — 아이콘 뜻을 글자로(휴대�
   try { hl = vm.runInContext("wsPaneHtml({id:4,name:'민법',docType:'law',zoom:false}, '', {first:true,last:true})", c18); } catch (e) { hl = String(e); }
   const head = h => (h.match(/<header class="ws-pane-head"[\s\S]*?<\/header>/) || [""])[0];
   const hiH = head(hi), hlH = head(hl);
-  for (const w of ["알림", "목차", "점검", "원본", "내리기", "크게"]) check(hiH.includes(`<span class="ws-ic-l">${w}</span>`), `내규 창 머리에 '${w}' 글자`);
-  check(hlH.includes('<span class="ws-ic-l">알림</span>') && hlH.includes('<span class="ws-ic-l">전체</span>') && hlH.includes('<span class="ws-ic-l">내리기</span>'), "법령 창 머리: 알림·내리기·전체 글자");
+  for (const w of ["알림", "목차", "점검", "원본", "최소화", "크게"]) check(hiH.includes(`<span class="ws-ic-l">${w}</span>`), `내규 창 머리에 '${w}' 글자`);
+  check(hlH.includes('<span class="ws-ic-l">알림</span>') && hlH.includes('<span class="ws-ic-l">전체</span>') && hlH.includes('<span class="ws-ic-l">최소화</span>'), "법령 창 머리: 알림·최소화·전체 글자");
   check(/aria-label="닫기"[^>]*>✕</.test(hiH), "✕ 는 글자 없이 aria-label '닫기'");
   const btns = hiH.match(/<button[^>]*>[\s\S]*?<\/button>/g) || [];
   check(btns.length >= 7 && btns.every(b => /aria-label="|class="ws-ic-l"/.test(b)), "머리 단추마다 읽히는 이름(글자 또는 aria-label)");
-  check(vm.runInContext("_wsZoomFace(true)", c18).includes("원래") && vm.runInContext("_wsZoomFace(true)", c18).includes("⤡"), "크게 본 상태: ⤡ 원래");
+  check(vm.runInContext("_wsZoomFace(true)", c18).includes("원래") && vm.runInContext("_wsZoomFace(true)", c18).includes('data-i="unmax"'), "크게 본 상태: 원래 아이콘·글자");
   check(/b\.innerHTML=_wsZoomFace\(z\)/.test(extract("wsZoom")), "크게 보기 켜고 끌 때 글자도 함께 바뀜(textContent 로 지우지 않음)");
   check(html.includes(".ws-pane.ws-tight .ws-icon.ws-lbl{flex-direction:column;") && /@media\(max-width:640px\)\{\s*\.ws-pane-head \.ws-icon\.ws-lbl\{flex-direction:column;/.test(html),
     "좁은 창(480px 미만)·휴대폰: 글자를 아이콘 아래로(한 줄에 다 듦)");

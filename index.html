@@ -5666,8 +5666,8 @@ function _compactRevHist(host){
     let nodes=[], texts=[];
     const flush=()=>{
       if(!nodes.length) return;
-      const parsed=_revHistRows(texts.join(' '));
-      if(parsed && parsed.length>=3 && parsed.filter(r=>r.no).length>=2 && (!rows || parsed.length>rows.length)){
+      const parsed=_revHistRows(texts.join(' '));                  // 번호가 없어도 날짜마다 제정·개정이 붙어 있으면 이력이다('제정 2009. 8.24. | 개정 2017.10.24.')
+      if(parsed && parsed.length>=3 && (parsed.filter(r=>r.no).length>=2 || parsed.every(r=>r.kind!=='미표기')) && (!rows || parsed.length>rows.length)){
         rows=parsed; mixedNodes=nodes.slice();
       }
       nodes=[]; texts=[];
@@ -5689,13 +5689,14 @@ function _compactRevHist(host){
   const y0=Math.min(...rows.map(r=>r.y)), y1=Math.max(...rows.map(r=>r.y));
   const years=[]; if(y1-y0<=60) for(let y=y0;y<=y1;y++) years.push(y); else Object.keys(cnt).forEach(y=>years.push(+y));
   const id='rvh'+Math.random().toString(36).slice(2,8);
+  const hasNo=rows.some(r=>r.no), hasNote=rows.some(r=>r.note);        // 모두 빈 열은 그리지 않는다
   const wrap=document.createElement('div'); wrap.className='rv-hist';
   wrap.innerHTML=`<button type="button" class="rv-sum" aria-expanded="false" aria-controls="${id}" onclick="const t=document.getElementById('${id}'),o=t.hidden;t.hidden=!o;this.setAttribute('aria-expanded',o);this.querySelector('.rv-car').textContent=o?'접기 ▴':'표로 보기 ▾'">`+
       `<span>제·개정 이력 <b>${rows.length}건</b></span><span>${escHtml(first.kind)} ${escHtml(first.date)}</span>`+
       `<span>최근 ${escHtml(last.kind)} <b>${escHtml(last.date)}</b>${last.no?` (${escHtml(last.no)})`:''}</span><span class="rv-car">표로 보기 ▾</span></button>`+
     `<div class="rv-tl" aria-label="연도별 개정 횟수">${years.map(y=>`<span class="rv-y${cnt[y]?' on':''}" title="${y}년${cnt[y]?' '+cnt[y]+'건':' 개정 없음'}">${y}${cnt[y]>1?`<sup>${cnt[y]}</sup>`:''}</span>`).join('')}</div>`+
-    `<table class="rv-tbl" id="${id}" hidden><thead><tr><th>일자</th><th>구분</th><th>번호</th><th>비고</th></tr></thead><tbody>`+
-      rows.slice().reverse().map(r=>`<tr><td>${escHtml(r.date)}</td><td>${escHtml(r.kind)}</td><td>${escHtml(r.no)}</td><td>${escHtml(r.note)}</td></tr>`).join('')+
+    `<table class="rv-tbl" id="${id}" hidden><thead><tr><th>일자</th><th>구분</th>${hasNo?'<th>번호</th>':''}${hasNote?'<th>비고</th>':''}</tr></thead><tbody>`+
+      rows.slice().reverse().map(r=>`<tr><td>${escHtml(r.date)}</td><td>${escHtml(r.kind)}</td>${hasNo?`<td>${escHtml(r.no)}</td>`:''}${hasNote?`<td>${escHtml(r.note)}</td>`:''}</tr>`).join('')+
     `</tbody></table>`;
   if(mixedNodes){
     // Retain original DOM verbatim in a native disclosure, including ambiguous source numbering.
@@ -6810,9 +6811,12 @@ function _annexMdHtml(md, name){
   const lines=String(md||'').split('\n');
   let html='', rows=[];
   const cell=c=>escHtml(c.trim()).replace(/&lt;br&gt;/g,'<br>');
+  // 원본에서 옆으로 합친 머리 칸은 뒤가 빈칸으로 온다('운임 | | |') — 앞 칸에 합쳐 그린다
+  const heads=h=>{ const o=[]; h.forEach(c=>{ if(!c.trim()&&o.length) o[o.length-1].n++; else o.push({c,n:1}); });
+    return o.map(x=>`<th${x.n>1?` colspan="${x.n}"`:''}>${cell(x.c)}</th>`).join(''); };
   const flush=()=>{ if(!rows.length) return;
     const [h,...b]=rows;
-    html+='<div class="rf-tablewrap"><table class="rf-table annex-tbl"><thead><tr>'+h.map(c=>`<th>${cell(c)}</th>`).join('')+'</tr></thead>'+
+    html+='<div class="rf-tablewrap"><table class="rf-table annex-tbl"><thead><tr>'+heads(h)+'</tr></thead>'+
       '<tbody>'+b.map(r=>'<tr>'+r.map(c=>`<td>${cell(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table></div>';
     rows=[]; };
   lines.forEach(raw=>{
@@ -6978,7 +6982,9 @@ async function doSearchInternal(q, _mySeq){
     }
     if(!d.success || (!hasText && !hasStruct && !hasName)){
       setStatus('');
-      renderEmpty(`"${escHtml(q)}"에 해당하는 내규를 찾지 못했습니다`, _emptyNext(q));
+      const fh=Array.isArray(d.form_hits)&&d.form_hits.length;           // 본문에는 없고 서식 이름만 비슷할 때('휴직신청서' → '… 육아휴직 신청서')
+      renderEmpty(fh?`"${escHtml(q)}"에 맞는 조문은 없지만, 이름이 비슷한 서식이 위에 있습니다`:`"${escHtml(q)}"에 해당하는 내규를 찾지 못했습니다`, _emptyNext(q));
+      if(fh){ const res=document.getElementById('results'); if(res) res.insertAdjacentHTML('afterbegin', _formHitsHtml(d.form_hits, q)); }
       _intClearRelLaw(); return;
     }
     if(!hasText && !hasStruct){ document.getElementById('results').innerHTML=''; }
@@ -9914,6 +9920,10 @@ const _ICON_P={
   apps:'<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
   ext:'<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   chev:'<path d="M9 6l6 6-6 6"/>',
+  swap:'<path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/>',
+  minim:'<path d="M5 19h14"/><path d="M12 4v10M8 10l4 4 4-4"/>',
+  maxim:'<path d="M14 4h6v6M20 4l-6.5 6.5"/><path d="M10 20H4v-6M4 20l6.5-6.5"/>',
+  unmax:'<path d="M20 10h-6V4M14 10l6.5-6.5"/><path d="M4 14h6v6M10 14l-6.5 6.5"/>',
   sliders:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   search:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
@@ -10934,11 +10944,11 @@ function wsPaneHtml(p, cls, pos){
       <button class="ws-icon ws-lbl wswatch${_revIsWatched(isInt?'internal':'law',p.name)?' on':''}" id="wswatch_${p.id}" title="개정 알림 — 이 문서가 개정되면 알려 줍니다(누르면 켜기/끄기)" aria-pressed="${_revIsWatched(isInt?'internal':'law',p.name)}" onclick="_wsWatchToggle(${p.id})">${_icon('bell')}<span class="ws-ic-l">알림</span></button>
       ${isInt?`<button class="ws-icon ws-lbl" title="조문 목차 — 장·조문으로 바로 이동" onclick="_wsToc(${p.id})">${_icon('toc')}<span class="ws-ic-l">목차</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="내규 오류 점검 — 조문 번호·참조·괄호 짝(AI 미사용)" onclick="wsRuleCheck(${p.id})">${_icon('check')}<span class="ws-ic-l">점검</span></button>`:''}
-      ${isInt&&p.prev&&p.prev.length?`<button class="ws-icon ws-lbl" title="이전 판과 비교 — 직전 개정 전 본문과 바뀐 조문만(신구 대비)" onclick="openRegCompare(${escAttr(JSON.stringify(p.name))})"><span aria-hidden="true">⇄</span><span class="ws-ic-l">신구</span></button>`:''}
+      ${isInt&&p.prev&&p.prev.length?`<button class="ws-icon ws-lbl" title="이전 판과 비교 — 직전 개정 전 본문과 바뀐 조문만(신구 대비)" onclick="openRegCompare(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="원본 보기 — 원본 서식(HTML·PDF) 그대로" onclick="_wsOrig(${p.id})">${_icon('ext')}<span class="ws-ic-l">원본</span></button>`:''}
-      <button class="ws-icon ws-lbl" title="최소화 — 하단 책갈피로 내리기(내용 유지)" onclick="wsMinimize(${p.id})"><span aria-hidden="true">⌄</span><span class="ws-ic-l">내리기</span></button>
+      <button class="ws-icon ws-lbl" title="최소화 — 화면 아래 책갈피로 접어 둡니다(내용 유지)" onclick="wsMinimize(${p.id})">${_icon('minim')}<span class="ws-ic-l">최소화</span></button>
       ${isInt?`<button class="ws-icon ws-lbl ws-zoom-btn" id="wszoom_${p.id}" title="${p.zoom?'원래 크기로(Esc)':'크게 보기 — 이 창을 화면 가득 펼칩니다(Esc로 돌아오기)'}" aria-pressed="${!!p.zoom}" onclick="wsZoom(${p.id})">${_wsZoomFace(!!p.zoom)}</button>`
-             :`<button class="ws-icon ws-lbl" title="전체화면 — 조문 찾기·개정이력·비교·인쇄" onclick="wsExpand(${p.id})"><span aria-hidden="true">⤢</span><span class="ws-ic-l">전체</span></button>`}
+             :`<button class="ws-icon ws-lbl" title="전체화면 — 조문 찾기·개정이력·비교·인쇄" onclick="wsExpand(${p.id})">${_icon('maxim')}<span class="ws-ic-l">전체</span></button>`}
       <button class="ws-icon" title="이 창 닫기" aria-label="닫기" onclick="wsClose(${p.id})">✕</button>
     </header>
     <div class="ws-pane-body" id="wsbody_${p.id}">${wsBodyHtml(p)}</div>
@@ -11395,7 +11405,7 @@ function wsExpand(id){
 // (휴대폰에서 ⤡·Esc 로 닫으면 읽던 창이 화면 아래로 약 520px 밀리던 문제). 켜기 직전 위치를 두었다가 닫힐 때 되돌린다.
 let _wsZoomY=null;
 // 크게 보기 단추 얼굴: 아이콘(⤢/⤡) + 글자(크게/원래) — 글자가 곧 접근 가능한 이름
-function _wsZoomFace(z){ return `<span aria-hidden="true">${z?'⤡':'⤢'}</span><span class="ws-ic-l">${z?'원래':'크게'}</span>`; }
+function _wsZoomFace(z){ return `${_icon(z?'unmax':'maxim')}<span class="ws-ic-l">${z?'원래':'크게'}</span>`; }
 function wsZoom(id){
   const p=_wsPanes.find(x=>x.id===id); if(!p) return;
   const on=!p.zoom;
@@ -11476,7 +11486,13 @@ function _wsToc(id){
   const toc=document.createElement('div'); toc.className='ws-toc';
   toc.innerHTML=`<div class="ws-toc-h"><span>조문 목차 <span class="ws-toc-n">${items.length}</span></span><button type="button" class="ws-toc-x" title="닫기">✕</button></div>`+
     `<div class="ws-toc-list">`+items.map(it=>`<button type="button" class="ws-toc-i ${it.cls}${it.on?' on':''}" data-i="${it.i}" title="${escAttr(it.label)}"${it.on?' aria-current="true"':''}>${escHtml(it.label)}</button>`).join('')+`</div>`;
-  toc.querySelector('.ws-toc-x').addEventListener('click',()=>toc.remove());
+  // Esc·바깥 누르기로도 닫힌다 — 다른 창(점검·신구) 뒤에 남지 않게. 목차 단추는 스스로 여닫으므로 뺀다
+  const opener=document.activeElement, out=e=>{ if(!toc.isConnected){ document.removeEventListener('pointerdown',out,true); return; }
+    if(toc.contains(e.target)||(e.target.closest&&e.target.closest('[onclick^="_wsToc("]'))) return; close(); };
+  const close=()=>{ toc.remove(); document.removeEventListener('pointerdown',out,true); };
+  document.addEventListener('pointerdown',out,true);
+  toc.addEventListener('keydown',e=>{ if(e.key!=='Escape') return; e.preventDefault(); e.stopPropagation(); close(); if(opener&&opener.isConnected) opener.focus(); });
+  toc.querySelector('.ws-toc-x').addEventListener('click',close);
   toc.querySelectorAll('.ws-toc-i').forEach(b=>b.addEventListener('click',()=>{
     const el=body.querySelector('[data-toc-i="'+b.dataset.i+'"]');
     if(el){ _scrollInBox(el,'start'); el.classList.add('ws-artflash'); setTimeout(()=>el.classList.remove('ws-artflash'),1200); }
@@ -11488,6 +11504,7 @@ function _wsToc(id){
   pane.appendChild(toc);
   const on=toc.querySelector('.ws-toc-i.on'), list=toc.querySelector('.ws-toc-list');
   if(on && list) list.scrollTop=Math.max(0, on.offsetTop-list.offsetTop-list.clientHeight/3);
+  const f=on||toc.querySelector('.ws-toc-i'); if(f) f.focus({preventScroll:true});             // 키보드로 바로 고르게
   _wsReveal(pane);                                                                   // 창이 화면 밖이면 목차가 보이게
 }
 // ── 조문 단위 즐겨찾기 ─────────────────────────────────────────────────────
