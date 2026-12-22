@@ -5546,6 +5546,11 @@ def _int_article_hit(reg: dict, no: str):
     return None
 
 
+# 끝 글자가 조사와 같은 명사 — 이 기관 내규에 그대로 나오지 않아도('경조휴가') 조사로 보고 떼지 않는다('경조휴')
+_INT_NOUN_TAIL = re.compile(r"(?:휴가|병가|공가|연가|평가|허가|인가|원가|단가|대가|물가|정가|시가|전문가|부가|추가|참가|국가|"
+                            r"회의|심의|협의|합의|동의|결의|건의|이의|정의|문의|주의|제도|한도|용도|정도|연도|결과|성과|효과|초과|통과|경과|부과|경로|진로|피로)$")
+
+
 def _int_terms(query: str) -> list:
     """문장형 질문을 검색 낱말로 — 조사·어미를 떼고 의미 없는 말을 뺀다(최대 6개)."""
     out = []
@@ -5564,7 +5569,7 @@ def _int_terms(query: str) -> list:
             if cand.lower() in vocab:
                 w2 = cand
                 break
-        if w2 == w and w.lower() not in vocab and cand != w:
+        if w2 == w and w.lower() not in vocab and cand != w and not _INT_NOUN_TAIL.search(w) and _onto_key(w) not in _onto()["by_term"]:
             w2 = cand
         if len(w2) >= 2 and w2 not in _INT_STOP and w2 not in out:
             out.append(w2)
@@ -6635,6 +6640,28 @@ def _ask_terms(q: str) -> list:
     return sorted(out)
 
 
+_ASK_SUBGROUP = re.compile(r"공무정규직|공무직|무기계약|기간제|계약직|비정규직|촉탁|파견|휴직자|임원|전문위원|민간전문가|해외사무소|연구소|인턴")
+
+
+def _ask_subgroup(title: str, q: str) -> float:
+    """일부 직군·조직에만 쓰는 내규는 질문이 그 대상을 말하지 않았으면 전 직원 내규보다 조금 뒤로('정년' → 인사규정이 공무직 지침보다 먼저)."""
+    m = _ASK_SUBGROUP.search(re.sub(r"\s+", "", title or ""))
+    return 0.7 if m and m.group(0) not in re.sub(r"\s+", "", q or "") else 1.0
+
+
+_ASK_DAYS_Q = re.compile(r"며칠|몇\s*일|일수|얼마나\s*쉬")
+_ASK_DAYS_A = re.compile(r"\d+\s*일(?:의|간|을|로|이내|\s)")
+
+
+def _ask_days_boost(q: str, art_title: str, text: str) -> float:
+    """일수를 묻는 질문이면 일수를 정한 조문을 위로 — 돈을 묻지 않았으면 수당·보상 조문은 뒤로('연차 며칠' → 연차수당보다 연차유급휴가)."""
+    if not _ASK_DAYS_Q.search(q or ""):
+        return 1.0
+    if re.search(r"수당|보상|급여", art_title or "") and not re.search(r"수당|보상|급여|돈|금액", q):
+        return 0.7
+    return 1.3 if _ASK_DAYS_A.search(text or "") else 1.0
+
+
 _ASK_OFF_ANCHOR = 0.3                              # 핵심어가 없는 조문의 점수 배수
 
 
@@ -6678,6 +6705,8 @@ def _ask_related(q: str, n: int = 8) -> list:
                 hit += 1
         if sc:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
+            sc *= _ask_subgroup(title, q)
+            sc *= _ask_days_boost(q, at, text)
             if anchors and not any(a in text or a in head for a in anchors):
                 sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))

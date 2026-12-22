@@ -167,6 +167,10 @@ console.log("6) 검색 카드 매칭 조문");
   const manual = "여비업무 처리 지침\n" + Array.from({ length: 40 }, (_, k) => `- 출장 사례 ${k + 1}: 출장여비는 정산한다.`).join("\n");
   const mm = nos("_artsForKw", manual, "출장");
   check(mm.list.length === 8 && mm.total === 8, `조문 머리 없는 매뉴얼형은 줄 조각 수(40)를 조문 수로 부풀리지 않음(${mm.total})`);
+  const dt = "인사규정\n| 제정 2009. 8.24. | 개정 2017.10.24. | 개정 2022. 7.20. |\n| --- | --- | --- |\n| 개정 2010.12.28. |  |  |\n제1조(목적) 인사규정의 목적이다.\n제2조(적용범위) 이에 의한다.\n제 2 장 인 사\n제3조(채용) 채용한다.";
+  check(r6(`_stripRegHead(${JSON.stringify(dt.split("제1조")[0])}, "인사규정")`) === "", "제·개정 날짜만 늘어놓은 표는 머리말로 보이지 않음");
+  check(r6(`_stripRegHead("우리는 청렴을 다짐한다.\\n개정 2010.1.1.", "윤리헌장")`).includes("청렴"), "글이 있는 머리말은 그대로");
+  check(r6(`_bodyArts(${JSON.stringify(dt)}, "", "인사규정").arts.find(x=>x.조문번호==="2").조문내용`) === "제2조(적용범위) 이에 의한다.", "조문 끝에 붙은 다음 장 제목은 뗌");
   const many = nos("_artsForKw", body, "조");
   check(many.list.length === 8 && many.total > 8, `매칭이 많으면 8개만 싣고 total 은 전체 수(${many.total})`);
 }
