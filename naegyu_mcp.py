@@ -789,14 +789,16 @@ def register(app, A):
             out.append({"id": f"{x['reg']}#{lab}", "reg": x["reg"], "label": lab + (f"({x['art_title']})" if x["art_title"] else ""),
                         "text": body, "full": False, "revision": m.get("revision", ""),
                         "link": _link(f"{x['reg']} {lab}"), "src": x.get("src", ""),
-                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]) * off(x["reg"], x["art_title"], x["text"]),
+                        "score": _score(terms, idf, x["reg"] + " " + x["art_title"], x["text"]) * _amt_boost(q, x["text"]) * off(x["reg"], x["art_title"], x["text"]) * A._ask_subgroup(x["reg"], q),
                         "annex_refs": refs})
         for sc, r in _annex_hits(q, terms, idf, n=max(3, limit // 3)):   # limit 를 올리면 별표·별지도 더
             kd = r.get("kind", "별표")
             no = r["no"]
             rid = f"{r['reg']}#{'별표' if kd == '별표' else '별지'}{_att_num(r['item'])}"   # 번호 없는 별표는 표 이름(fetch 가 그대로 받음)
             link = _link(A._att_query(r["reg"], r["item"])) if kd == "별표" else _link(r["reg"])
-            sc *= off(r["reg"], r["name"], r["basis"], r["text"])
+            sc *= off(r["reg"], r["name"], r["basis"], r["text"]) * A._ask_subgroup(r["reg"], q)
+            if len(r["text"]) > 2500 and not any(t in r["name"] for t in terms if idf.get(t)):
+                sc *= 0.5                                # 온갖 항목을 담은 긴 표(전결표·불인정 기준)는 이름이 맞지 않으면 맞는 조문보다 뒤로
             out.append({"id": rid, "reg": r["reg"],
                         "label": r.get("label", f"별표 {no}") + (f" {r['name']}" if r["name"] else "") + (f" ({r['basis']})" if r["basis"] else ""),
                         "text": r["text"], "full": False, "revision": r["revision"],
