@@ -454,6 +454,7 @@ function raNextModel(){
       next:{l:'지시 적으러 가기',js:"raNextFocus('raAgIn')"}};
   }
   if(t==='health'){
+    if(!_raHealth&&_raHealthFail&&!_raBusy.health) return {crumb:[lbl,'진단 실패'], hint:'진단하지 못했습니다. 다시 시도하세요.', next:{l:'다시 시도',js:'raHealthLoad()'}};
     if(!_raHealth) return {crumb:[lbl,'진단 중'], hint:`${RA_ORG.reg_word} 전체를 진단하고 있습니다.`, busy:true};
     if((RA.health||{}).v&&RA.health.v!=='diag') return {crumb:[lbl,'세부 보기'], hint:'진단 요약으로 돌아가 정비 우선순위를 확인하세요.', next:{l:'진단 요약 보기',js:"raNextHealthDiag()"}};
     const top=raArr(_raHealth.rows).find(r=>raHealthScored(r)&&raArr(r.reasons).length);
@@ -3693,7 +3694,7 @@ const RA_GRADE={A:['양호','good'],B:['관심','good'],C:['주의','warning'],D
 function raScoreTxt(r){ return r.score==null?'—':String(r.score); }
 async function raHealthLoad(){
   if(_raBusy.health) return; _raBusy.health=true;
-  try{ await _raHealthLoad(); } finally{ _raBusy.health=false; }
+  try{ await _raHealthLoad(); } finally{ _raBusy.health=false; raNextSync(); }
 }
 // 진단 기다리기 — 서버 한도(60초)보다 조금 길게 기다리고, 넘으면 끝없이 돌지 않고 다시 시도 버튼을 보인다
 const RA_HEALTH_MS=65000, RA_HEALTH_SLOW=5;
@@ -3710,14 +3711,15 @@ function raHealthFetch(body, ms){
 function raHealthErr(msg){ return raErr(msg)+`<div class="ra-row"><button class="svc-btn sm" onclick="raHealthLoad()">${raIc('check')}다시 시도</button></div>`; }
 async function _raHealthLoad(){
   const H=RA.health, n=RA_ORG._count||'', t0=Date.now();
-  let box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(raHealthWaitMsg(0,n));
+  let box=document.getElementById('raHealth'); if(box) box.innerHTML=raSpin(raHealthWaitMsg(0,n)); raNextSync();
   const tick=setInterval(()=>{ const el=document.querySelector('#raHealth .assist-loading span'); if(el) el.textContent=raHealthWaitMsg(Math.floor((Date.now()-t0)/1000),n); },1000);
   let d; try{ d=await raHealthFetch({law_info:H.law||{}}); } finally{ clearInterval(tick); }
   box=document.getElementById('raHealth');
-  if(!d.success){ if(box) box.innerHTML=raHealthErr(d.error||'진단 실패'); return; }
+  _raHealthFail=!d.success;
+  if(!d.success){ if(box) box.innerHTML=raHealthErr(d.error||'진단 실패'); raNextSync(); return; }
   _raHealth=d; _raHealthAt=Date.now(); H.pick={}; _raSave(); raRerender('health');
 }
-let _raHealth=null, _raHealthAt=0;
+let _raHealth=null, _raHealthAt=0, _raHealthFail=false;
 // 다시 진단하기 — 내규를 새로 올렸거나 고친 뒤 점수를 새로 매긴다(상위법 확인 결과는 그대로 둔다)
 function raHealthReload(){ if(_raBusy.health) return; _raHealth=null; raRerender('health'); }
 function raHealthLaws(){ return raOnce('healthLaws', _raHealthLaws); }

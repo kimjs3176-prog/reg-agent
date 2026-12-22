@@ -119,6 +119,21 @@
     {"id": "welfare_point", "label": "복지점수", "synonyms": ["복지포인트", "맞춤형복지", "선택적복지"], "related": ["allowance"]},
     {"id": "overseas_training", "label": "국외연수", "synonyms": ["해외연수", "국외위탁교육", "국외훈련", "해외훈련", "해외교육"], "broader": "training"},
     {"id": "congratulatory", "label": "경조사", "synonyms": ["경조사비", "경조금", "경조비", "부조금"], "related": ["special_leave"]},
-    {"id": "public_service_worker", "label": "공무직", "synonyms": ["무기계약직", "무기계약", "무기직"]}
+    {"id": "public_service_worker", "label": "공무직", "synonyms": ["무기계약직", "무기계약", "무기직"]},
+    {"id": "overtime_pay", "label": "시간외근무수당", "synonyms": ["시간외수당", "초과근무수당", "연장근로수당", "연장근무수당", "야근수당"], "broader": "allowance", "related": ["overtime"]},
+    {"id": "family_allowance", "label": "가족수당", "synonyms": ["부양가족수당"], "broader": "allowance"},
+    {"id": "meeting_fee", "label": "회의수당", "synonyms": ["회의참석수당", "회의참석비", "위원수당"], "broader": "allowance", "related": ["committee"]},
+    {"id": "advice_fee", "label": "자문료", "synonyms": ["자문비", "자문수당"], "related": ["meeting_fee"]},
+    {"id": "wage_peak", "label": "임금피크제", "synonyms": ["임금피크"], "broader": "pay", "related": ["age_limit"]},
+    {"id": "short_hours", "label": "근로시간단축", "synonyms": ["단축근무", "단축근로", "육아기단축근무"], "broader": "work_hours", "related": ["childcare_leave"]},
+    {"id": "family_care", "label": "가족돌봄휴가", "synonyms": ["돌봄휴가", "자녀돌봄휴가"], "broader": "leave"},
+    {"id": "moving", "label": "이전비", "synonyms": ["이사비", "부임여비", "이주비"], "broader": "travel_expense", "related": ["transfer"]},
+    {"id": "housing", "label": "사택", "synonyms": ["관사", "직원숙소", "임차사택"]},
+    {"id": "whistle", "label": "공익신고", "synonyms": ["공익제보", "내부고발", "내부제보", "내부신고"], "broader": "integrity", "related": ["code_conduct"]},
+    {"id": "standby", "label": "직위해제", "synonyms": ["대기발령"], "broader": "hr", "related": ["discipline"]},
+    {"id": "probation", "label": "수습", "synonyms": ["수습기간", "수습직원", "시보"], "broader": "recruit", "related": ["appoint"]},
+    {"id": "reinstate", "label": "복직", "synonyms": [], "broader": "hr", "related": ["absence"]},
+    {"id": "retrial", "label": "재심", "synonyms": ["재심의", "재심청구", "소청"], "related": ["discipline"]},
+    {"id": "interview", "label": "면접", "synonyms": ["면접시험", "면접전형", "면접심사"], "broader": "recruit"}
   ]
 }
