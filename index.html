@@ -4368,6 +4368,9 @@ function _lawSearchStatus(d, q){
     const ln=d.law_name||{};
     return `📘 「${escHtml(ln.name||'')}」 ${ln.doc_type==='admrul'?'(행정규칙)':''} — 이름이 일치하는 법령 · 전문에서 전체 조문을 봅니다`;
   }
+  if(d.mode==='law_similar'){
+    return `같은 이름의 법령·행정규칙이 없어 이름이 비슷한 ${(d.laws||[]).length}건을 보여드립니다 — 이름이 바뀌었을 수 있습니다`;
+  }
   if(d.mode==='sentence'){
     const n=(d.laws||[]).length;
     const top=(d.laws||[])[0], a=top&&(top.matched_articles||[])[0];
