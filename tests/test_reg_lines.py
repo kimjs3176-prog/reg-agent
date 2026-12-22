@@ -2,7 +2,7 @@
 import pytest
 
 from mcp_server import core
-from reg_lines import split_clauses
+from reg_lines import split_clauses, split_text
 
 
 @pytest.mark.parametrize("one,lines", [
@@ -25,3 +25,26 @@ def test_mcp_change_body_lines_up_with_current():
     ch, warn = core._norm_changes([{"article": "제19조", "body": "제19조(이전비의 지급) ① 이전비는 별표 5에 따라 지급한다. <개정 ’19. 9. 27.> ② 6개월 이내에 신청한다."}])
     assert not warn and ch[0]["title"] == "이전비의 지급"
     assert ch[0]["body"] == "① 이전비는 별표 5에 따라 지급한다.\n② 6개월 이내에 신청한다."
+
+
+ONE = ("제1장 총칙 제1조(목적) 이 규정은 여비 지급에 필요한 사항을 정한다. 제2조(지급) ① 여비는 다음 각 호와 같다. 1. 일비 2만원 2. 식비 2만5천원 "
+       "② 여비는 제3조(특례)에 따라 조정할 수 있다. 제3조(특례) 원장은 따로 정할 수 있다. <개정 2020. 1. 1.> 제3조의2(준용) 그 밖은 법령에 따른다. 부칙 이 규정은 2020년 1월 1일부터 시행한다.")
+
+
+def test_split_text_one_line_regulation():
+    import reg_agent
+    p = reg_agent.parse_text(split_text(ONE), clean=True)
+    assert [a["no"] for a in p["articles"]] == ["1", "2", "3", "3의2"]
+    assert p["articles"][1]["body"].split("\n") == ["① 여비는 다음 각 호와 같다.", "1. 일비 2만원", "2. 식비 2만5천원", "② 여비는 제3조(특례)에 따라 조정할 수 있다."]
+    assert p["addenda"] and p["articles"][0]["chapter"].startswith("제1장")
+    cite = "제1조(목적) 이 지침은 업무처리규정(이하 “규정”이라 한다.) 제16조(기획조사) [이하 “조사”라 한다]에 따른다."
+    assert split_text(cite) == cite                                   # 다른 규정의 조를 인용한 말은 자르지 않는다
+    done = split_text(ONE)
+    assert split_text(done) == done                                   # 이미 나뉜 글은 그대로
+
+
+def test_paste_and_mcp_use_split_text(client):
+    d = client.post("/api/regagent/parse", json={"text": ONE, "clean": True}).get_json()
+    assert len(d["articles"]) == 4 and d["text"].count("\n") > 6
+    r = core.t_check_regulation(text=ONE, title="여비규정")
+    assert not r["errors"] and not any("항이 ①만" in i["message"] for i in r["issues"]), r

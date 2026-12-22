@@ -671,13 +671,23 @@ def register(app, A):
         kinds = ("별지", "별표") if kind not in ("별지", "별표") else (kind,)
         hits = A._match_forms(kw, kinds=kinds)          # 웹 서식 라이브러리와 같은 셈법
         if not hits:
-            raise ToolError(f"'{_short(kw)}' 이름의 서식·별표를 찾지 못했습니다. 낱말을 줄여 보세요(예: '휴가', '출장').")
+            raise ToolError(f"'{_short(kw)}' 이름의 서식·별표를 찾지 못했습니다." + _form_near(kw, kinds))
         lines = [f"'{_short(kw)}' 서식·별표 {min(len(hits), 20)}개" + (f"(전체 {len(hits)}개 중)" if len(hits) > 20 else "")]
         for it in hits[:20]:
             tool = "get_form" if it["kind"] == "별지" else "get_annex"
             lines.append(f"- 「{it['reg']}」 {it['label']}" + (f" {it['title']}" if it["title"] else "")
                          + (f" ({it['basis']})" if it["basis"] else "") + f" → {tool}(regulation=\"{it['reg']}\", number=\"{it.get('ref') or it['no']}\")")
         return "\n".join(lines)
+
+    def _form_near(kw, kinds) -> str:
+        """이름이 맞는 서식이 없을 때 — 줄인 말로 찾은 서식('휴가신청서' → '휴가')이나 그 말을 다룬 조문을 알려 준다."""
+        core = re.sub(r"\s*(?:신청서|신고서|확인서|동의서|보고서|서약서|계획서|요청서|명세서|의뢰서|양식|서식|대장)$", "", kw).strip()
+        words = [w for w in dict.fromkeys([core, *core.split(" ")]) if len(w) >= 2 and w != kw and w not in ("허가", "신청", "승인", "신고", "보고", "관리", "사용")]
+        for w in words:
+            near = A._match_forms(w, kinds=kinds)[:5]
+            if near:
+                return f" '{w}'{_josa(w, '이', '가')} 든 서식: " + ", ".join(f"「{x['reg']}」 {x['label']} {x['title']}".strip() for x in near) + "."
+        return " 이 기관 공시 내규에는 없을 수 있습니다. 관련 조문은 search_regulations 로 찾아보세요."
 
     def _clean_kw(v) -> str:
         return re.sub(r"\s+", " ", str(v or "")).strip()[:100]
@@ -1002,7 +1012,7 @@ def register(app, A):
         import naegyu_procedure as P
 
         def rank(t):                                    # 관리 규정 본체 → 그 세칙·지침 → 심의위원회 운영규정
-            k = re.sub(r"\s+", "", t)
+            k = re.sub(r"\s+", "", A._reg_plain(t))
             return (0 if re.search(r"관리(?:규정|규칙)$", k) else 1 if "관리" in k else 2, len(k))
         regs, arts = [], []
         for t in sorted(hits, key=rank)[:3]:
@@ -1057,7 +1067,7 @@ def register(app, A):
             org_key = re.sub(r"\s+", "", ro.get("name", ""))
 
             def _rules_reg(t):
-                k = re.sub(r"^\d+(?:[.\-]\d+)*\.?", "", re.sub(r"\s+", "", t))   # 앞의 규정 번호('203. 제규정관리규정')는 떼고 본다
+                k = re.sub(r"^\d+(?:[.\-]\d+)*\.?", "", re.sub(r"\s+", "", A._reg_plain(t)))   # 규정 번호('203. 제규정관리규정'·'내규관리규정(1200)')는 떼고 본다
                 if org_key and k.startswith(org_key):        # 이름 앞의 기관명은 떼고 본다('…공사 규제…'가 '사규'로 읽히지 않게)
                     k = k[len(org_key):]
                 if re.fullmatch(r"(?:사규|내규|원규|제규정)(?:에관한)?(?:규정|규칙)", k):   # '사규규정'처럼 이름이 곧 규정 관리 규정인 것

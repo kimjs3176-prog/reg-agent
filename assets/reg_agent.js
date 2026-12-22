@@ -782,10 +782,10 @@ function raRenderPick(){
 // 우리 기관 상위 내규(「인사규정」 등)의 위임 조항도 근거로 고를 수 있게 한다 — 위임 문구가 있는 조문을 앞에
 const RA_DELEG_RE=/(?:시행세칙|세칙|지침|요령|규칙|예규|기준)(?:으로|로|에서)\s*(?:따로\s*)?정한다|따로\s*정한다|별도로\s*정한다/;
 // “보안업무 시행세칙” → 등록된 모 규정명(「보안업무규정」)이 있으면 그것, 없으면 떼어 낸 이름
-function raParentOf(title){ const t=String(title||'').trim(); const m=t.match(/^(.+?)\s*(?:시행세칙|세칙)$/); if(!m) return ''; const p=m[1].trim(), k=x=>x.replace(/\s+/g,'');
+function raParentOf(title){ const t=raPlainTitle(title); const m=t.match(/^(.+?)\s*(?:시행세칙|세칙)$/); if(!m) return ''; const p=m[1].trim(), k=x=>raPlainTitle(x).replace(/\s+/g,'');
   const hit=(_raCatalog||[]).find(r=>[p,p+'규정',p+'규칙'].some(x=>k(x)===k(r.title))); return hit?hit.title:p; }
 async function raOwnLoad(title){
-  const regs=await raCatalog(); const r=regs.find(x=>x.title.replace(/\s+/g,'')===String(title).replace(/\s+/g,'')); if(!r) return false;
+  const regs=await raCatalog(); const r=regs.find(x=>raRegKey(x.title)===raRegKey(title)); if(!r) return false;
   const E=RA.enact; E.lawErr=''; _raBusy.law=true; E.lawName=r.title; raRerender('enact');
   const d=await raGet('/api/regagent/articles?slug='+encodeURIComponent(r.slug));
   _raBusy.law=false;
@@ -1100,15 +1100,17 @@ function raAmendSrc(v){ const A=RA.amend; if(A.src===v) return; const m=raAmendW
 // 다른 내규·원문으로 바꿀 때 개정 작업을 통째로 새로 만든다 — 앞 내규의 개정 의도·시행일·참고 자료·점검 결과가 새 내규에 남아 저절로 적용되지 않게
 function raAmendFresh(extra){ const A=RA.amend; RA.amend=Object.assign(_raBlank().amend, {abbr:A.abbr, lawStyle:A.lawStyle}, extra||{}); return RA.amend; }
 async function raPasteLoad(restore){
-  const A=RA.amend; const t=restore?A.pasteText:((document.getElementById('raPasteText')||{}).value||A.pasteText);
+  const A=RA.amend; let t=restore?A.pasteText:((document.getElementById('raPasteText')||{}).value||A.pasteText);
   if(!t.trim()){ _toast('원문을 붙여 넣으세요.'); return; }
   if(restore){ if(_raBusy.paste) return; _raBusy.paste=true; }
   let d; try{ d=await raPost('/api/regagent/parse',{text:t, clean:true}); } finally{ _raBusy.paste=false; }
   if(!d.success||!(d.articles||[]).length){ _toast('“제1조(목적)” 형식의 조문을 찾지 못했습니다.'); return; }
   if(restore){                                            // 새로고침 후 복원: 작업 내용은 그대로 둔다
     if(!A.pasted||(A.pasteLoaded||A.pasteText)!==t) return;
+    if(d.text) A.pasteText=A.pasteLoaded=d.text;
     _raArts={title:A.title, revision:'붙여넣은 원문', articles:d.articles, pasted:true}; raRerender('amend'); return;
   }
+  if(d.text) t=d.text;                                    // 한 줄로 이어진 원문은 서버가 조·항·호마다 나눈 글을 쓴다
   const same=A.pasted&&A.pasteLoaded===t;
   A.pasteText=t; A.pasteLoaded=t;
   const ttl=((document.getElementById('raPasteTitle')||{}).value||'').trim();
@@ -1121,8 +1123,8 @@ async function raPasteLoad(restore){
 function raRegPayload(){ const A=RA.amend; return A.pasted?{text:A.pasteLoaded||A.pasteText, reg:A.title}:{slug:A.slug, reg:A.title}; }
 async function raPickReg(){
   const v=((document.getElementById('raRegIn')||{}).value||'').trim(); if(!v){ _toast('내규명을 입력하세요.'); return; }
-  const regs=await raCatalog(); const nk=s=>s.replace(/[\s·_]/g,'');
-  const r=regs.find(x=>nk(x.title)===nk(v))||regs.find(x=>nk(x.title).includes(nk(v)));
+  const regs=await raCatalog(); const nk=raRegKey, k=nk(v);
+  const r=regs.find(x=>x.title===v)||regs.find(x=>nk(x.title)===k)||(k?regs.find(x=>nk(x.title).startsWith(k))||regs.find(x=>nk(x.title).includes(k)):null);
   if(!r){ _toast('내규를 찾지 못했습니다. 목록에서 골라 주세요.'); return; }
   if(RA.amend.slug!==r.slug){ const m=raAmendWorkMsg(); if(m&&!confirm(m)) return; raGenBump('amend'); raAmendFresh({step:0, src:'reg', pasted:false, slug:r.slug, title:r.title}); }
   _raArts=null; _raSave(); raLoadArts(r.slug);
@@ -2437,6 +2439,8 @@ const RA_DOCS={
 };
 const RA_DOC_IC={report:'search',request:'info',law:'doc',reason:'tip',cmp:'amend',notice:'info',staff:'proc',review:'check',amend:'doc',addenda:'bulk',agenda:'doc',opinion:'proc',regul:'check',corrupt:'alert'};
 // 문서에 적는 규정 이름 — 기관이 목록용으로 붙인 분류번호(“여비규정(4200)”·“709. 장외발매소…규정”)는 규정 이름이 아니다
+// 이름 견주기 — 분류 번호·띄어쓰기·가운뎃점을 뺀다(“복무규정” = “복무규정(3200)”)
+function raRegKey(t){ return raPlainTitle(t).replace(/[\s·ㆍ․‧･_]/g,''); }
 function raPlainTitle(t){ return String(t||'').replace(/^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])/,'').replace(/\s*[(（]\s*\d{3,5}(?:-\d{1,3})?\s*[)）]\s*$/,'').trim(); }
 function raDocCtx(mode){
   if(mode==='enact'){

@@ -26,7 +26,7 @@ def _cut(s: str, pos: list) -> list:
     return [x.strip() for x in (s[a:b] for a, b in zip([0] + pos, pos + [len(s)])) if x.strip()]
 
 
-_RX_HANG = [re.compile(r"(?:^|(?<=[.。>＞)）\]］〕])\s*|(?<=\s))(" + c + r")") for c in _HANG]
+_RX_HANG = [re.compile(r"(?:^|(?<=[.。>＞)）\]］〕])\s*|(?<=\s))(" + c + r")(?!\s*(?:[.,，·~∼①-⑳]|항|및\s|내지|또는\s|[와과의은는]\s))") for c in _HANG]
 _RX_HO = [re.compile(r"(?:^|(?<=\s)(?<!\d\.\s))(" + str(n) + r"\s?\.)(?=\s*[^\s.])(?!\s*\d{1,2}\s?\.)") for n in range(1, 61)]
 _RX_MOK = [re.compile(r"(?:^|(?<=\s))(" + c + r"\s?\.)(?=\s*\S)") for c in _MOK]
 
@@ -56,3 +56,26 @@ def split_clauses(text: str) -> str:
                 mok = _seq(x[at:], lambda k: _RX_MOK[k] if k < len(_RX_MOK) else None) if body else None
                 out += _cut(x, [p + at for p in mok] if body and len(mok) > 1 else [] if body else _sub(x, _LEAD_MOK, None, _RX_MOK))
     return "\n".join(out)
+
+
+_ART_IN = re.compile(r"(?<=[.。>＞)）\]］])[^\S\n]+(?=제\s*(\d+)\s*조(?:\s*의\s*\d+)?\s*[(（][^()（）\n]{1,40}[)）])")
+_ART_HEAD = re.compile(r"^[^\S\n]*제\s*(\d+)\s*조(?:\s*의\s*\d+)?\s*[(（]", re.M)
+_CHAP_IN = re.compile(r"(?:(?<=[.。>＞)）\]］])|(?<=^))[^\S\n]*(제\s*\d+\s*[장절]\s*[가-힣·\s]{1,24}?)[^\S\n]+(?=제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（])", re.M)
+_ADD_IN = re.compile(r"(?<=[.。>＞)）\]］])[^\S\n]+(부\s*칙)(?=[^\S\n]+(?:이\s|제\s*1\s*조|[<＜(（①]))")
+
+
+def split_text(text: str) -> str:
+    """한 줄로 이어 쓴 규정 전문(“제1조(목적) … 한다. 제2조(정의) …  부칙 이 규정은 …”)을 조·부칙·항·호마다 줄로 나눈다."""
+    s = _CHAP_IN.sub(lambda m: "\n" + m.group(1) + "\n", str(text or ""))
+    out, at, prev = [], 0, 0
+    heads = {m.start(): int(m.group(1)) for m in _ART_HEAD.finditer(s)}
+    for m in sorted([*_ART_IN.finditer(s), *_ART_HEAD.finditer(s)], key=lambda m: m.start()):
+        n = int(m.group(1))
+        if m.start() in heads and m.re is _ART_HEAD:
+            prev = n
+        elif prev <= n <= prev + 5:                     # 차례가 이어질 때만 새 조 — 건너뛴 번호는 다른 규정·법령을 인용한 것
+            out += [s[at:m.start()], "\n"]
+            at, prev = m.end(), n
+    s = "".join(out) + s[at:]
+    s = _ADD_IN.sub(r"\n\1\n", s)
+    return "\n".join(split_clauses(ln) for ln in s.strip("\n").split("\n"))
