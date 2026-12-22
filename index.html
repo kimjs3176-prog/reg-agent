@@ -1809,13 +1809,14 @@ body.dark .fbar select{background:var(--color-paper-2);color:var(--color-ink);}
 .kw-modal{background:var(--sf);border-radius:var(--r);width:min(520px,95vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 8px 40px color-mix(in oklab,var(--color-shade) 20%,transparent);}
 .kw-hd{padding:14px 18px;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:10px;}
 .kw-body{flex:1;overflow-y:auto;padding:16px 18px;}
+@media(max-width:640px){.kw-modal>.kw-body{grid-template-columns:minmax(0,1fr)!important;}.kw-modal>.kw-body>div{border-right:0!important;border-bottom:1px solid var(--bd);min-width:0;}}
 .kw-tab{padding:5px 12px;border-radius:var(--radius-card);border:1px solid var(--bd);font-size:12px;cursor:pointer;background:transparent;color:var(--mu);transition:var(--t-state);}
 .kw-tab.active{background:var(--g);border-color:var(--g);color:var(--color-on-solid);}
 .kw-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bd);border-radius:var(--rs);background:var(--bg);}
 .kw-item-name{flex:1;font-size:13px;}
 .kw-item-del{width:22px;height:22px;border:none;background:transparent;color:var(--ht);cursor:pointer;font-size:15px;border-radius:4px;}
 .kw-item-del:hover{background:var(--color-danger-tint);color:var(--color-danger-ink);}
-.kw-add-input{flex:1;padding:8px 11px;border:1px solid var(--bd);border-radius:var(--rs);font-size:13px;background:var(--bg);color:var(--tx);outline:none;}
+.kw-add-input{flex:1;min-width:0;padding:8px 11px;border:1px solid var(--bd);border-radius:var(--rs);font-size:13px;background:var(--bg);color:var(--tx);outline:none;}
 .kw-add-input:focus{border-color:var(--g);}
 .kw-add-btn{padding:8px 14px;border-radius:var(--rs);border:none;background:var(--g);color:var(--color-on-solid);font-size:13px;cursor:pointer;}
 .kw-ft{padding:12px 18px;border-top:1px solid var(--bd);display:flex;gap:8px;justify-content:flex-end;}
@@ -3295,6 +3296,8 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
   :root body .agent-main .ra-next-acts{flex-wrap:nowrap;}
   :root body .agent-main .ra-next-acts .svc-btn.yes{flex:0 0 auto;}
 }
+[data-keyclick]:focus-visible{outline:2px solid var(--color-focus,var(--g));outline-offset:2px;}
+.ws-pane-body:focus{outline:none;}
 /* 손가락으로 누르는 화면: 보이는 크기는 두고 누르는 영역만 44px 안팎으로 넓힌다 */
 @media (max-width:640px),(pointer:coarse){
   :where(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x){position:relative;}
@@ -4329,6 +4332,9 @@ async function doSearch(){
   const q = document.getElementById('q').value.trim();
   if(!q) return;
 
+  if(q.length<2){   // 서버도 두 글자부터 찾는다 — 오류 화면 대신 무엇을 하면 되는지 알린다
+    ++_searchSeq; clearResults(true); setStatus(''); renderEmpty('두 글자 이상 입력해 주세요. 예: 여비, 연차휴가, 인사규정 제5조'); return;
+  }
   const _mySeq = ++_searchSeq;   // 이 검색의 고유 시퀀스(경쟁 상태 방지)
   try{ if(_searchCtl) _searchCtl.abort(); }catch(e){}
   _searchCtl = (typeof AbortController==='function') ? new AbortController() : null;
@@ -4404,7 +4410,7 @@ async function doSearchLaw(q, _mySeq){
       setStatus(notice ? `${status} · ${notice}` : status);
       renderRegCards(d.laws, _lawSearchKw(d, q), 'law');
     }
-  }catch(e){ if(_mySeq!==_searchSeq) return; setStatus('서버 연결 실패'); renderEmpty('서버에 연결할 수 없습니다'); }
+  }catch(e){ if(_mySeq!==_searchSeq) return; setStatus('서버 연결 실패'); renderInternalError('서버에 연결할 수 없습니다.'); }
   // 관련 내규 교차 렌더(옵션을 켠 경우)
   if(!crossPromise) return;
   const _cx = await crossPromise;
@@ -5838,7 +5844,7 @@ function _annexLoose(doc, label){
 // 본문 속 별표·별지 인용 글('별표 2'·'별 지 제6호의2 서식'·'별지 제9호 서식2') → 블록 키('별표2'·'별지6의2'·'별지9서식2').
 // 번호 꼴은 머리 읽기(_apxHead → kind+no)와 같다. 번호 없는 '[별표]' → '별표'. 별표·별지가 아니면 ''.
 function _apxRefKey(label){
-  const m=/^\s*(별\s*표|별\s*지)\s*(?:제\s*)?(\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*(\d+))?\s*(?:서\s*식(?:\s*(\d{1,2})(?=\s*$))?)?/.exec(String(label||''));
+  const m=/^\s*(별\s*표|별\s*지)(?:\s*서\s*식(?=\s*제\s*\d+\s*호))?\s*(?:제\s*)?(\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*(\d+))?\s*(?:서\s*식(?:\s*(\d{1,2})(?=\s*$))?)?/.exec(String(label||''));
   if(!m) return '';
   let no=(m[2]||'').replace(/\s+/g,'');
   if(no && m[3]) no+='의'+m[3];
@@ -5850,8 +5856,8 @@ function _apxRefKey(label){
 // map: 키 → {id: 블록 id, go: 원본 서식 찾기 라벨}. 문서에 없는 번호, '「공무원 여비 규정」〔별표 1〕'처럼 다른 규정의 별표,
 // 뒤에 글이 붙은 번호 없는 인용('(별표 참조)')은 링크하지 않는다.
 function _apxLinkHtml(html, map){
-  const PAIR={'[':']','〔':'〕','［':'］','【':'】','❲':'❳','(':')','（':'）'};
-  const re=/([\[〔［【❲(（])(\s*별\s*[표지]\s*(?:제\s*)?(?:\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*\d+)?\s*(?:서\s*식(?:\s*\d{1,2}(?!\d))?)?)([^\[\]〔〕［］【】❲❳()（）]{0,12}?)\s*([\]〕］】❳)）])/g;
+  const PAIR={'[':']','〔':'〕','［':'］','【':'】','❲':'❳','(':')','（':'）','＜':'＞','&lt;':'&gt;'};   // '<별표 1>'은 이스케이프된 글이라 &lt;…&gt; 로 온다
+  const re=/([\[〔［【❲(（＜]|&lt;)(\s*별\s*[표지](?:\s*서\s*식(?=\s*제\s*\d+\s*호))?\s*(?:제\s*)?(?:\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*\d+)?\s*(?:서\s*식(?:\s*\d{1,2}(?!\d))?)?)([^\[\]〔〕［］【】❲❳()（）＜＞&]{0,12}?)\s*([\]〕］】❳)）＞]|&gt;)/g;
   const parts=String(html==null?'':html).split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/);   // 홀수 칸 = 태그
   let prev='';
   return parts.map((p,i)=>{
@@ -6559,7 +6565,7 @@ function _stripRegHead(s, name){
 // 그중 '[별표1]을 다음과 같이 신설한다'(서버 _amend_target)는 intro:true — 바로 뒤 같은 번호 머리는 개정문이 다른 내규에 넣는 별표다.
 function _apxHead(line, withSkip){
   const t=String(line||'').trim();
-  const m=/^\s*([\[〔【［(（<＜❲])?\s*(별\s*표|별\s*지)\s*(?:제\s*)?(\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*(\d+))?\s*(?:서\s*식(?:\s*(\d{1,2})(?=\s*[\]〕】］)）>＞❳]))?)?\s*([\]〕】］)）>＞❳])?/.exec(t);
+  const m=/^\s*([\[〔【［(（<＜❲])?\s*(별\s*표|별\s*지)(?:\s*서\s*식(?=\s*제\s*\d+\s*호))?\s*(?:제\s*)?(\d+(?:\s*[-의]\s*\d+)?)?\s*(?:호)?(?:\s*의\s*(\d+))?\s*(?:서\s*식(?:\s*(\d{1,2})(?=\s*[\]〕】］)）>＞❳]))?)?\s*([\]〕】］)）>＞❳])?/.exec(t);
   if(!m) return null;
   let no=(m[3]||'').replace(/\s+/g,'');
   if(no && m[4]) no+='의'+m[4];                      // '별지 제6호의2 서식' → 6의2
@@ -7079,8 +7085,9 @@ function renderInternalError(msg){
   document.getElementById('results').innerHTML=`
     <div class="empty" style="padding:36px 20px;">
       <div class="empty-icon">${_icon('search')}</div>
-      <p style="margin-bottom:6px;">${escHtml(msg)}</p>
-      <p style="font-size:12px;color:var(--ht);">잠시 후 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요.</p>
+      <p style="margin-bottom:6px;">${escHtml(navigator.onLine===false?'인터넷에 연결되어 있지 않습니다.':msg)}</p>
+      <p style="font-size:12px;color:var(--ht);">${navigator.onLine===false?'연결을 확인한 뒤 다시 시도해 주세요.':'잠시 후 다시 시도해 주세요. 계속되면 관리자에게 알려 주세요.'}</p>
+      <div class="empty-acts"><button type="button" class="empty-act" onclick="doSearch()">다시 시도</button></div>
     </div>`;
 }
 
@@ -10765,6 +10772,8 @@ function wsBackToList(opt){
   if(wasOpen && opt && opt.restore){
     if(y!=null) window.scrollTo({top:y, behavior:'auto'});
     else _reveal(document.getElementById('q'), {frac:1});
+    if(window._wsOpener && window._wsOpener.isConnected && window._wsOpener.offsetParent) window._wsOpener.focus({preventScroll:true});
+    window._wsOpener=null;
   }
 }
 function wsUpdateCnt(){
@@ -10788,8 +10797,11 @@ function wsReopen(){
   wsShow(); wsRenderShell();
   _wsReveal(document.querySelector('#wsGrid .ws-pane'));   // 결과를 읽다 내려온 자리에서도 창이 보이게
 }
+window._wsOpener=null;   // 창을 연 단추 — 마지막 창을 닫으면 초점을 여기로 돌려준다
 async function wsOpen(name, docType, url, org, type, q){
   name=(name||'').trim(); if(!name) return;
+  const from=document.activeElement, typing=!!from && /^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName);
+  if(from && from!==document.body && !from.closest('#workspace')) window._wsOpener=from;
   docType = docType||'internal';
   wsShow();
   _wsZoomOff();   // 크게 본 창 뒤에 새 창이 숨지 않게 — 나란히 보이도록 원래 크기로
@@ -10811,6 +10823,9 @@ async function wsOpen(name, docType, url, org, type, q){
   // 새 창이 첫 화면 밖(휴대폰은 검색창·랭킹 아래)이나 상단바 밑에 생기면 창 머리가 보이게 굴린다
   _wsReveal(document.getElementById('wspane_'+id));
   await _wsLoadPane(pane);
+  // 키보드로 열면 이어서 본문을 읽는다(그사이 다른 곳으로 옮겼으면 그대로 둔다)
+  const b=document.getElementById('wsbody_'+id), at=document.activeElement;
+  if(b && !typing && (!at || at===document.body || at===from)){ b.tabIndex=-1; b.focus({preventScroll:true}); }
 }
 // 법제처 바로가기 — 행정규칙(훈령·예규·고시)은 /법령/ 이 아니라 /행정규칙/ 주소다(서버 응답 doc_type)
 function _lawGoUrl(name, kind){
@@ -13486,7 +13501,29 @@ document.getElementById('modeSwitch').addEventListener('keydown', e=>{
   else if(e.key==='Home') j=0; else if(e.key==='End') j=tabs.length-1;
   if(j<0) return; e.preventDefault(); tabs[j].focus(); tabs[j].click();
 });
+// 마우스로만 눌리던 곳(onclick 이 붙은 span·div)을 키보드로도 — 탭으로 닿고 Enter·Space 로 누른다.
+// 어두운 배경막·전파만 막는 상자는 뺀다. 안에 단추가 든 머리줄에는 role 을 주지 않는다(단추 속 단추가 되지 않게)
+const _KEYCLICK='span[onclick]:not([tabindex]),div[onclick]:not([tabindex]),li[onclick]:not([tabindex]),td[onclick]:not([tabindex]),tr[onclick]:not([tabindex]),a[onclick]:not([href]):not([tabindex])';
+function _keyClickable(el){
+  const js=(el.getAttribute('onclick')||'').trim();
+  return !el.closest('[contenteditable]') && !/^event\.stopPropagation\(\);?$/.test(js) && !/event\.target\s*===?\s*this/.test(js) && !/overlay|dim\b|modal-bg|-bg\b/i.test(el.className+' '+el.id);
+}
+function _keyClickSync(root){
+  (root||document).querySelectorAll(_KEYCLICK).forEach(el=>{
+    if(!_keyClickable(el)) return;
+    el.tabIndex=0; el.dataset.keyclick='1';
+    if(!el.hasAttribute('role') && !el.querySelector('button,a,input,select,textarea')) el.setAttribute('role','button');
+  });
+}
+document.addEventListener('keydown',e=>{
+  const el=e.target; if((e.key!=='Enter'&&e.key!==' ')||e.defaultPrevented||!el||!el.dataset||el.dataset.keyclick!=='1') return;
+  e.preventDefault(); el.click();
+});
+(function(){ let t=0; const run=()=>{ t=0; _keyClickSync(); }; run();
+  try{ new MutationObserver(()=>{ if(!t) t=setTimeout(run,250); }).observe(document.body,{childList:true,subtree:true}); }catch(e){} })();
 window.addEventListener('resize', ()=>_msThumb());
+// 글꼴이 늦게 오거나 기관 이름이 채워지면 단추 폭이 바뀐다 — 선택 표시를 다시 맞춘다
+try{ const sw=document.getElementById('modeSwitch'), ro=new ResizeObserver(()=>_msThumb()); if(sw){ ro.observe(sw); sw.querySelectorAll('.ms-tab').forEach(b=>ro.observe(b)); } }catch(e){}
 if(document.fonts&&document.fonts.ready) document.fonts.ready.then(_msThumb);
 // 도구 메뉴: 바깥을 누르거나 Esc·항목 선택이면 닫는다
 (function(){ const d=document.getElementById('gnavMore'); if(!d) return;

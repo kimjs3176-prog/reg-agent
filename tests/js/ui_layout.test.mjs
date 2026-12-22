@@ -33,3 +33,27 @@ test('결과를 참조 문서·함께 찾은 용어보다 먼저 보인다', () 
   assert.match(html, /insertAdjacentHTML\('beforeend', _ontoBarHtml/);
   assert.match(html, /\.res-split:not\(\.two\):not\(\.references-only\) #internalResults\{order:-1;\}/);
 });
+test('클릭만 되던 상자를 키보드로 — 배경막·전파 막이는 뺀다', () => {
+  const k = new Function(fn(html, '_keyClickable') + '\nreturn _keyClickable;')();
+  const el = (js, cls = '', id = '') => ({ getAttribute: () => js, closest: () => null, className: cls, id });
+  assert.equal(k(el('toggleCard(0)', 'card-head')), true);
+  assert.equal(k(el('event.stopPropagation();')), false);
+  assert.equal(k(el('if(event.target===this)closeX()', 'x')), false);
+  assert.equal(k(el('closePanel()', 'overlay', 'overlay')), false);
+  assert.equal(k(el('closeOriginalPdf()', 'origpdf-dim', 'origPdfDim')), false);
+});
+test('건강검진이 실패하면 막대가 진단 중으로 남지 않는다', () => {
+  assert.match(js, /_raHealthFail&&!_raBusy\.health\) return \{crumb:\[lbl,'진단 실패'\]/);
+});
+test('꺾쇠로 묶은 별표·별지 인용도 링크한다', () => {
+  const f = new Function('argAttr', fn(html, '_apxRefKey') + fn(html, '_apxLinkHtml') + '\nreturn _apxLinkHtml;')(x => x);
+  const map = { 별표1: { id: 'a' }, 별지5: { id: 'b' } };
+  const n = s => (f(s, map).match(/apx-ref/g) || []).length;
+  assert.equal(n('기준은 &lt;별표 1&gt;과 같다'), 1);
+  assert.equal(n('&lt;별지서식 제5호&gt;를 작성'), 1);
+  assert.equal(n('＜별표 제1호＞에 따른다'), 1);
+  assert.equal(n('[별지 제5호 서식]'), 1);
+  assert.equal(n('「다른 규정」 &lt;별표 1&gt;'), 0);
+  assert.equal(n('&lt;별표 9&gt;'), 0);
+  assert.equal(n('&lt;별표 1] 짝이 다름'), 0);
+});
