@@ -782,10 +782,10 @@ def register(app, A):
         man = {A._norm_key(m.get("title", "")): m for m in A._load_reg_manifest()}
         terms = A._ask_terms(q)
         picks = A._ask_related(q, n=limit)
-        idf = _idf(terms)
+        idf = {t: w * A._ask_syn_weight(t, q) for t, w in _idf(terms).items()}
         # 가장 드문 낱말(핵심어)이 없는 조문은 낮춘다 — '재택근무 신청 방법'에 아무 '신청' 조문이 앞서지 않게
         anchors = A._ask_anchors(terms, {t: _DF["df"].get(t, 0) for t in terms}, max(1, len(A._ask_chunks()) + len(_annex_rows())))
-        off = lambda *ts: 1.0 if not anchors or any(a in t for a in anchors for t in ts) else A._ASK_OFF_ANCHOR
+        off = lambda *ts: 1.0 if not anchors or any(A._ask_count(a, t) for a in anchors for t in ts) else A._ASK_OFF_ANCHOR
         gone = [w for w in A._int_terms(q) if re.fullmatch(r"[가-힣]{2,}", w) and w not in A._ASK_STOP and w not in A._ASK_FILLER
                 and A._ASK_VERB_TAIL.sub("", w) == w and not any(A._word_in_regs(v.lower()) for v in A._int_term_group(w))]
         if gone and any(idf.values()):                # 없는 말을 빼고 찾았으면 밝힌다(다른 낱말의 결과를 그 말의 근거로 읽지 않게)
@@ -870,17 +870,19 @@ def register(app, A):
         out = {}
         for t in terms:
             if t not in cache:
-                cache[t] = (sum(1 for _, _, at, text in chunks if t in text or t in at)
-                            + sum(1 for r in rows if t in r["text"] or t in r["name"] or t in r["basis"]))
+                has = lambda *xs: any(A._ask_count(t, x) for x in xs)
+                cache[t] = (sum(1 for _, _, at, text in chunks if has(text, at))
+                            + sum(1 for r in rows if has(r["text"], r["name"], r["basis"])))
             df = cache[t]
             out[t] = math.log((n_all + 1) / (df + 1)) if df else 0.0
         return out
 
     def _score(terms, idf, head, text) -> float:
+        lt = A._ask_loose(text) if any(len(t) >= A._ASK_LOOSE_MIN for t in terms) else ""
         sc, hit = 0.0, 0                               # _ask_related 와 같은 셈법(제목에 있으면 가산)
         for t in terms:
             w = idf.get(t, 0.0)
-            got = (3 if t in head else 0) + min(text.count(t), 4) if w else 0
+            got = (3 if A._ask_count(t, head) else 0) + min(A._ask_count(t, text, lt), 4) if w else 0
             if got:
                 sc += w * got
                 hit += 1
@@ -900,7 +902,7 @@ def register(app, A):
         for r in _annex_rows():
             head = f"{r['reg']} {r.get('label', '별표')} {r['name']} {r['basis']}"
             sc = _score(terms, idf, head, r["text"]) * _amt_boost(q, r["text"])
-            if sc and sum(1 for t in terms if idf.get(t) and (t in head or t in r["text"])) >= need:
+            if sc and sum(1 for t in terms if idf.get(t) and (A._ask_count(t, head) or A._ask_count(t, r["text"]))) >= need:
                 out.append((sc, r))
         out.sort(key=lambda x: -x[0])
         return out[:n]

@@ -926,7 +926,28 @@ def pdf_tidy(text: str, title: str = "") -> str:
     """PDF 에서 뽑은 본문 다듬기 — 변환할 때와 예전에 변환해 둔 것을 불러올 때 같은 길로(다시 돌려도 그대로)."""
     text = pdf_drop_running_heads(pdf_drop_toc(pdf_join_spaced_title(text)), title)
     text = pdf_join_spaced_title(pdf_drop_roman_foot(pdf_drop_running_foot(text), title))     # 쪽마다 찍힌 “(회계규정)”을 떼면 제목 줄이 맨 앞에 온다
+    text = pdf_drop_inline_name(text, title)
     return pdf_fix_lines(pdf_lift_revtable(text, title))
+
+
+def pdf_drop_inline_name(text: str, title: str = "") -> str:
+    """쪽 끝의 규정 이름이 문장 속에 이어 붙은 것(“청원휴가를 줄(복무규정) 수 있다”)을 지운다.
+    이름 뒤가 바로 조사이면(“이 규정(복무규정)을”) 본문이 적은 말이라 둔다."""
+    t = re.sub(r"\s+", "", re.sub(r"^\s*\d+\s*\.\s*", "", title or ""))
+    if len(t) < 3 or not text:
+        return text
+    pat = re.compile(r"(?<=\S)[ \t]*[(（][ \t]*" + r"[ \t]*".join(map(re.escape, t)) + r"[ \t]*[)）](?:[ \t]+-[ \t]*\d{1,3}[ \t]*-[ \t]*(?:(?=\n|$)|(?P<n2>\S))|[ \t]+(?P<nx>\S))")
+    if not pat.search(text):
+        return text
+    import hwp5
+
+    def join(m):
+        nx, before = m.group("nx") or m.group("n2"), text[max(0, m.start() - 12):m.start()]
+        if not nx:
+            return ""
+        glue = re.search(r"[가-힣]$", before) and re.match(r"[가-힣]", nx) and not hwp5._WORD_END.search(before) and not re.match(r"수\s*(?:있|없)", text[m.end() - 1:m.end() + 4])
+        return ("" if glue else " ") + nx
+    return pat.sub(join, text)
 
 
 def pdf_drop_running_foot(text: str) -> str:
