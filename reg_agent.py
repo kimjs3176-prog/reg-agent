@@ -5800,6 +5800,15 @@ _VAL_END = re.compile(r"(?:을|를|은|는)\s+(?:매월\s*|연간\s*|최대\s*|�
                       r"\s*(?:이내|이상|이하|까지)?(?:으로|로)\s*[.!]*\s*$")
 
 
+_GIVEN = re.compile(r"^([^:：\n]{4,200}?(?:바꿔|바꾸|변경|개정|수정|고쳐|고치|교체|한다|신설|추가|넣어|삽입|만들어|해\s*줘)[^:：\n]{0,12})\s*[:：\n]\s*\S[\s\S]{5,}$")
+
+
+def _given_head(req):
+    """고칠 글을 적어 준 지시에서 지시 부분만 — “인사규정 제5조를 다음과 같이 바꿔줘: 직원은 …” → 앞부분. 조를 짚었거나 조항 신설일 때만"""
+    m = _GIVEN.match(req or "")
+    return m.group(1).strip() if m and re.search(r"제?\s*\d+\s*조|조항|조문", m.group(1)) else req
+
+
 def heuristic_plan(req: str) -> dict:
     t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
@@ -5933,7 +5942,7 @@ def heuristic_plan(req: str) -> dict:
     return plan
 
 
-_REG_NAME_SUFFIX = r"(?:규정|규칙|지침|세칙|요령|정관)"
+_REG_NAME_SUFFIX = r"(?:규정|규칙|지침|세칙|요령|정관|강령)"
 _REG_NAME_GENERIC = {"관련", "해당", "상위", "하위", "내부", "기관", "우리", "모든", "다른", "각종", "이", "그", "위", "동", "본",
                      "시행", "운영", "관리", "현행", "기존", "새", "신규", "내규", "사규", "법령", "법률"}
 
@@ -5967,7 +5976,11 @@ _EDIT_TAIL = re.compile(r"\s*(?:(?:허용|인정|가능|포함|제외|추가|삭
 
 def _edit_core(req: str) -> str:
     """고칠 곳을 찾을 말만 — 새 값(“7일로”)과 고치라는 말(“늘려줘”)을 뗀다. “결혼 휴가를 7일로 변경해줘” → “결혼 휴가를”."""
-    t = _EDIT_NEW.sub(" ", str(req or ""))
+    t = str(req or "")
+    m = _LIST_ADD.search(t)
+    if m:                                           # “직위해제 사유에 성비위를 추가” — 새로 넣을 말은 아직 내규에 없으니 찾는 말에서 뺀다
+        t = t[:m.start(3)].rstrip()
+    t = _EDIT_NEW.sub(" ", t)
     for _ in range(3):
         n = _EDIT_TAIL.sub("", t).strip()
         if n == t:
@@ -5975,6 +5988,32 @@ def _edit_core(req: str) -> str:
         t = n
     t = re.sub(r"\s+", " ", t).strip()
     return t if len(re.sub(r"[^가-힣A-Za-z]", "", t)) >= 2 else str(req or "")
+
+
+_LIST_ADD = re.compile(r"(?:^|(?:규정|규칙|지침|세칙|요령|강령|정관)(?:\s*\([^)]*\))?(?:에서|의|에|상)?\s+)([가-힣·]{1,14}(?:\s[가-힣·]{1,10}){0,2}?)\s*"
+                       r"(사유|요건|자격|대상|범위|기준|행위|항목|의무)에\s*(?:새로\s*)?([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{0,28}?)(?:을|를|도)\s*(?:새로\s*|함께\s*)?(?:추가|포함|넣어|신설)")
+
+
+def _list_home(req, regs):
+    """“직위해제 사유에 ○○를 추가” — 조 제목이 그 말이고 호를 늘어놓은 조. 화면의 raListAddReq 와 같은 이름 순서로 찾는다."""
+    m = _LIST_ADD.search(req or "")
+    if not m:
+        return None
+    x, k = _nk(m.group(1)), m.group(2)
+    last = _nk(m.group(1).split()[-1])
+    for n in dict.fromkeys([x + k, x + "의" + k, last + k, last + "의" + k, x, last]):
+        if len(n) < 2:
+            continue
+        loose = " " in m.group(1) and n in (last + k, last + "의" + k, last)      # 앞말(채용)을 떼고 찾은 이름 — 그 앞말을 다루는 내규라야 한다(옴부즈만 결격사유가 아니다)
+        q0 = m.group(1).split()[0]
+        L = [(r, a, len(re.findall(r"(?m)^\s*\d{1,2}\.(?!\d)", a["body"]))) for r in regs if not _ADV_SUBGROUP.search(r["title"])
+             for a in r["articles"] if not a.get("deleted") and _nk(a["title"]) in (n, n + "등")]
+        L = [z for z in L if z[2] > 1 and (k != "사유" or re.search(r"(?:각\s*호|다음|아래)[^\n]{0,60}(?:해당|사유|경우|때)", z[1]["body"]))
+             and (not loose or q0 in z[0]["title"] + z[1]["title"] + z[1]["body"] or (q0 == "채용" and "임용" in z[1]["body"]))]
+        if L:
+            r, a, _ = max(L, key=lambda z: z[2])
+            return r, a
+    return None
 
 
 _QUORUM_REQ = re.compile(r"정족수|(?:과반수|\d+\s*분의\s*\d+(?:\s*이상)?)(?:의)?\s*(?:출석|찬성)")
@@ -5986,14 +6025,14 @@ _QUORUM_TXT = re.compile(r"(?:과반수|\d+\s*분의\s*\d+(?:\s*이상)?)(?:의|
 _COMMITTEE = re.compile(r"[가-힣]{1,20}(?:위원회|이사회|심의회|협의회)|이사회")
 
 
-_VAL_KEY = re.compile(r"([가-힣]{2,12}?)(?:은|는|을|를|의|이|가)?\s*(?:(?:최대|최소|총|매월|매년|월|연|주|지급|보존|보관|신고|신청|제출|보고|통보|처리|정산|공고|유효|사용)?\s*(?:일수|금액|기간|기한|한도|횟수|비율|상한액?|액)?(?:은|는|을|를)?\s*)?(?:(?:최대|매월|매년|월|연|주)\s*)?\d")
+_VAL_KEY = re.compile(r"([가-힣]{2,12}?)(?:은|는|을|를|의|이|가)?\s*(?:(?:최대|최소|총|매월|매년|월|연|주|지급|보존|보관|신고|신청|제출|보고|통보|처리|정산|공고|유효|사용)?\s*(?:일수|금액|기간|기한|한도|횟수|비율|상한액?|액|자격|요건|조건|대상|사유|기준)?(?:은|는|을|를)?\s*)?(?:(?:최대|매월|매년|월|연|주)\s*)?\d")
 
 
 def _value_home(req, unit, src, regs):
     """값을 바꾸라는 지시 — 1위 조문에 그 말의 값이 없는데 다른 곳에 있으면 그 조문. “회의록은 10년간 보존” → 회의록 보존 연수를 정한 내규"""
     m = _VAL_KEY.search(req)
     key = m.group(1) if m else ""
-    if len(key) < 2 or re.fullmatch(r"(?:일수|금액|기간|기한|한도|횟수|최대|최소|직원|임직원|임원|위원|현행|신청|신고|제출|보고|통보|처리|지급|시효)", key):
+    if len(key) < 2 or re.fullmatch(r"(?:일수|금액|기간|기한|한도|횟수|최대|최소|직원|임직원|임원|위원|현행|신청|신고|제출|보고|통보|처리|지급|시효|자격|요건|조건|대상|사유|기준)", key):
         return None
     u = "[인명]" if unit == "명" else re.escape(unit)
     pat = re.compile(re.escape(key) + r"[^.\n]{0,40}?\d[\d,]*\s*(?:만|천|백|억)?\s*" + u + r"(?!\s*(?:에|마다|당|이상|초과|미만)\s)")
@@ -6073,6 +6112,10 @@ def _resolve_targets(plan: dict, req: str):
     sim = similar_search(q, "", 15, target=True)
     first = None                                    # 내규명을 적지 않은 지시 — 자문과 같은 찾기로 고른다(조 제목·일상어를 더 잘 맞춘다)
     qt = _committee_target(req, regs) if not reg and not lost and not plan.get("repeal") else None
+    lh = _list_home(req, regs) if not reg and not qt and not lost and not plan.get("repeal") else None
+    if lh:
+        reg, first = lh[0], {"no": lh[1]["no"], "title": lh[1]["title"]}
+        plan["reasoning"].append(f"그 목록을 정한 「{reg['title']}」 {art_label(first['no'])}({first['title']}){_josa(')', ('을', '를'))} 대상으로 선택".replace(")을 ", ")를 "))
     if qt:
         reg, first = qt[0], {"no": qt[1]["no"], "title": qt[1]["title"]}
         plan["reasoning"].append(f"「{_COMMITTEE.search(req).group(0)}」{_josa(_COMMITTEE.search(req).group(0), ('을', '를'))} 정한 「{reg['title']}」 {art_label(first['no'])}{'(' + first['title'] + ')' if first['title'] else ''}를 대상으로 선택")
@@ -6152,7 +6195,10 @@ def ra_plan():
     req = (b.get("request") or "").strip()
     if len(req) < 4:
         return jsonify({"success": False, "error": "무엇을 하고 싶은지 한 문장으로 적어 주세요."}), 400
-    plan = heuristic_plan(req)
+    said = _given_head(req)                            # “제5조를 다음과 같이 바꿔줘: …” — 적어 준 글은 대상·모드를 고르는 데 쓰지 않는다
+    plan = heuristic_plan(said)
+    if said != req and plan["mode"] == "amend":
+        plan["intent"] = req[:2000]
     provider, key, model = _ai_conf(b)
     plan["ai"] = False
     if plan["mode"] != "check" and not plan.get("repeal") and _ai_on(provider, key):   # 점검은 규칙으로 하므로 AI 계획이 필요 없다
@@ -6196,7 +6242,7 @@ def ra_plan():
         plan["question"] = req
     if plan["mode"] == "amend":
         plan.setdefault("intent", req)
-        _resolve_targets(plan, req)
+        _resolve_targets(plan, said)
         if not plan.get("reg"):
             return jsonify({"success": False, "error": "개정할 내규를 찾지 못했습니다. 내규명을 함께 적어 주세요.", "plan": plan}), 404
     if plan["mode"] == "enact":
@@ -6208,7 +6254,7 @@ def ra_plan():
             return jsonify({"success": False, "error": "무엇에 관한 규정을 찾을지 적어 주세요. 예) 다른 기관은 재택근무를 어떻게 정했어?", "plan": plan}), 400
     if plan["mode"] == "bulk" and not (plan.get("old") and plan.get("new")):
         plan["mode"] = "amend"
-        _resolve_targets(plan, req)
+        _resolve_targets(plan, said)
     plan["request"] = req
     return jsonify({"success": True, "plan": plan})
 

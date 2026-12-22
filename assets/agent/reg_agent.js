@@ -217,7 +217,7 @@ function raNormNo(s){   // “제7조의2제1항” → “7의2” (항·호 �
   const m=t.match(/(\d+)조(?:의(\d+))?/)||t.match(/^(?:제)?(\d+)(?:의(\d+))?/);
   return m?m[1]+(m[2]?'의'+m[2]:''):'';
 }
-function raJosa(w,p){ p=p||['은','는']; const c=String(w||'').trim().slice(-1); if(p[0]==='으로'&&((c>='가'&&c<='힣'&&(c.charCodeAt(0)-0xAC00)%28===8)||/[178]/.test(c))) return p[1];   /* ㄹ 받침 뒤는 ‘로’(60일로) */ if(c>='가'&&c<='힣') return ((c.charCodeAt(0)-0xAC00)%28)?p[0]:p[1]; if(c>='0'&&c<='9') return '013678'.includes(c)?p[0]:p[1];   /* 숫자 끝(별표 2·제4조): 영일삼육칠팔은 받침 있음 */ return p[0]; }
+function raJosa(w,p){ p=p||['은','는']; const c=String(w||'').trim().slice(-1); if(c==='%') return p[1]; if(p[0]==='으로'&&((c>='가'&&c<='힣'&&(c.charCodeAt(0)-0xAC00)%28===8)||/[178]/.test(c))) return p[1];   /* ㄹ 받침 뒤는 ‘로’(60일로) */ if(c>='가'&&c<='힣') return ((c.charCodeAt(0)-0xAC00)%28)?p[0]:p[1]; if(c>='0'&&c<='9') return '013678'.includes(c)?p[0]:p[1];   /* 숫자 끝(별표 2·제4조): 영일삼육칠팔은 받침 있음 */ return p[0]; }
 // 끝 괄호는 떼고 본다: “… 규칙(구 직무발명 보상규칙)” → 규칙
 function raKind(title){ const t=String(title||'').trim().replace(/\s*\([^()]*\)$/,''); for(const s of ['시행세칙','시행규칙','정관','조례','훈령','예규','고시','규정','규칙','세칙','지침','요령','기준','매뉴얼','강령']) if(t.endsWith(s)) return s==='시행규칙'?'규칙':s; return '규정'; }
 // 시행일 기본 문구: 조례·규칙(자치법규)·고시는 “공포한 날”, 기관 내규는 “발령한 날”
@@ -1371,7 +1371,7 @@ function raVqReq(t){
   if(mo){ const nw=mo[3]||mo[4], ou=raVqUnitOf(mo[2]), nu=raVqUnitOf(nw), old=raVqAmt(mo[2]), val=raVqAmt(nw);
     if(ou===nu&&isFinite(old)&&isFinite(val)&&old!==val){
       let key=raVqKeyWord(mo[1]);
-      if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액)$/.test(key)) key='';
+      if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액|(?:신청\s*)?(?:자격|요건|조건|대상|사유))$/.test(key)) key='';
       return {key:key||mo[2].replace(/\s/g,''), val, unit:nu, old, oldStr:mo[2].replace(/\s+/g,''), keyless:!key, ctx:raVqCtxWords(t, mo[2], nw)}; } }
   const li=raVqLit(t); if(li) return li;                             // 분수·단위가 바뀌는 값(“100분의 5를 100분의 3으로”·“180일을 1년으로”)
   const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:이내|이하|이상|한도|범위|전|후)?\\s*(?:으로|로|까지)`));
@@ -1528,6 +1528,7 @@ function raNamedAppx(t){ if(!_raArts) return []; const X=raArr(_raArts.appendix)
   String(t||'').replace(new RegExp('(별\\s*표|별\\s*지)\\s*(?:제\\s*)?(\\d+)(?:\\s*호)?'+RA_REQ_GA+'(?:\\s*서식)?','g'),(all,k,a,b)=>{
     const key=k.replace(/\s/g,'')+a+(b?'의'+b:''), x=X.find(y=>raAppxKey(y.id)===key); if(x&&!out.includes(x.id)) out.push(x.id); return all; });
   if(!out.length&&/별\s*표(?!\s*(?:제\s*)?\d)/.test(String(t||''))){ const T=X.filter(x=>/^별\s*표/.test(x.id)); if(T.length===1) out.push(T[0].id); }
+  if(!out.length&&/별\s*표\s*(?:제\s*)?1(?![\d의])/.test(String(t||''))){ const T=X.filter(x=>/^별\s*표/.test(x.id)); if(T.length===1&&!/\d/.test(T[0].id)) out.push(T[0].id); }   // 번호 없이 ‘별표’ 하나뿐인 내규의 “별표 1”
   return out; }
 // 별표를 짚은 지시는 단위 없이 숫자만 적기도 한다(“별표 8의 팀원 1,100을 1,300으로”)
 function raXvBare(t){
@@ -1622,7 +1623,7 @@ function raXvApply(A, text, ids){
 // “별표 2 삭제”·“별지 제3호 서식을 삭제”
 function raDelAppx(A, t, ids){
   if(!ids.length||!/(?:별\s*[표지])[^.\n]{0,24}?\d*(?:\s*호)?(?:\s*서식)?\s*(?:을|를|은|는)?\s*(?:모두|전부|전체를?)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/.test(t)) return null;
-  const rest=String(t).replace(new RegExp('별\\s*[표지]\\s*(?:제\\s*)?\\d+(?:\\s*호)?(?:\\s*의\\s*\\d+)?(?:\\s*서식)?','g'),'\u0001'), m=rest.match(/\u0001((?:(?!\u0001)[\s\S])*?)삭제/g); if(!m) return null;
+  const rest=String(t).replace(new RegExp('별\\s*[표지]\\s*(?:제\\s*)?\\d+(?:\\s*호)?(?:\\s*의\\s*\\d+)?(?:\\s*서식)?'+(ids.length===1?'|별\\s*표(?!\\s*(?:제\\s*)?\\d)':''),'g'),'\u0001'), m=rest.match(/\u0001((?:(?!\u0001)[\s\S])*?)삭제/g); if(!m) return null;
   if(!/^\u0001\s*(?:[(（][^)）]*[)）])?\s*(?:을|를|은|는|도)?\s*(?:모두|전부|전체를?)?\s*삭제$/.test(m[m.length-1])) return null;   // “별표 2에서 ‘임원’ 행을 삭제”는 별표를 통째로 지우는 말이 아니다
   A.appx=raArr(A.appx); A.selx=A.selx||{};
   ids.forEach(id=>{ const o=raArr(_raArts.appendix).find(y=>y.id===id); let c=A.appx.find(y=>y.id===id); if(!c){ c={type:'modify',id,head:o.head,body:o.body,why:''}; A.appx.push(c); } c.type='delete'; c.why='지시문대로 삭제'; A.selx[id]=true; });
@@ -1784,6 +1785,9 @@ function raRepReq(t){
   let m=t.match(/[“"‘']([^”"’']{1,30})[”"’']\s*(?:을|를|은|는)?\s*[“"‘']([^”"’']{1,30})[”"’']\s*(?:으로|로)/);
   const quoted=!!m;                                                  // 따옴표로 짚은 말은 “금액”처럼 흔한 말이라도 그 낱말을 바꾸라는 뜻이다
   if(!m) m=t.match(new RegExp(`([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z0-9·]{1,20}?)(?:으로|로)\\s*${RA_REP_VERB}`));
+  if(!m&&_raArts){                                                   // “배우자를 배우자 및 직계존비속으로 바꿔줘” — 바꿀 말이 띄어 쓴 구절일 때는 앞말이 실제로 원문에 있어야 한다
+    m=t.match(new RegExp(`(?:^|\\s)([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z·]+(?:\\s+[가-힣A-Za-z·]+){1,4}?)(?:으로|로)\\s*${RA_REP_VERB}`));
+    if(m&&(!/\s(?:및|또는|이나|와|과|그\s*밖의)\s|^[가-힣·]+(?:와|과|의)\s/.test(m[2])||/(?:을|를|은|는|에서|하게|하도록|해서|다음|아래|같이)(?:\s|$)|기준|방향|수준|정도/.test(m[2])||!raArr(_raArts.articles).some(x=>String(x.body||'').includes(m[1])))) m=null; if(m) m[2]=m[2].replace(/으$/,''); }
   if(!m) return null;
   const a=m[1].trim(), b=m[2].trim();
   if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||(!quoted&&RA_VQ_GENERIC.test(a)&&!(/^(?:매월|매년|연간|이상|이하|미만|초과|이내)$/.test(a)&&/제\s*\d+\s*조/.test(t)))) return null;
@@ -1955,8 +1959,31 @@ function raEffReq(t){
   if(!m) return null; const y=+(m[1]||m[4]), mo=+(m[2]||m[5]), d=+(m[3]||m[6]), dt=new Date(y,mo-1,d); if(dt.getMonth()!==mo-1||dt.getDate()!==d) return null;
   return {eff:`${y}. ${mo}. ${d}.`, rest:(t.slice(0,m.index)+' '+t.slice(m.index+m[0].length)).replace(/\s+/g,' ').replace(/(?:하고|,)\s*$/,'').trim()};
 }
+// “제5조를 다음과 같이 바꿔줘: …”·“재택근무 조항을 신설해줘: …” — 사람이 적어 준 글을 그대로 조문에 넣는다(지어내지 않는다)
+function raGivenApply(A, text){
+  const s=String(text||'').trim(), AN='제?\\s*(\\d+)\\s*조(?:\\s*의\\s*(\\d+))?(?:\\s*[(（][^)）\\n]*[)）])?', V='(?:바꿔|바꾸|변경|개정|수정|고쳐|고치|교체|정비|한다|해\\s*줘)';
+  const m=s.match(/^([^:：\n]{4,200}?)\s*[:：\n]\s*([\s\S]{6,})$/), q=m?null:s.match(new RegExp(`^([\\s\\S]*?${AN}(?:의\\s*(?:내용|본문|조문))?\\s*(?:을|를))\\s*[“"‘']([\\s\\S]{8,}?(?:다|음|함)\\.?)[”"’']\\s*(?:으로|로)\\s*${V}`)); if(!m&&!q) return null;
+  const head=m?m[1]:q[1]+' 다음과 같이 한다', t=(m?m[2]:q[4]).trim().replace(/^[“"‘']([\s\S]+)[”"’']\s*(?:으로|로)?[^가-힣]*$/,'$1').replace(/([.。])[ \t]+(?=[②-⑳]\s)/g,'$1\n').trim(); if(!/(?:다|음|함|것|임)\s*[.]?\s*$/.test(t)&&!/[①②]|\n\s*1\./.test(t)) return null;
+  const strip=(x,no)=>{ const h=x.match(/^제\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:[(（]([^)）\n]{1,40})[)）])?\s*/); return h&&(h[1]+(h[2]?'의'+h[2]:''))===no&&h[0].trim()?{t:(h[3]||'').trim(),b:x.slice(h[0].length).trim()}:{t:'',b:x}; };
+  const put=(purpose)=>{ if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=purpose; };
+  if(m&&/(?:신설|추가|넣어|삽입|만들어)/.test(head)){
+    if(!/조항|조문|제?\s*\d+\s*조/.test(head)||/(?:(?<!조)항|호|목|단서|별표|서식)(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|넣어|삽입|만들어)/.test(head)) return null;
+    const r=raRuleApplyN(A,head), c=r&&r.n&&r.ins?A.changes.find(x=>x.type==='insert'&&x.no===r.ins&&!String(x.body||'').trim()):null; if(!c) return r&&r.n?r:null;
+    const x=strip(t,c.no); c.body=x.b; if(x.t) c.title=x.t; A.valNote=String(A.valNote||'').replace(/\s*조문 내용은 지어내지 않고[^.]*\./,' 적어 준 글을 그대로 넣었습니다.');
+    return {n:1, notes:[`${raLbl(c.no)}${c.title?`(${c.title})`:''} 신설`]}; }
+  const u=head.match(new RegExp(`(${AN}\\s*제?\\s*\\d+\\s*항(?:\\s*제?\\s*\\d+\\s*호)?)\\s*(?:을|를)?\\s*(?:(?:다음|아래)(?:과|와)?\\s*같이\\s*|이렇게\\s*)?${V}`));
+  if(u) return raUnitSetApply(A,`${u[1].replace(/\s*[(（][^)）\n]*[)）]/,'')}을 다음과 같이 한다: ${t}`);
+  const a=head.match(new RegExp(`${AN}(?:의\\s*(?:내용|본문|조문))?\\s*(?:을|를)?\\s*(?:(?:다음|아래)(?:과|와)?\\s*같이\\s*|이렇게\\s*)?(?:전부\\s*)?${V}`)); if(!a) return null;
+  const no=a[1]+(a[2]?'의'+a[2]:''), o=raOld(no), lb=raLbl(no); if(!o||o.deleted){ A.valNote=`${lb}${raJosa(lb,['은','는'])} 현행 「${A.title}」에 ${o?'삭제된 자리로만 남아 있습니다':'없습니다'}. 조 번호를 확인하거나, 새 조로 만들려면 “○○ 조항을 신설해줘: 내용”으로 적어 주세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const x=strip(t,no); let c=A.changes.find(y=>y.no===no); if(!c){ c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); A.changes.sort((y,z)=>raCmp(y.no,z.no)); } A.sel[no]=true;
+  A.changes=A.changes.filter(y=>y===c||y.type!=='modify'||raChanged(y)); const was=raUnits(o.body).filter(y=>y.lv==='h').length, now=raUnits(x.b).filter(y=>y.lv==='h').length;
+  c.type='modify'; c.body=x.b; if(x.t) c.title=x.t; c.why='지시문에 적어 준 글로 바꿈';
+  A.valNote=`지시문대로 ${lb}(${o.title}) 전체를 적어 준 글로 바꿨습니다.`+(was>now?` 현행에는 항이 ${was}개 있었는데 ${now?now+'개로 줄었으니':'적어 준 글에는 없으니'}, 한 항만 고치려던 것이면 “${lb}제1항을 다음과 같이 …”로 다시 요청하세요.`:''); put(`${lb}(${c.title})의 내용을 고치려는 것임.`);
+  return {n:1, notes:[`${lb} 전체 개정`+(was>now?` · 현행 ${was}개 항이 ${now||1}개로 바뀜(확인 필요)`:'')], warn:was>now?`${lb}의 현행 항 ${was}개가 적어 준 글로 모두 바뀌었습니다. 한 항만 고치려던 것이면 항 번호를 적어 다시 요청하세요. `:''};
+}
 function raRuleApply(A, text){
   A.valNote='';                                                      // 못 알아들은 지시 뒤에 앞 지시의 안내문이 남지 않게
+  const gv=_raArts?raGivenApply(A,text):null; if(gv) return gv;        // 고칠 글을 통째로 적어 준 지시 — 그 글 속의 낱말·날짜를 지시로 읽지 않는다
   const ef=_raArts?raEffReq(text):null; if(!ef) return raRuleApplyN(A,text);
   A.effective=ef.eff; A.valNote=''; const r=ef.rest?raRuleApplyN(A,ef.rest):null, msg=`부칙의 시행일을 ${ef.eff}로 정했습니다.`;
   if(r&&(r.n||r.ambiguous)){ A.valNote=`${String(A.valNote||'').trim()} ${msg}`.trim(); if(r.n) r.notes=raArr(r.notes).concat(`시행일 ${ef.eff}`); return r; }
@@ -1980,7 +2007,7 @@ function raRuleApply1(A, text){
   if(nx.length){ const r=raDelAppx(A,t,nx)||raXvApply(A,t,nx); if(r&&(r.n||r.ambiguous)) return r; }   // 별표를 짚은 지시 — 그 별표의 표에서 칸을 찾는다
   const qm=raQuorumApply(A,t)||raRenewApply(A,t)||raTopicDelApply(A,t); if(qm) return qm;
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
-  if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t); if(r) return r; }
+  if(_raArts){ const r=raTitleApply(A,t)||raUnitInsApply(A,t)||raProvisoApply(A,t)||raUnitSetApply(A,t)||raListAddApply(A,t); if(r) return r; }
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
   if(_raArts){ const r=raNewArtApply(A,t); if(r) return r; }
   const said=raVqReq(t)&&!named.length&&!nx.length&&raVqReq(t).old==null?raSaidTitle(t):'';
@@ -2027,7 +2054,20 @@ function raRuleApply1(A, text){
     A.valNote=`${x.map(raLbl).join(', ')}${raJosa(l,['은','는'])} 현행 「${A.title}」에 ${g.length?'이미 삭제되어 있습니다':'없습니다'}. 조 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
   if(_raArts){ const L=[...t.matchAll(new RegExp(RA_REQ_ART,'g'))].map(m=>m[2]?`${m[1]}의${m[2]}`:m[1]), g=[...new Set(L)];   // 짚은 조가 모두 없거나 삭제된 조
     if(g.length&&g.every(no=>{ const o=raOld(no); return !o||o.deleted; })){ const o=raOld(g[g.length-1]), l=raLbl(g[g.length-1]); A.valNote=`${g.map(raLbl).join(', ')}${raJosa(l,['은','는'])} 현행 「${A.title}」에서 ${o?'삭제된 조':'찾을 수 없는 조'}입니다. 조 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; } }
+  if(_raArts&&!raVqReq(t)&&!rp){ const r=raAppxPick(A,t,nx); if(r) return r; }
   return raVqReq(t)?{q:raVqReq(t), n:0, notes:[]}:null;
+}
+// “별표 1 개정해줘”·“별표 2의 숙박비를 고쳐줘” — 무엇을 얼마로 바꿀지는 없지만 짚은 별표는 고치기 단계에 담는다. 없는 번호면 있는 별표를 알려 준다
+function raAppxPick(A, t, ids){
+  const m=String(t).match(/별\s*([표지])(?:\s*(?:제\s*)?(\d+)(?:\s*호)?(?:\s*의\s*(\d+))?)?/); if(!m) return null;
+  const X=raArr(_raArts.appendix), nm=x=>{ const s=String(x.body||'').split('\n').map(y=>y.trim()).find(y=>y&&!/[|]|^[<＜[(（]?\s*(?:개정|신설|전문개정)/.test(y)&&y.length<=40); return x.id+(s?`(${s})`:''); }, kind=X.filter(x=>new RegExp('^별\\s*'+m[1]).test(x.id));
+  if(!ids.length){ const lb=m[2]?`별${m[1]} ${m[2]}${m[3]?'의'+m[3]:''}`:''; if(!kind.length) A.valNote=`현행 「${A.title}」에는 별${m[1]}가 없습니다${m[1]==='표'?'(원문 파일에 표가 따로 붙어 있으면 여기서는 보이지 않을 수 있습니다)':''}.`;
+    else A.valNote=(lb?`${lb}${raJosa(lb,['은','는'])} 현행 「${A.title}」에 없습니다. `:/삭제|폐지/.test(t)?'어느 별표를 지울지 번호가 없어 지우지 않았습니다. ':`어느 별${m[1]}인지 번호가 없어 고르지 않았습니다. `)+`이 ${RA_ORG.reg_word}의 별${m[1]}: ${kind.slice(0,6).map(nm).join(', ')}${kind.length>6?` 외 ${kind.length-6}개`:''}. 번호를 적어 다시 요청하세요.`;
+    return {n:0,notes:[],delMiss:A.valNote}; }
+  A.appx=raArr(A.appx); A.selx=A.selx||{};
+  const L=ids.map(id=>X.find(x=>x.id===id)).filter(Boolean); L.forEach(o=>{ A.selx[o.id]=true; if(!A.appx.some(c=>c.id===o.id)) A.appx.push({type:'modify',id:o.id,head:o.head,body:o.body,why:'지시문에서 짚은 별표 — 바꿀 칸을 고치세요'}); });
+  A.valNote=`${L.map(nm).join(', ')}${raJosa(L[L.length-1].id,['을','를'])} 고치기 단계에 담았습니다. 무엇을 얼마로 바꿀지 적지 않아 값은 그대로입니다. 표에서 직접 고치거나 “${L[0].id}의 ○○을 3만원으로”처럼 다시 요청하세요.`;
+  return {n:0,notes:[],delMiss:A.valNote,xpick:L.map(x=>x.id).join(', ')};
 }
 function raChanged(c){
   if(c.type!=='modify') return true;
@@ -2202,6 +2242,29 @@ function raQuorumApply(A, t){
   A.valNote=`지시문대로 ${say} 바꿨습니다. ${rbs}정관이나 상위 법령이 정한 정족수가 있으면 그보다 느슨해지지 않는지 확인하세요.`;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${say} 조정하려는 것임.`;
   return {n:pick.length, notes:pick.map(({x,v})=>`${x.lb} ${KN[x.kind]} 정족수 ${x.cur} → ${v}`)};
+}
+// “직위해제 사유에 성비위를 추가해줘” — 그 사유를 호로 늘어놓은 조를 찾아 끝에 호를 하나 더한다. 문장은 짓지 않고, 낱말만 늘어놓은 목록이면 적은 말을 그대로 쓴다
+function raListAddReq(t){
+  const m=String(t||'').match(/(?:^|(?:규정|규칙|지침|세칙|요령|강령|정관)(?:\s*\([^)]*\))?(?:에서|의|에|상)?\s+)([가-힣·]{1,14}(?:\s[가-힣·]{1,10}){0,2}?)\s*(사유|요건|자격|대상|범위|기준|행위|항목|의무)에\s*(?:새로\s*)?([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{0,28}?)(?:을|를|도)\s*(?:새로\s*|함께\s*)?(?:추가|포함|넣어|신설)/);
+  if(!m||/\d+\s*조/.test(m[1])) return null; const x=m[1].trim(), k=m[2], sq=s=>s.replace(/[\s·]/g,''), last=x.split(/\s+/).pop();
+  return {x, k, y:m[3].trim(), qual:x.includes(' ')?sq(x.split(/\s+/)[0]):'', loose:[sq(last)+k,sq(last)+'의'+k,sq(last)], names:[...new Set([sq(x)+k, sq(x)+'의'+k, sq(last)+k, sq(last)+'의'+k, sq(x), sq(last)])].filter(s=>s.length>=2)};
+}
+// 그 호 목록의 머리글이 사유·자격을 늘어놓는 글인가 — “다음 각 호의 어느 하나에 해당하는 …”(위원회 심의사항 같은 목록에 사유를 넣지 않게)
+function raListHead(us, u, k){ const i=us.indexOf(u), hd=[...us.slice(0,i)].reverse().find(x=>x.lv==='h'||x.lv==='b'), s=hd?hd.text:''; if(!/각\s*호|다음|아래/.test(s)||/심의|의결\s*사항|기능|직무는|업무는/.test(s)&&!/해당|사유/.test(s)) return false; return k!=='사유'||/해당|사유|경우|때에는/.test(s); }
+function raListAddApply(A, t){
+  const q=raListAddReq(t); if(!q||!_raArts) return null; const sq=s=>String(s||'').replace(/[\s·]/g,'');
+  const live=raArr(_raArts.articles).filter(a=>{ const U=a.deleted?[]:raUnits(a.body); return U.filter(u=>u.lv==='ho').length>1&&U.some(u=>u.lv==='ho'&&raListHead(U,u,q.k)); }); let o=null; for(const n of q.names){ const L=live.filter(a=>[n,n+'등'].includes(sq(a.title))&&(!q.qual||!q.loose.includes(n)||sq(_raArts.title+a.title+a.body).includes(q.qual)||(q.qual==='채용'&&/임용/.test(a.body)))); if(L.length===1){ o=L[0]; break; } if(L.length) return null; } if(!o) return null;
+  const c0=A.changes.find(x=>x.no===o.no); if(c0&&c0.type==='delete') return null; const body=String(c0?c0.body:o.body), us=raUnits(body), f=us.find(u=>u.lv==='ho'&&raListHead(us,u,q.k)); if(!f) return null; const G=us.filter(u=>u.h===f.h&&u.lv==='ho'), z=G[G.length-1], no=o.no;
+  if(G.some(u=>sq(u.text).includes(sq(q.y)))){ const u=G.find(v=>sq(v.text).includes(sq(q.y))); A.valNote=`${raLbl(no)}(${o.title}) 제${u.ho}호에 이미 “${q.y}”${raJosa(q.y,['이','가'])} 있습니다: “${u.text.split('\n')[0].slice(0,60)}”. 고칠 내용이 있으면 그 호를 짚어 다시 요청하세요.`; return {n:0,notes:[],delMiss:A.valNote,same:true}; }
+  const lines=body.split('\n'), first=s=>s.split('\n')[0].trim(); let at=lines.findIndex(l=>l.trim()===first(z.text)); if(at<0) return null;
+  const mark=l=>/^(?:[(（<＜〈\[][^()（）<>＜＞]{0,120}[)）>＞〉\]]\s*)*[①-⑳]/.test(l.trim()); let e=at+1; while(e<lines.length&&!mark(lines[e])&&!/^\s*\d{1,2}\.(?!\d)/.test(lines[e])) e++;
+  const live0=G.filter(u=>!/^\d+\.\s*(?:삭제|$)/.test(first(u.text))), noun=live0.length>0&&live0.filter(u=>!/(?:사람|자|경우|때|것|직원|다)\s*[.]?\s*(?:[<＜(（][^>＞)）]*[>＞)）]\s*)?$/.test(u.text.trim())&&first(u.text).length<=24).length>=live0.length*0.7, etc=/^\s*\d+\.\s*(?:그\s*[밖외]|기타)/.test(z.text), k=z.ho+1, lb=`${raLbl(no)}${f.h?`제${f.h}항`:''}제${k}호`;
+  lines.splice(e,0,`${k}. ${noun?q.y:`○○(${q.y}에 관한 내용을 앞의 호와 같은 꼴로 쓰세요)`}`);
+  let c=c0; if(!c){ A.sel[no]=true; c={type:'modify',no,title:o.title,body:o.body,why:''}; A.changes.push(c); } c.body=lines.join('\n'); c.why=`지시문대로 ${lb} 신설`;
+  A.changes=A.changes.filter(x=>x===c||x.type!=='modify'||raChanged(x)).sort((x,y)=>raCmp(x.no,y.no));
+  A.valNote=`${raLbl(no)}(${o.title})의 목록 끝에 제${k}호${noun?`(${q.y})를 넣었습니다.`:`(${q.y}) 자리를 만들었습니다. 문장은 지어내지 않고 ○○으로 비워 두었으니 앞의 호와 같은 꼴로 쓰세요.`}`+(etc?` 제${z.ho}호가 “그 밖의 …” 조항이라 순서를 바꾸려면 두 호의 자리를 맞바꾸고 인용하는 곳을 확인하세요.`:'');
+  A.purpose=`${raLbl(no)}(${o.title})에 ${q.y}${raJosa(q.y,['을','를'])} 추가하려는 것임.`;
+  return noun?{n:1,notes:[`${lb} 신설`]}:{n:1,ins:no,insLb:lb,title:q.y,notes:[`${lb} 신설 칸`]};
 }
 // 내용을 적지 않은 항 신설 — 맨 뒤에 ○○으로 빈 자리만 만든다
 function raUnitInsBlank(A, no, what){
@@ -4225,7 +4288,7 @@ async function raAgAmend(P, step, fin, stop){
     // 수치 지시를 못 바꾼 이유를 결론 줄에 올린다 — 단계 안내까지 내려 읽지 않아도 다음 행동을 알 수 있게(비슷한 말로 바로 다시 요청)
     const vq=vr&&vr.q, near=vq&&!vr.ambiguous&&!vr.q.unsure&&vr.q.old==null?raNear(vr.q.key).filter(w=>/^[가-힣]+$/.test(w)&&!/(?:하여야?|해야|한다|한|할|하고|하는|된다|된|되는|될|시|까지|중|이|은)$/.test(w)).slice(0,2):[];
     _raRetryKey=vq?vr.q.key:null;
-    const inX=vq&&!vr.ambiguous&&!vr.q.unsure?raAppxHas(vr.q.key):[];
+    const inX=vq&&!vr.ambiguous&&!vr.q.unsure&&vr.q.old==null?raAppxHas(vr.q.key):[];
     if(inX.length){                                                 // 표에 있는 값 — 별표를 고치기 단계에 담아 바로 고치게 한다
       A.appx=raArr(A.appx); A.selx=A.selx||{};
       inX.forEach(x=>{ if(A.appx.some(c=>c.id===x.id)) return; const o=raArr(_raArts.appendix).find(y=>y.id===x.id); A.selx[x.id]=true; A.appx.push({type:'modify',id:o.id,head:o.head,body:o.body,why:`“${vr.q.key}” 값이 이 표에 있습니다 — 바꿀 칸을 고치세요`}); });
@@ -4236,9 +4299,9 @@ async function raAgAmend(P, step, fin, stop){
       _raSave(); return; }
     RA.agent.done=vq&&vr.ambiguous?{title:vr.q.old!=null?`현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['이','가'])} 여러 곳에 있어 그대로 두었습니다`:`“${vr.q.key}” 값이 여러 곳에 서로 달라 그대로 두었습니다`,sub:`${vr.ambiguous.slice(0,4).map(x=>x.replace(/ → .*$/,'')).join(' / ')}${vr.ambiguous.length>4?' 외':''} — 어느 값인지 추측하지 않았습니다. 고치기 단계에서 해당 값을 직접 고치세요.`,
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
-      :vq?{title:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:vr.q.unsure?`“${vr.q.unsure[0]}”에 관한 ${vr.q.key} 값을 찾지 못해 그대로 두었습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:vr.q.unsure?`${vr.q.unsureAt.slice(0,3).join(', ')} 값은 다른 경우의 ${vr.q.key}일 수 있습니다. 맞으면 조 번호를 넣어 다시 요청하세요.`:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
+      :vq?{title:vr.q.old!=null&&/현행 \S+(?:은|는) (?:제|별)/.test(A.valNote||'')?`어느 ${vr.q.oldStr}인지 정하지 못해 그대로 두었습니다`:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:vr.q.unsure?`“${vr.q.unsure[0]}”에 관한 ${vr.q.key} 값을 찾지 못해 그대로 두었습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:vr.q.old!=null&&A.valNote?A.valNote.replace(/^이 내규에 현행 \S+ 없어 바꾸지 않았습니다\.\s*/,''):vr.q.unsure?`${vr.q.unsureAt.slice(0,3).join(', ')} 값은 다른 경우의 ${vr.q.key}일 수 있습니다. 맞으면 조 번호를 넣어 다시 요청하세요.`:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
         acts:near.map((w,i)=>[`“${w}”${raJosa(w,['으로','로'])} 다시 요청`,`raAgentRetryKey('${w}')`,i?0:1]).concat([['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",near.length?0:1]])}
-      :vr&&vr.delMiss?{title:/^부칙의 시행일을/.test(vr.delMiss)?`「${A.title}」 시행일을 정하고 대상 조문을 준비했습니다`:vr.same?'이미 그 값이라 바꾸지 않았습니다':'지시대로 고치지 못했습니다',sub:raTargetNote(P,A.title)+vr.delMiss,   // 못 고친 까닭을 결론 줄에
+      :vr&&vr.delMiss?{title:/^부칙의 시행일을/.test(vr.delMiss)?`「${A.title}」 시행일을 정하고 대상 조문을 준비했습니다`:vr.xpick?`${vr.xpick}${raJosa(vr.xpick,['을','를'])} 고치기 단계에 담았습니다`:vr.same?'이미 그 값이라 바꾸지 않았습니다':'지시대로 고치지 못했습니다',sub:raTargetNote(P,A.title)+vr.delMiss,   // 못 고친 까닭을 결론 줄에
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
       :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:raTargetNote(P,A.title)+(ok?'':'값·낱말 바꾸기나 조·항의 신설·삭제가 아닌 지시라 문장은 고치지 않고 관련 조문만 담았습니다. ')+'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]};
@@ -4257,7 +4320,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   A.docTab='report';
-  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias||P.reg_vague?' — 대상 확인 필요':vr&&raArr(vr.miss).length?' — 일부는 반영하지 못했습니다':''),sub:raTargetNote(P,A.title)+(vr&&raArr(vr.miss).length?`${vr.miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했으니 따로 요청하거나 직접 고치세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
+  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias||P.reg_vague?' — 대상 확인 필요':vr&&vr.warn?' — 바뀐 범위 확인 필요':vr&&raArr(vr.miss).length?' — 일부는 반영하지 못했습니다':''),sub:raTargetNote(P,A.title)+(vr&&vr.warn||'')+(vr&&raArr(vr.miss).length?`${vr.miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했으니 따로 요청하거나 직접 고치세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
 async function raAgEnact(P, step, fin, stop){
