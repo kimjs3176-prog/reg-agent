@@ -474,7 +474,7 @@ function raNextFocus(id){ const el=document.getElementById(id); if(!el) return; 
 function raNextHealth(slug){ if(!((RA.health||{}).open||{})[slug]) raHealthOpen(slug,'all'); const el=document.getElementById('raHp-'+slug); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); }
 function raNextBtn(b, cls){ return b?`<button class="svc-btn ${cls}" ${b.off?'disabled aria-disabled="true"':''} ${b.title?`title="${_e(b.title)}"`:''} onclick="${_e(b.js)}">${_e(b.l)}</button>`:''; }
 function raNextHtml(){
-  const m=raNextModel(); if(!m||(!m.next&&!m.prev&&!m.hint)) return '';
+  const m=raNextModel(); if(!m||(!m.next&&!m.prev&&(!m.hint||m.plain))) return '';   // 누를 것이 없는 탭 설명은 자리를 차지하지 않는다
   const crumb=m.crumb.filter(Boolean).map((c,k,a)=>k===a.length-1?`<b>${_e(c)}</b>`:`<span>${_e(c)}</span>`).join('<i aria-hidden="true">›</i>');
   const dots=m.dots?`<span class="ra-next-dots" aria-hidden="true">`+m.dots.map(d=>`<i class="${d.on?'on':d.done?'done':''}" title="${_e(d.t)}"></i>`).join('')+`</span>`:'';
   return `<div class="ra-next${m.lock?' lock':''}${m.busy?' busy':''}${m.plain?' plain':''}" role="region" aria-label="다음 할 일">`+
@@ -4524,7 +4524,13 @@ function raOrgListView(d){
 }
 async function raOrgLoad(){
   if(raOrgLoad._b) return; raOrgLoad._b=true;
-  const d=await raGet('/api/regagent/org'); raOrgLoad._b=false; _raOrg=d; if(RA.tab==='org') raRerender('org');
+  const d=await raGet('/api/regagent/org'); raOrgLoad._b=false; _raOrg=d; raOrgFirst(d); if(RA.tab==='org') raRerender('org');
+}
+// 조직도를 못 찾은 기관은 빈 보기 대신 내용이 있는 첫 보기부터 연다
+function raOrgFirst(d){
+  const st=(d&&d.stats)||{}, V=[['units','units'],['cmts','committees'],['roles','roles'],['depts','depts'],['duty','duties'],['unknown','unknown']];
+  if(!d||!d.success||RA.org.v!=='units'||RA.org.q||st.units) return;
+  const f=V.find(x=>st[x[1]]); if(f) RA.org.v=f[0];
 }
 let _raOrgT=0;
 function raOrgSet(v){ RA.org.v=v; RA.org.open=''; if(v!=='duty') Object.assign(RA.org,{actor:'',act:''}); _raSave(); raRerender('org'); }
