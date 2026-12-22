@@ -1,0 +1,49 @@
+// 한 문장 지시의 여러 말투 — 분수, 단위가 바뀌는 기간, 주일, 항 지정, 조 제목, 항 신설, 한 내규 안의 일괄 변경
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const src=fs.readFileSync(new URL('../../assets/reg_agent.js',import.meta.url),'utf8');
+function run(q){
+  const c={console,Date,Math,JSON,setTimeout,clearTimeout,localStorage:{getItem:()=>null,setItem(){},removeItem(){}},sessionStorage:{getItem:()=>null,setItem(){}},
+    document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],title:''},window:{scrollY:0,scrollTo(){}},
+    escHtml:s=>String(s),argAttr:s=>String(s),getAiSettings:()=>({}),_toast(){},_copyText(){},openAiModal(){},confirm:()=>true};
+  vm.createContext(c); vm.runInContext(src+'\n;globalThis.__RA=()=>RA; globalThis.__arts=a=>{_raArts=a;}; raRerender=()=>{}; globalThis.__org=o=>{RA_ORG=o;};',c);
+  c.__org(JSON.parse(fs.readFileSync(new URL('../../org_config.json',import.meta.url),'utf8')));
+  const M=c.__RA().amend; Object.assign(M,{title:'복무규정',slug:'복무규정',changes:[],appx:[],mv:{},sel:{},selx:{},purpose:''});
+  const A=(no,title,body)=>({no,title,body,chapter:'',deleted:false});
+  c.__arts({title:'복무규정',appendix:[],articles:[A('8','정산','① 여비는 2주일 이내에 정산한다.\n② 증빙은 여행을 마친 날부터 2주일 이내에 제출한다.'),
+    A('20','병가','① 원장은 연 60일의 범위에서 병가를 허가할 수 있다.\n② 직무상 질병은 연 180일의 범위에서 병가를 허가할 수 있다.'),
+    A('24','예비비','예산액의 100분의 5 이내의 금액을 예비비로 계상한다.'),A('26','재심의신청','원장은 처분요구를 받은 날부터 30일 이내에 재심의를 신청할 수 있다.'),
+    A('27','보고','특정감사는 종료 후 30일 이내에 보고한다.')]});
+  const r=c.raRuleApply(M,q); return {r,M,b:no=>(M.changes.find(x=>x.no===no)||{}).body}; }
+
+test('분수와 단위가 바뀌는 값',()=>{
+  const a=run('복무규정 예비비 한도를 100분의 5에서 100분의 3으로'); assert.match(a.b('24'),/100분의 3 이내/); assert.match(a.M.purpose,/100분의 5를 100분의 3으로/);
+  const b=run('복무규정 제20조제2항 병가 180일을 1년으로 변경'); assert.match(b.b('20'),/② .*연 1년의 범위/); assert.match(b.b('20'),/① .*60일/);
+});
+test('항을 짚으면 그 항만',()=>{ const a=run('복무규정 제8조제2항 2주일을 1주일로'); assert.match(a.b('8'),/① 여비는 2주일/); assert.match(a.b('8'),/② .*1주일 이내/); });
+test('기한은 앞말(조 제목)로 찾는다',()=>{
+  assert.match(run('복무규정 재심의신청 기한을 30일에서 14일로 바꿔줘').b('26'),/14일 이내/);
+  assert.match(run('복무규정 제27조 특정감사 보고기한 20일 이내로').b('27'),/종료 후 20일 이내/);
+});
+test('조 제목 변경',()=>{ const {M,r}=run("복무규정 제20조 제목을 '병가의 허가'로 변경"); assert.equal(r.n,1); assert.equal(M.changes[0].title,'병가의 허가'); assert.match(M.changes[0].body,/60일/); });
+test('항 신설은 맨 뒤에만',()=>{
+  assert.match(run('복무규정 제20조제3항 신설: 병가자는 3일 이내에 진단서를 낸다.').b('20'),/\n③ 병가자는 3일 이내에 진단서를 낸다\.$/);
+  const one=run('복무규정 제24조에 항을 추가: 예비비는 이사회 의결을 거쳐 쓴다.'); assert.match(one.b('24'),/^① 예산액의[\s\S]*\n② 예비비는/);
+  const mid=run('복무규정 제20조제2항 신설: 병가자는 진단서를 낸다.'); assert.equal(mid.M.changes.length,0); assert.match(mid.M.valNote,/이미 있습니다/);
+});
+test('한 내규 안의 일괄 변경',()=>{ const a=run('복무규정에서 원장을 이사장으로 일괄 변경'); assert.equal(a.r.n,2); assert.match(a.b('20'),/① 이사장은/); });
+
+test('한 문장의 여러 지시를 모두 처리하고, 못 한 부분은 말한다',()=>{
+  const a=run('복무규정 제20조제2항 삭제하고 제27조도 삭제해줘'); assert.match(a.b('20'),/② 삭제/); assert.equal(a.M.changes.find(x=>x.no==='27').type,'delete');
+  const b=run('복무규정 병가 180일을 200일로 늘리고 경조금 5만원을 7만원으로 올려줘'); assert.match(b.b('20'),/연 200일/); assert.match(b.M.valNote,/경조금 5만원을 7만원으로 올려줘” 부분은 반영하지 못했습니다/);
+});
+test('단서 추가·삭제와 항 바꾸기',()=>{
+  const a=run('복무규정 제20조제1항에 단서 추가: 다만, 감염병은 30일을 더할 수 있다.'); assert.match(a.b('20'),/① .*허가할 수 있다\. 다만, 감염병은 30일을 더할 수 있다\.\n②/);
+  assert.match(run('복무규정 제20조제1항 단서 삭제').M.valNote,/단서.*없습니다/);
+  assert.match(run('복무규정 제20조에 단서 추가: 다만, 그러하지 아니하다.').M.valNote,/항이 여럿/);
+  assert.match(run("복무규정 제20조제2항을 '직무상 질병은 연 200일로 한다.'로 한다").b('20'),/\n② 직무상 질병은 연 200일로 한다\.$/);
+  assert.equal(run('복무규정 제27조 폐지').M.changes[0].type,'delete');
+});
+test('조항을 앞에 적은 신설',()=>{ const a=run('복무규정에 포상금 조항을 제24조 다음에 신설'); assert.equal(a.r.ins,'24의2'); assert.equal(a.r.title,'포상금'); });
