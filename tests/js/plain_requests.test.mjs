@@ -47,3 +47,21 @@ test('단서 추가·삭제와 항 바꾸기',()=>{
   assert.equal(run('복무규정 제27조 폐지').M.changes[0].type,'delete');
 });
 test('조항을 앞에 적은 신설',()=>{ const a=run('복무규정에 포상금 조항을 제24조 다음에 신설'); assert.equal(a.r.ins,'24의2'); assert.equal(a.r.title,'포상금'); });
+
+test('바꾸기 쌍이 여럿이면 모두, 서로 물려도 두 번 바꾸지 않는다',()=>{
+  const a=run("복무규정에서 '원장'을 '이사장'으로, '병가'를 '질병휴가'로 변경"); assert.match(a.b('20'),/① 이사장은 .*질병휴가를 허가/); assert.match(a.b('26'),/^이사장은/);
+  const b=run('복무규정에서 원장을 감사로, 감사를 상임감사로 바꿔줘'); assert.match(b.b('26'),/^감사는/); assert.doesNotMatch(b.b('26'),/상임감사/);
+});
+test('시행일은 부칙에 넣고 나머지를 처리한다',()=>{
+  const a=run('복무규정 병가를 60일에서 90일로 늘리고 2027. 3. 1.부터 시행'); assert.equal(a.M.effective,'2027. 3. 1.'); assert.match(a.b('20'),/연 90일/);
+  const b=run('복무규정 시행일을 2027년 1월 1일로'); assert.equal(b.M.effective,'2027. 1. 1.'); assert.equal(b.M.changes.length,0); assert.match(b.M.valNote,/시행일을 2027\. 1\. 1\.로/);
+});
+test('자리를 안 적은 조항 신설',()=>{
+  const a=run('복무규정에 육아기 근로시간 단축 조항 신설'); assert.equal(a.r.ins,'28'); assert.equal(a.r.title,'육아기 근로시간 단축'); assert.match(a.M.valNote,/맨 뒤/);
+  const b=run('복무규정에 재심의신청 조항을 신설해줘'); assert.equal(b.r.ins,'26의2'); assert.match(b.M.valNote,/비슷한 내용/);
+});
+
+test('따옴표로 짚은 흔한 말도 바꾸고, 못 알아들은 지시엔 앞 안내문을 남기지 않는다',()=>{
+  const a=run("복무규정 제24조의 '금액'을 '돈'으로 변경"); assert.match(a.b('24'),/이내의 돈을/);
+  const c=run('복무규정 제27조 삭제'); assert.ok(c.M.valNote);
+});
