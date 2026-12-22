@@ -5988,6 +5988,9 @@ def _resolve_targets(plan: dict, req: str):
     if reg and _nk(reg["title"]) not in _nk(req):
         n = next(n for n, r in hits if r is reg)
         plan["reasoning"].append(f"요청의 「{n}」{_josa(n, ('을', '를'))} 「{reg['title']}」{_josa(reg['title'], ('으로', '로'))} 찾았습니다")
+        m = _ADV_SUBGROUP.search(reg["title"])
+        if m and m.group(0) not in req:             # “보수규정” → 하나뿐인 「임원보수규정」 — 적용 대상이 다를 수 있으니 결과에도 알린다
+            plan["reg_alias"] = n
     if not reg:
         for r in sorted(regs, key=lambda x: -len(x["title"])):
             if _nk(r["title"]) and _nk(r["title"]) in _nk(req):
@@ -6251,6 +6254,8 @@ def _adv_query(q: str, user_syn=None):
                 w2 = st
         if _ADV_AMT.fullmatch(w2):
             continue                                          # “70만원”·“3일” — 금액·일수는 원문 표기가 달라(700,000원) 낱말로 찾지 않는다
+        if re.fullmatch(r"중(?:인데|이면|이에요|입니다|일때|인|에|에는|에도)", w):
+            continue                                          # “임신 중인데 …”
         if not w2 or w2 in _ADV_QSTOP or w in _ADV_QSTOP or w2 in _STOP or len(w2) < 2:
             continue
         if w2 not in words:

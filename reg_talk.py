@@ -30,6 +30,12 @@ PHRASES = [(re.compile(p), t) for p, t in (
     (r"임신(?![기부])\S{0,3}\s*(?=(?:\S+\s+){0,2}(?:줄|단축|일찍|덜))", ["모성보호시간", "임신기", "모성보호"]),
     (r"출장비\S{0,1}\s*(?=언제까지|언제|정산|며칠)", ["여비"]),
     (r"(?<![가-힣])(?:내\s*차|자가용|개인\s*차\S{0,1}|자차)\S{0,2}(?=\s|$)", ["자가용", "자가운전", "자기차량", "개인차량"]),
+    (r"(?:육아|질병|병|가족돌봄)?\s*휴직\S{0,2}\s*(?:중\S{0,2}\s*|기간\S{0,2}\s*|때\S{0,1}\s*)(?:에도?\s*)?(?:월급|급여|보수|봉급|돈)\S*", ["휴직자의 보수", "휴직자 등의 보수", "휴직기간중의 보수", "휴직자의 급여", "휴직기간의 급여", "휴직의 급여"]),
+    (r"(?<![가-힣])(?:횡령|빼돌리|빼돌린|빼돌려|훔치|훔친|훔쳐)\S*", ["고발기준", "범죄사고의 고발", "징계부가금", "횡령"]),
+    (r"(?<![가-힣])내부\s*고발\S*", ["공익신고자 보호", "신고자 보호", "공익신고", "부패신고", "내부공익신고", "내부신고"]),
+    (r"(?<![가-힣])(?:시간\s*외\s*수당|야근\s*수당|야근비|초과\s*수당|잔업\s*수당|특근비)(?:은|는|이|가|을|를|도)?(?=\s|$)", ["시간외근무수당", "초과근무수당", "시간 외 근무수당", "연장근로수당", "법정수당"]),
+    (r"(?<![가-힣])(?:공용차|회사\s*차|업무차|관용차|법인차)(?!량)\S{0,2}(?=\s|$)", ["공용차량", "업무용차량", "업무용 차량", "관용차량", "차량관리"]),
+    (r"(?<![가-힣])(?:회의비|회식비?|식사\s*접대)\S{0,2}(?=\s|$)", ["업무추진비", "회의비"]),
 )]
 
 
@@ -39,7 +45,7 @@ def to_terms(q: str, has):
     for rx, terms in PHRASES:
         if rx.search(q):
             have = [t for t in terms if has(t)]
-            w = next((t for t in have if " " not in t), None)
+            w = next((t for t in have if " " not in t), have[0] if have else None)     # 띄어 쓴 이름뿐이면('휴직자의 보수') 그 낱말들로
             if w:
                 q = rx.sub(f" {w} ", q, count=1)
                 said.append([w] + [t for t in have if t != w])
@@ -117,7 +123,7 @@ def _split(w: str, freq) -> list:
 
 
 # 풀이말('궁금합니다'·'가능한가')은 낱말로 보지 않는다
-VERBISH = re.compile(r"(?:다|요|까|죠|해|돼|나|면|니|려고|는지|한가|인가|은가|던데|거나|아서|어서|해서)$")
+VERBISH = re.compile(r"(?:다|요|까|죠|해|돼|나|면|니|려고|는지|한가|인가|은가|던데|거나|아서|어서|해서|[아어여해돼와]도)$")
 
 
 def fix_words(q: str, freq, absent) -> tuple:
@@ -130,7 +136,7 @@ def fix_words(q: str, freq, absent) -> tuple:
         return seen[ch]
     for w0 in dict.fromkeys(re.findall(r"(?<![가-힣])[가-힣]{2,16}(?![가-힣])", q)):
         w = w0
-        if VERBISH.search(w) or not absent(w):
+        if VERBISH.search(w) or any(rx.search(w) for rx, _ in PHRASES) or not absent(w):     # 일상어는 to_terms 가 내규 용어로 바꾼다
             continue
         m = _JOSA_END.search(w)
         if m and len(w) - len(m.group(0)) >= 2:

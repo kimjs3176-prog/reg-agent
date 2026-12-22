@@ -2002,6 +2002,9 @@ function raRuleApply1(A, text){
       A.valNote=`지시문대로 ${dels.map(no=>`${raLbl(no)}(${raOld(no).title})`).join(', ')}를 삭제로 바꿨습니다. `+(cites.length?`이 조를 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')}${raJosa(raLbl(cites[cites.length-1].no),['을','를'])} 수정안 칸에 함께 담았으니 인용 부분(“${cites[0].hit}” 등)을 고치세요.`:'같은 내규 안에 이 조를 인용하는 곳은 없습니다. 다른 내규의 인용은 확인·검토 단계의 인용 영향에서 확인하세요.');
       if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${dels.map((no,i)=>`${raLbl(no)}(${raOld(no).title})`).join(', ')}${raJosa(dels.length>1||!raOld(dels[0]).title?'조':raLbl(dels[0]),['을','를'])} 삭제하려는 것임.`;
       return {n:1, notes:[`${dels.map(raLbl).join(', ')} 삭제`+(cites.length?` · 인용하는 ${cites.map(x=>raLbl(x.no)).join(', ')} 함께 담음`:'')], cites:cites.map(x=>x.no)}; }
+  const dn=_raArts?raDelArts(t):[];                                 // 이미 삭제되었거나 없는 조를 지우라는 지시
+  if(dn.length){ const g=dn.filter(no=>raOld(no)), x=g.length?g:dn, l=raLbl(x[x.length-1]);
+    A.valNote=`${x.map(raLbl).join(', ')}${raJosa(l,['은','는'])} 현행 「${A.title}」에 ${g.length?'이미 삭제되어 있습니다':'없습니다'}. 조 번호를 확인하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
   return raVqReq(t)?{q:raVqReq(t), n:0, notes:[]}:null;
 }
 function raChanged(c){
@@ -2096,13 +2099,28 @@ function raTitleApply(A, t){
   return {n:1, notes:[`${raLbl(no)} 제목 “${o.title}” → “${ttl}”`]};
 }
 // “제20조제3항 신설: …”·“제20조에 항을 추가: …” — 내용을 적어 준 항을 맨 뒤에 붙인다. 가운데 끼우면 뒤 항 번호와 인용이 바뀌므로 안내만 한다
+// 요청에 적은 이름과 다른 내규를 골랐을 때 결과 맨 앞에 붙이는 알림
+function raTargetNote(P, title){
+  const w=RA_ORG.reg_word;
+  if(P.reg_missing) return `요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${w}에 없어 「${title}」${raJosa(title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `;
+  if(P.reg_alias) return `「${P.reg_alias}」${raJosa(P.reg_alias,['이라는','라는'])} 이름의 ${w}${raJosa(w,['이','가'])} 따로 없어 「${title}」${raJosa(title,['을','를'])} 골랐습니다. 적용 대상이 맞는지 먼저 확인하세요. `;
+  return '';
+}
+// 내용을 적지 않은 항 신설 — 맨 뒤에 ○○으로 빈 자리만 만든다
+function raUnitInsBlank(A, no, what){
+  const o=raOld(no); if(!o||o.deleted) return null; const n=Math.max(1,...raUnits(o.body).map(u=>u.h))+1; if(n>20) return null;
+  const r=raUnitInsApply(A,`${raLbl(no)}제${n}항 신설: ○○(${what?what+'에 관한 ':''}내용을 쓰세요)`); if(!r||!r.n) return r;
+  A.valNote=`${raLbl(no)}에 제${n}항${what?`(${what})`:''} 자리를 만들었습니다. 내용은 지어내지 않고 ○○으로 비워 두었으니 개정안 칸에 쓰세요.`; A.purpose=`${raLbl(no)}(${o.title})에 ${what?what+'에 관한 항':`제${n}항`}을 신설하려는 것임.`;
+  return Object.assign(r,{ins:no,insLb:`${raLbl(no)}제${n}항`,title:what});
+}
 function raUnitInsApply(A, t){
+  const ga=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)?\s[^:：\n]*?항(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|넣어|만들어)/), gn=ga?ga[1]+(ga[2]?`의${ga[2]}`:''):'', go=ga?raOld(gn):null;
+  if(ga&&(!go||go.deleted)){ A.valNote=`${raLbl(gn)}${raJosa(raLbl(gn),['은','는'])} 현행 「${A.title}」에 ${go?'삭제된 자리로만 남아 있어':'없는 조라'} 항을 넣지 않았습니다. 조 번호를 확인하거나, 새 조로 만들려면 “○○ 조항을 신설해줘”로 다시 요청하세요.`; return {n:0,notes:[],delMiss:A.valNote}; }
+  const bl=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*에\s*(?:새\s*|새로운\s*)?항(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|만들어)\s*(?:해)?\s*(?:줘요?|주세요|주십시오|한다)?\s*[.!]*\s*$/);
+  if(bl) return raUnitInsBlank(A,bl[1]+(bl[2]?`의${bl[2]}`:''),'');         // “제5조에 항을 추가해줘” — 무엇을 넣을지도 적지 않은 지시
   const e=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)\s+([가-힣A-Za-z0-9·][가-힣A-Za-z0-9·\s]{1,24}?)\s*(?:에\s*(?:관한|대한)|관련)?\s*항(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|넣어|만들어)[^:：\n]*$/);
   if(e&&!/^(?:새|새로운|다음|제\s*\d+)$/.test(e[3].trim())){                 // “제17조에 연차 저축 항을 추가해줘” — 내용은 쓰지 않고 자리만 만든다
-    const no0=e[1]+(e[2]?`의${e[2]}`:''), o0=raOld(no0); if(!o0||o0.deleted) return null; const what=e[3].trim(), n0=Math.max(1,...raUnits(o0.body).map(u=>u.h))+1; if(n0>20) return null;
-    const r=raUnitInsApply(A,`${raLbl(no0)}제${n0}항 신설: ○○(${what}에 관한 내용을 쓰세요)`); if(!r||!r.n) return r;
-    A.valNote=`${raLbl(no0)}에 제${n0}항(${what}) 자리를 만들었습니다. 내용은 지어내지 않고 ○○으로 비워 두었으니 개정안 칸에 쓰세요.`; A.purpose=`${raLbl(no0)}(${o0.title})에 ${what}에 관한 사항을 신설하려는 것임.`;
-    return Object.assign(r,{ins:no0,insLb:`${raLbl(no0)}제${n0}항`,title:what}); }
+    return raUnitInsBlank(A,e[1]+(e[2]?`의${e[2]}`:''),e[3].trim()); }
   const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:에|의)?\s*(?:제\s*(\d+)\s*항|(?:다음\s*)?(?:새\s*|새로운\s*)?항)\s*(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가)(?:하고|하여|해\s*줘|해\s*주세요|한다)?\s*(?:[:：,.\n]|\s-)\s*([\s\S]{6,})$/);
   if(!m) return null; const no=m[1]+(m[2]?`의${m[2]}`:''), o=raOld(no); if(!o||o.deleted) return null;
   let c=A.changes.find(x=>x.no===no); if(c&&c.type==='delete') return null; const body=c?c.body:o.body, txt=m[4].trim().replace(/^[①-⑳]\s*/,'').replace(/^[“"]([\s\S]*)[”"]$/,'$1').trim();
@@ -2189,7 +2207,8 @@ function raNewArtApply(A, t){
   const title=m[1].replace(/^.*(?:규정|규칙|지침|세칙|요령|정관|기준|강령)\s*(?:에|에다|의|에서)\s+/,'').trim(), sq=s=>String(s||'').replace(/\s+/g,''), live=_raArts.articles.filter(a=>!a.deleted); if(!title||/^(?:새|새로운|신규|관련|해당)$/.test(title)||!live.length) return null;
   const at=raNewArtAt(title,live), near=at.near, used=new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]);
   const b=at.b, last=Math.max(..._raArts.articles.map(a=>raKey(a.no)[0])), k=b?raKey(b.no):null; let no=b?raInsNo(k[0],k[1]||0,used):String(last+1); while(used.has(no)) no=String(+no+1);
-  A.changes.push({type:'insert',no,title,body:'',why:b?`${raLbl(b.no)}(${b.title}) 다음에 신설`:'맨 뒤에 신설'}); A.changes.sort((x,y)=>raCmp(x.no,y.no));
+  const pv=b?live.filter(a=>raCmp(a.no,no)<0).pop()||b:null;                    // 가지 조(제25조의3·의4)가 이미 있으면 그 뒤가 실제 자리다
+  A.changes.push({type:'insert',no,title,body:'',why:pv?`${raLbl(pv.no)}(${pv.title}) 다음에 신설`:'맨 뒤에 신설'}); A.changes.sort((x,y)=>raCmp(x.no,y.no));
   A.valNote=(at.before?`넣을 자리를 적지 않아 끝의 ${raLbl(at.before.no)}(${at.before.title}) 앞에 `:b?`${near.slice(-3).map(a=>`${raLbl(a.no)}(${a.title})`).join(', ')}${at.tail?`에 같은 갈래(${at.tail})의 내용이`:'에 비슷한 내용이'} 있어 그 다음에 `:'넣을 자리를 적지 않아 맨 뒤에 ')+`${raLbl(no)}(${title}) 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었습니다. 다른 자리에 넣으려면 “제○조 다음에”를 함께 적어 다시 요청하세요.`;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${title}에 관한 사항을 신설하려는 것임.`;
   return {n:1, ins:no, title, notes:[`${raLbl(no)}(${title}) 신설 칸`]};
@@ -3984,7 +4003,7 @@ async function raAgentRun(){
     const d=await raPost('/api/regagent/plan',{request:G.req,...raAi()});
     if(!d.success) stop(s,d.error||'계획을 세우지 못했습니다.');
     const P=G.plan=d.plan;
-    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing||P.others?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
+    fin(s,raArr(P.reasoning).map(_e).join('<br>'),P.reg_missing||P.reg_alias||P.others?'warn':'ok');   // 요청한 내규명이 없어 비슷한 내규로 골랐으면 ‘확인 필요’
     const wm=raAgWorkMsg(P.mode);                                // 진행 중인 작업을 덮어쓰기 전에 묻는다
     if(wm&&!confirm(wm)) stop(step('작업 시작'),'진행 중인 작업을 지키려고 멈췄습니다. 해당 탭에서 작업을 마치거나 백업한 뒤 다시 실행하세요.');
     if(P.mode==='amend') await raAgAmend(P,step,fin,stop);
@@ -4088,10 +4107,10 @@ async function raAgAmend(P, step, fin, stop){
   if(relX.length){ s=step('관련 별표·서식'); fin(s,`${relX.map(_e).join(', ')} — 고친 조문의 머리 줄에 적힌 관련 별표를 수정안 칸에 담았습니다. 금액·일수가 표에 있으면 여기서 고치세요.`); }
   let vr=null;
   if(!ok){ vr=raRuleApply(A, A.intent||RA.agent.req);                // “일비를 3만원으로”(표의 열을 맞춰)·“A를 B로 바꿔”·“제N조 삭제”를 바로 반영
-    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':vr.del?'항·호 삭제':vr.xdel?'별표 삭제':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
+    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':vr.del?'항·호 삭제':vr.xdel?'별표 삭제':A.changes.some(c=>c.type==='delete')?'조문 삭제':'지시 반영'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
   if(vr&&vr.ins){                                                   // 신설 칸은 내용을 사람이 써야 점검·문서가 의미 있다
     A.changes=A.changes.filter(c=>c.type!=='modify'||raChanged(c)); A.step=1; _raSave();
-    RA.agent.done={title:`${vr.insLb||raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」에 넣었습니다. 대상이 맞는지 먼저 확인하세요. `:'')+'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',
+    RA.agent.done={title:`${vr.insLb||raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:raTargetNote(P,A.title)+'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',
       acts:[['내용 쓰러 가기',"RA.amend.step=1;raTab('amend')",1]]}; return; }
   if(!raEffChanges().length&&!raEffAppx().length){                // 아직 고친 곳이 없으면 점검·문서는 의미가 없다
     s=step('조문 고치기');
@@ -4122,7 +4141,9 @@ async function raAgAmend(P, step, fin, stop){
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
       :vq?{title:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:vr.q.unsure?`“${vr.q.unsure[0]}”에 관한 ${vr.q.key} 값을 찾지 못해 그대로 두었습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:vr.q.unsure?`${vr.q.unsureAt.slice(0,3).join(', ')} 값은 다른 경우의 ${vr.q.key}일 수 있습니다. 맞으면 조 번호를 넣어 다시 요청하세요.`:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
         acts:near.map((w,i)=>[`“${w}”${raJosa(w,['으로','로'])} 다시 요청`,`raAgentRetryKey('${w}')`,i?0:1]).concat([['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",near.length?0:1]])}
-      :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
+      :vr&&vr.delMiss?{title:/^부칙의 시행일을/.test(vr.delMiss)?`「${A.title}」 시행일을 정하고 대상 조문을 준비했습니다`:'지시대로 고치지 못했습니다',sub:raTargetNote(P,A.title)+vr.delMiss,   // 못 고친 까닭을 결론 줄에
+        acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
+      :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:raTargetNote(P,A.title)+'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]};
     return;
   }
@@ -4139,7 +4160,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
   A.docTab='report';
-  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing?' — 대상 확인 필요':''),sub:(P.reg_missing?`요청한 「${P.reg_missing}」${raJosa(P.reg_missing,['은','는'])} 등록된 ${RA_ORG.reg_word}에 없어 「${A.title}」${raJosa(A.title,['을','를'])} 대신 골랐습니다. 대상이 맞는지 먼저 확인하세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:'지시대로 조를 삭제하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
+  RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias?' — 대상 확인 필요':''),sub:raTargetNote(P,A.title)+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
 async function raAgEnact(P, step, fin, stop){

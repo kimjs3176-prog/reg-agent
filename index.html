@@ -2512,6 +2512,7 @@ body.show-quick .qt-car{transform:none;}
 :root body .sm-item:hover{background:var(--color-paper-2);color:var(--color-ink);}
 :root body .sm-item.active{background:transparent;color:var(--color-accent-ink);font-weight:600;box-shadow:inset 0 -2px 0 var(--color-accent);border-radius:0;}
 :root body .sm-item.active:hover{background:var(--color-paper-2);color:var(--color-accent-ink);}
+:root body .tb-tool[hidden]{display:none;}
 :root body .tb-tool{color:var(--color-ink-2);font-weight:500;border-radius:var(--radius-pill);}
 :root body .tb-tool:hover{background:var(--color-paper-2);color:var(--color-ink);}
 :root body .tb-tool.active{background:var(--color-accent-tint);color:var(--color-accent-ink);}
@@ -2759,7 +2760,7 @@ body:not(.is-searching) #savedRow.no-saved{display:none!important;}
 .reference-disclosure>summary span{color:var(--mu);font-weight:400;margin-left:8px;}
 .reference-disclosure>p{font-size:13px;color:var(--mu);margin:12px 0;}
 .reference-links{display:flex;flex-wrap:wrap;gap:8px;}
-:root body .reference-links .int-law-chip{border:0;border-radius:0;background:transparent;box-shadow:none;padding:4px 0;text-align:left;line-height:1.6;}
+:root body .reference-links .int-law-chip{color:var(--color-accent-ink);border:0;border-radius:0;background:transparent;box-shadow:none;padding:4px 0;text-align:left;line-height:1.6;}
 :root body .res-split.references-only:not(.two){display:flex;flex-direction:column;}
 /* 세로 쌓기에서 align-items:start 가 남아 참조 문서 칸이 글자 폭으로 줄던 것 — 결과 폭을 다 쓰게 */
 .res-split.references-only:not(.two)>*{align-self:stretch;}
@@ -3285,7 +3286,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
 :root body .agent-shell :is(.ra-in,.ra-ta):hover{border-color:var(--color-faint);}
 :root body .agent-shell .ra-ag-box{border-radius:14px;padding:6px;}
 :root body .agent-shell .ra-wiz-n{border-radius:50%;}
-:root body:not(.dark) .agent-shell .ra-help-btn{color:var(--gd);}   /* 작은 글자 대비 4.5:1 이상 */
+:root body:not(.dark) .agent-shell .ra-help-btn{color:#0b4bc2;}   /* 작은 글자 대비 4.5:1 이상 */
 :root body .agent-shell :is(.ra-chip.btn,.ra-pill):not(.on):not(.ra-help-btn){border-color:var(--color-border-strong);}
 @media (max-width:640px){
   body.mode-agent #agentView{padding-top:0;}
@@ -8637,6 +8638,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223y', d:'2026-12-23', t:'에이전트가 지시대로 고치지 못하면 그 까닭을 결과 맨 위에 적습니다 — 이미 삭제된 조, 없는 조·항·단서를 짚었거나 적은 이름의 내규가 없어 다른 내규를 골랐을 때 바로 알 수 있습니다. “휴직 중 월급”, “공용차 개인 사용”, “내부고발”, “회의비”, “시간외수당”처럼 평소 말로 물어도 맞는 조문을 찾습니다'},
   {id:'u20261223x', d:'2026-12-23', t:'새 내규 초안이 내규 성격에 맞춰 채워집니다 — 지원·포상·교육훈련 내규는 대상·신청·선정·정산·환수 같은 조를 갖춰 만들고, 정할 값은 ○○으로 비워 둡니다. “여비규정 시행세칙 만들어줘”, “생성형 AI 사용에 대한 내규가 필요해”처럼 말해도 이름을 바르게 읽습니다. 고칠 때는 “복무규정에 난임치료휴가를 신설해줘”, “제17조에 연차 저축 항을 추가해줘”라고 하면 알맞은 자리에 새 조·항 칸을 만듭니다'},
   {id:'u20261223w', d:'2026-12-23', t:'검색어를 잘못 치거나 붙여 써도 찾습니다 — “징게 기준”은 “징계 기준”으로, “법인카드사용제한”은 “법인카드 사용제한”으로 고쳐 찾고 무엇을 고쳤는지 알려 줍니다(내규 검색·자문·MCP 모두). 개정 이유서에는 “일비를 25,000원에서 30,000원으로”처럼 현행 값도 함께 적습니다'},
   {id:'u20261223v', d:'2026-12-23', t:'AI 키 없이 고칠 때 별표를 더 잘 읽습니다 — 앞 칸이 합쳐진 표(결혼·자녀 1일)와 단위가 열 제목에만 있는 표에서도 맞는 칸을 고칩니다. 숙박비처럼 지역마다, 가족수당처럼 대상마다 값이 다르면 아무 값이나 바꾸지 않고 지역·대상별 값을 보여 주며 어느 것인지 묻습니다. 위원 수를 고칠 때 위원장·간사·외부위원 수는 건드리지 않습니다'},
