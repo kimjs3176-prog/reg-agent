@@ -5557,7 +5557,8 @@ _INT_ART_SPLIT = re.compile(r"(?=(?:^|\n)\s*제\s*\d+\s*조(?:의\s*\d+)?\s*[\(�
 
 def _int_terms_hits(terms: list, limit: int = 12) -> list:
     """낱말들이 많이 함께 나오는 규정 순으로(절반 이상 일치).
-    순위: 일치한 낱말 수 → 그 낱말들이 '같은 조문 안에' 함께 나오는 조문 수 → 전체 출현 수.
+    순위: 일치한 낱말 수 → 조 제목이 그 낱말들을 다루는지('징계 종류' → '제46조(징계의 종류)', '이사회 소집' →
+    이사회규정 '제7조(소집)') → 그 낱말들이 '같은 조문 안에' 함께 나오는 조문 수 → 전체 출현 수.
     전체 출현 수만 보면 '이월'(예산)이 잔뜩 나오는 재무회계규정 같은 큰 문서가 앞선다."""
     need = max(2, -(-len(terms) * 6 // 10))          # 60% 이상(올림), 최소 2개
     groups = [[v.lower() for v in _int_term_group(t)] for t in terms]   # 낱말마다 같은 뜻의 말 포함
@@ -5567,15 +5568,42 @@ def _int_terms_hits(terms: list, limit: int = 12) -> list:
         if not body:
             continue
         low = body.lower()
+        name = re.sub(r"\s+", "", m.get("title", "")).lower()
         hit = [g for g in groups if any(v in low for v in g)]
         if len(hit) >= min(need, len(terms)):
-            co = sum(1 for a in _INT_ART_SPLIT.split(low) if all(any(v in a for v in g) for g in hit)) \
-                if len(hit) > 1 else 0
-            rows.append((len(hit), co, sum(low.count(v) for g in hit for v in g), m, body))
-    rows.sort(key=lambda r: (-r[0], -r[1], -r[2]))
-    return [{"title": m.get("title", ""), "content": body[:20000], "source": "local",
+            end = _EXC_BODY_END.search(low)
+            end = end.start() if end else len(low)
+            co, tt, at, at_t, pos = 0, 0, -1, -1, 0
+            for a in _INT_ART_SPLIT.split(low):
+                here, pos = pos, pos + len(a)
+                both = all(any(v in a for v in g) for g in hit)
+                if both and len(hit) > 1:
+                    co += 1
+                    at = here if at < 0 and here < end else at
+                head = _EXC_ART_HEAD.match(a) if here < end else None      # 부칙·별지 속 조 제목은 세지 않는다
+                if head:
+                    ht = re.sub(r"\s+", "", head.group(1))
+                    inh = [any(v in ht for v in g) for g in hit]
+                    # 낱말이 하나뿐이면 그 낱말이 든 제목, 여럿이면 규정명까지 합쳐 모두 들어 있을 때
+                    if any(inh) and all(x or any(v in name for v in g) for x, g in zip(inh, hit)):
+                        tt += 1
+                        at_t = here if at_t < 0 else at_t
+            rows.append((len(hit), min(tt, 1), co, sum(low.count(v) for g in hit for v in g), m,
+                         _terms_excerpt(body, at_t if at_t >= 0 else at)))
+    rows.sort(key=lambda r: (-r[0], -r[1], -r[2], -r[3]))
+    return [{"title": m.get("title", ""), "content": body, "source": "local",
              "revision": m.get("revision", ""), "category": m.get("category", ""), "matched_terms": n}
-            for n, _, _, m, body in rows[:limit]]
+            for n, _, _, _, m, body in rows[:limit]]
+
+
+def _terms_excerpt(body: str, at: int, size: int = 20000) -> str:
+    """긴 규정에서 맞는 조문(at)이 든 구간. 앞에서 size 자 안에 있으면 앞부분 그대로, 뒤에 있으면 조문 4,000자 앞부터
+    (예전엔 늘 앞 20,000자라 뒤쪽에 있는 정답 조문이 카드에서 빠졌다)."""
+    if len(body) <= size or at < size - 4000:
+        return body[:size]
+    s = min(max(0, at - 4000), len(body) - size)
+    nl = body.find("\n", s)
+    return body[nl + 1 if 0 <= nl < at else s:][:size]
 
 
 _INT_THIN = 3                                      # 여러 낱말 검색어인데 결과가 이보다 적으면 낱말로도 찾는다

@@ -1525,7 +1525,7 @@ function raRepReq(t){
   if(!m) m=t.match(new RegExp(`([가-힣A-Za-z0-9·]{2,20}?)(?:을|를)\\s+([가-힣A-Za-z0-9·]{1,20}?)(?:으로|로)\\s*${RA_REP_VERB}`));
   if(!m) return null;
   const a=m[1].trim(), b=m[2].trim();
-  if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||RA_VQ_GENERIC.test(a)) return null;
+  if(!a||!b||a===b||/^제\s*\d+\s*조/.test(a)||/^\d/.test(b)||(RA_VQ_GENERIC.test(a)&&!(/^(?:매월|매년|연간|이상|이하|미만|초과|이내)$/.test(a)&&/제\s*\d+\s*조/.test(t)))) return null;
   return {a, b};
 }
 // 낱말을 바꾸고 바로 뒤 조사를 새 낱말에 맞춘다(“여비를” → “출장비를”, “본부는” → “본부는”). 앞이 한글이면(합성어 안쪽) 건드리지 않는다
@@ -1593,6 +1593,13 @@ function raRepLeft(a){
   raArr(_raArts.appendix).forEach(o=>{ if(re.test(String(o.head||'')+' '+String(o.body||''))) out.add(o.id); re.lastIndex=0; });
   return [...out];
 }
+// 찾는 말이 표의 칸 이름으로만 있는 별표(“일비 | 25,000”) — 어느 칸인지 규칙으로 못 정해도 어디를 고치면 되는지는 알려 준다
+function raAppxHas(key){
+  const k=String(key||'').replace(/\s+/g,''); if(!_raArts||k.length<2) return [];
+  return raArr(_raArts.appendix).filter(x=>/^별\s*표/.test(x.id)&&/\d/.test(String(x.body||''))&&(String(x.head||'')+String(x.body||'')).replace(/[ \t]+/g,'').includes(k))
+    .map(x=>({id:x.id, name:String(x.body||'').split('\n').map(s=>s.trim()).find(s=>s&&!/[|]/.test(s)&&s.length<=40)||'', cell:String(x.body||'').split('\n').some(l=>/[|]/.test(l)&&l.split('|').some(c=>c.replace(/[(（][^)）]*[)）]|\s+/g,'')===k))}))
+    .sort((a,b)=>(b.cell-a.cell)).slice(0,3);
+}
 function raWhere(w){ return w.length>8?w.slice(0,8).join(', ')+` 외 ${w.length-8}곳`:w.join(', '); }   // 긴 위치 목록은 앞 여덟 곳만
 function raRepNamed(A, rp, named){
   named.forEach(no=>{ if(!A.changes.some(c=>c.no===no)){ const o=raOld(no); A.sel[no]=true; A.changes.push({type:'modify',no,title:o.title,body:o.body,why:''}); } });
@@ -1638,6 +1645,7 @@ function raDelArts(text){
 }
 function raRuleApply(A, text){
   const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t);
+  const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
   if(raVqReq(t)){ let r=raVqApply(A,t);
     if(r&&!r.n&&!r.ambiguous&&r.q.old==null){                      // 현행 값을 적은 지시는 raVqOldApply가 범위·후보를 이미 다 정했다
       if(named.length){ named.forEach(no=>{ if(!A.changes.some(c=>c.no===no)){ const o=raOld(no); A.sel[no]=true; A.changes.push({type:'modify',no,title:o.title,body:o.body,why:''}); } }); raAppxForArts(named); r=raVqApply(A,t); }   // 지정한 조와 그 조의 별표 안에서만
@@ -1746,12 +1754,27 @@ function raAmendManual(){
   const rel=raAppxForArts(nos); if(rel.length) _toast(`고른 조문과 관련된 ${rel.join(', ')}${raJosa(rel[rel.length-1],['을','를'])} 함께 담았습니다. 수치가 거기 있으면 고치세요.`,5000);
   A.changes.sort((x,y)=>raCmp(x.no,y.no)); _raSave(); raRerender('amend');
 }
+// “제5조 뒤에 재택근무 조항을 신설해줘” → 제5조의2(재택근무) 칸. 본문은 지어내지 않고 비워 둔다
+function raInsReq(t){
+  const m=String(t||'').match(/제?\s*(\d+)\s*조(?:\s*의\s*(\d+))?\s*(?:의\s*)?(?:바로\s*)?(?:뒤|다음|아래)\s*(?:에|으로|로)?\s+(?:[“"‘'「]?)([가-힣A-Za-z0-9·][가-힣A-Za-z0-9· ]{0,24}?)[”"’'」]?\s*(?:에\s*(?:관한|대한)|관련|근거)?\s*(?:조항|조문|규정|조)?(?:을|를)?\s*(?:새로\s*|하나\s*)?(?:신설|추가|삽입|넣어|만들어)/);
+  if(!m) return null; const title=m[3].trim(); if(/^(?:새|새로운|신설|조|조항|조문|규정|하나)$/.test(title)) return {base:+m[1],sub:+(m[2]||0),title:''};
+  return {base:+m[1], sub:+(m[2]||0), title};
+}
+function raInsNo(base, sub, used){ let k=Math.max(2,sub+1); while(used.has(`${base}의${k}`)) k++; return `${base}의${k}`; }
+function raInsApply(A, q){
+  const at=q.sub?`${q.base}의${q.sub}`:String(q.base), o=raOld(at); if(!o) return null;
+  const no=raInsNo(q.base, q.sub, new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]));
+  A.changes.push({type:'insert',no,title:q.title,body:'',why:`${raLbl(at)}(${o.title}) 다음에 신설`}); A.changes.sort((x,y)=>raCmp(x.no,y.no));
+  A.valNote=`${raLbl(at)} 다음에 ${raLbl(no)}${q.title?`(${q.title})`:''} 칸을 만들었습니다. 조문 내용은 지어내지 않고 비워 두었으니 개정안 칸에 쓰세요.`;
+  if(q.title&&(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose))) A.purpose=`${q.title}에 관한 사항을 신설하려는 것임.`;
+  return {n:1, ins:no, title:q.title, notes:[`${raLbl(no)}${q.title?`(${q.title})`:''} 신설 칸`]};
+}
 function raAddInsert(){
   const A=RA.amend; if(!_raArts){ _toast('먼저 내규를 불러오세요.'); return; }
   const after=prompt('어느 조 다음에 신설할까요? (예: 7 → 제7조의2로 신설)'); if(!after) return;
   const base=raKey(raNormNo(after)); if(!base[0]){ _toast('조 번호를 숫자로 입력하세요.'); return; }
   const used=new Set([..._raArts.articles.map(a=>a.no),...A.changes.map(c=>c.no)]);
-  let k=Math.max(2, base[1]+1), no=`${base[0]}의${k}`; while(used.has(no)){ k++; no=`${base[0]}의${k}`; }
+  const no=raInsNo(base[0], base[1], used);
   A.changes.push({type:'insert',no,title:'',body:'',why:''}); A.changes.sort((x,y)=>raCmp(x.no,y.no)); raDirty('amend', true); _raSave(); raRerender('amend');
 }
 function raChangesView(){
@@ -3296,13 +3319,13 @@ function raLedgerView(){
   const S=L.srv;
   if(!S) setTimeout(raLedgerSrv,0);
   if(items.some(x=>x.pending)) setTimeout(()=>raLedgerFlush(true),0);
-  const srv=!S?raSpin('기관 대장을 불러오는 중…'):S.disabled?`<div class="ra-note">${raIc('info')}<span>기관 전체 실적 대장은 꺼져 있습니다(기본). 이 브라우저 대장만 남고 서버로는 아무것도 보내지 않습니다. 기관 실적을 모으려면 관리자가 서버 환경변수 <code>LEDGER_ENABLED=1</code>을 설정하세요.</span></div>`:!S.available?`<div class="ra-note">${raIc('info')}<span>기관 전체 대장이 설정되지 않았습니다. 서버에 쓰기 권한이 있거나(로컬·VM) 내규 등록 자동 커밋(GITHUB_TOKEN·GITHUB_REPO)이 켜져 있으면 모든 사용자의 실적이 월별로 모입니다. 지금은 이 브라우저 대장만 남습니다.</span></div>`
+  const srv=!S?raSpin('기관 대장을 불러오는 중…'):S.disabled?`<div class="ra-note">${raIc('info')}<span>기관 전체 실적 대장은 꺼져 있습니다(기본). 이 브라우저 대장만 남고 서버로는 아무것도 보내지 않습니다. 기관 실적을 모으려면 이 서비스 관리자에게 “실적 대장 켜기(LEDGER_ENABLED)”를 요청하세요.</span></div>`:!S.available?`<div class="ra-note">${raIc('info')}<span>기관 전체 대장이 설정되지 않았습니다. 서버에 쓰기 권한이 있거나(로컬·VM) 내규 등록 자동 커밋(GITHUB_TOKEN·GITHUB_REPO)이 켜져 있으면 모든 사용자의 실적이 월별로 모입니다. 지금은 이 브라우저 대장만 남습니다.</span></div>`
     :raArr(S.months).length?`<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>월</th><th>산출물</th><th>종류</th><th>AI 활용</th><th>검토 확인</th><th>AI 작성분 수정</th><th>인용 원문 일치</th></tr></thead><tbody>`+
       S.months.map(m=>`<tr><td>${_e(m.month)}</td><td>${m.count}</td><td>${Object.entries(m.kinds||{}).map(([k,n])=>`${_e(RA_LEDGER_K[k]||k)} ${n}`).join(''+RA_VR+'')}</td><td>${m.ai}</td><td>${raPct(m.reviewed,m.count)}</td><td>${raPct(m.edited,m.total)}</td><td>${raPct(m.cites_ok,m.cites)}</td></tr>`).join('')+`</tbody></table></div>`
     :`<div class="ra-empty sm">기관 대장에 아직 기록이 없습니다.</div>`;
   return `<div class="ra-wide">${raSec(1,'내 작업 실적',raTip('AI가 만든 결과(초안·회신·검토의견)를 사람이 확인해 실제 업무 문서로 저장한 기록입니다. 문서를 한글(hwpx)로 저장할 때 자동으로 남습니다.'),
       tiles+`<div class="ra-row"><label class="ra-f ra-me"><span>검토자(직위·성명)</span><input class="ra-in" value="${_e(raMe())}" placeholder="예) 주임 홍길동" oninput="raMeSet(this.value)"></label></div>`+table+acts)}`+
-    `${raSec(2,'기관 전체 실적(월별)',raTip('켜 두면(LEDGER_ENABLED=1) 서버에 저장 시각·산출물 종류·형식·대상 내규명·AI 모델·작성분과 수정 수·인용 일치 수·검토 확인 여부만 모입니다. 문서 본문·질의 내용·검토자 이름은 보내지 않습니다.'),srv)}</div>`;
+    `${raSec(2,'기관 전체 실적(월별)',raTip('켜 두면 서버에 저장 시각·산출물 종류·형식·대상 내규명·AI 모델·작성분과 수정 수·인용 일치 수·검토 확인 여부만 모입니다. 문서 본문·질의 내용·검토자 이름은 보내지 않습니다.'),srv)}</div>`;
 }
 async function raLedgerSrv(){ const L=RA.ledger; try{ const d=await raGet('/api/regagent/ledger'); L.srv=d&&d.success?{available:!!d.available,disabled:!!d.disabled,months:raArr(d.months)}:{available:false,months:[]}; }catch(e){ L.srv={available:false,months:[]}; } if(RA.tab==='ledger') raRerender('ledger'); }
 function raLedgerCsv(){
@@ -3580,7 +3603,11 @@ async function raAgAmend(P, step, fin, stop){
   if(relX.length){ s=step('관련 별표·서식'); fin(s,`${relX.map(_e).join(', ')} — 고친 조문의 머리 줄에 적힌 관련 별표를 수정안 칸에 담았습니다. 금액·일수가 표에 있으면 여기서 고치세요.`); }
   let vr=null;
   if(!ok){ vr=raRuleApply(A, A.intent||RA.agent.req);                // “일비를 3만원으로”(표의 열을 맞춰)·“A를 B로 바꿔”·“제N조 삭제”를 바로 반영
-    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
+    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
+  if(vr&&vr.ins){                                                   // 신설 칸은 내용을 사람이 써야 점검·문서가 의미 있다
+    A.changes=A.changes.filter(c=>c.type!=='modify'||raChanged(c)); A.step=1; _raSave();
+    RA.agent.done={title:`${raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',
+      acts:[['내용 쓰러 가기',"RA.amend.step=1;raTab('amend')",1]]}; return; }
   if(!raEffChanges().length&&!raEffAppx().length){                // 아직 고친 곳이 없으면 점검·문서는 의미가 없다
     s=step('조문 고치기');
     if(vr&&vr.missing&&vr.scoped){ fin(s,_e(A.valNote),'warn'); A.step=1;
@@ -3596,6 +3623,15 @@ async function raAgAmend(P, step, fin, stop){
     // 수치 지시를 못 바꾼 이유를 결론 줄에 올린다 — 단계 안내까지 내려 읽지 않아도 다음 행동을 알 수 있게(비슷한 말로 바로 다시 요청)
     const vq=vr&&vr.q, near=vq&&!vr.ambiguous&&vr.q.old==null?raNear(vr.q.key).filter(w=>/^[가-힣]+$/.test(w)).slice(0,2):[];
     _raRetryKey=vq?vr.q.key:null;
+    const inX=vq&&!vr.ambiguous?raAppxHas(vr.q.key):[];
+    if(inX.length){                                                 // 표에 있는 값 — 별표를 고치기 단계에 담아 바로 고치게 한다
+      A.appx=raArr(A.appx); A.selx=A.selx||{};
+      inX.forEach(x=>{ if(A.appx.some(c=>c.id===x.id)) return; const o=raArr(_raArts.appendix).find(y=>y.id===x.id); A.selx[x.id]=true; A.appx.push({type:'modify',id:o.id,head:o.head,body:o.body,why:`“${vr.q.key}” 값이 이 표에 있습니다 — 바꿀 칸을 고치세요`}); });
+      const nm=x=>x.id+(x.name?`(${x.name})`:'');
+      RA.agent.done={title:`“${vr.q.key}”${raJosa(vr.q.key,['은','는'])} ${nm(inX[0])}에 있습니다`,
+        sub:`직급·지역마다 값이 달라 어느 칸인지 추측하지 않았습니다. 고치기 단계에 별표를 담아 두었으니 표에서 해당 칸을 고치세요.${inX.length>1?` 함께 볼 곳: ${inX.slice(1).map(nm).join(', ')}`:''}`,
+        acts:[['별표 고치러 가기',"RA.amend.step=1;raTab('amend')",1]]};
+      _raSave(); return; }
     RA.agent.done=vq&&vr.ambiguous?{title:vr.q.old!=null?`현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['이','가'])} 여러 곳에 있어 그대로 두었습니다`:`“${vr.q.key}” 값이 여러 곳에 서로 달라 그대로 두었습니다`,sub:`${vr.ambiguous.slice(0,4).map(x=>x.replace(/ → .*$/,'')).join(' / ')}${vr.ambiguous.length>4?' 외':''} — 어느 값인지 추측하지 않았습니다. 고치기 단계에서 해당 값을 직접 고치세요.`,
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
       :vq?{title:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
