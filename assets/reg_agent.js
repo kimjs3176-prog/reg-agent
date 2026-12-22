@@ -1242,11 +1242,16 @@ function raXLayout(x){ const o=x&&(x.layout?x:raOldX(x.id)); return o&&Array.isA
 function raXTable(x){
   const lay=raXLayout(x); if(!lay) return null;
   const L=String(x.body||'').split('\n').filter(l=>l.trim());
-  const need=lay.reduce((n,s)=>n+(s.table?s.table.reduce((m,r)=>m+r.reduce((k,c)=>k+(+c.n||0),0),0):(+s.lines||0)),0);
+  const need=lay.reduce((n,s)=>n+(s.row?s.table.length:s.table?s.table.reduce((m,r)=>m+r.reduce((k,c)=>k+(+c.n||0),0),0):(+s.lines||0)),0);
   if(need!==L.length) return null;
   let i=0; const take=n=>L.slice(i,i+=n);
+  if(lay.some(s=>s.row)){                                         // 한 줄에 한 행(“칸 | 칸”)인 본문
+    const T=lay.map(s=>s.table?{table:take(s.table.length).map((l,k)=>{ const c=raXCells(l), r=s.table[k]; return c.length===r.length?r.map((x,j)=>({t:c[j].t, cs:+x.cs||1, rs:+x.rs||1})):null; })}:{lines:take(+s.lines||0)});
+    return T.some(s=>s.table&&s.table.includes(null))?null:T; }
   return lay.map(s=>s.table?{table:s.table.map(r=>r.map(c=>({t:take(+c.n||0).join('\n'), cs:+c.cs||1, rs:+c.rs||1})))}:{lines:take(+s.lines||0)});
 }
+// “칸 | 칸” 한 줄 → [{t: 칸 글, i: 줄 안 위치}] (빈 칸은 '')
+function raXCells(line){ const s=String(line||''), out=[]; let a=0; for(let i=0;i<=s.length;i++) if(i===s.length||s[i]==='|'){ const c=s.slice(a,i), t=c.trim(); out.push({t, i:a+(t?c.indexOf(t):0)}); a=i+1; } return out; }
 // 대비표용: 표의 한 행을 한 줄로(칸은 “ │ ”로 잇는다) — 칸마다 한 줄이던 것을 행 단위로 견준다. 첫 행(열 제목)은 늘 남긴다
 function raXRowLines(x){
   const T=raXTable(x); if(!T) return null;
@@ -1485,6 +1490,103 @@ function raVqOldApply(A, text, q){
     A.purpose=`${q.keyless?'':q.key+' '}${q.oldStr}${raJosa(q.oldStr,['을','를'])} ${vs}${jong===0||jong===8?'로':'으로'} 조정하려는 것임.`;
   return {q, n:olds.length, notes:[note]};
 }
+// ── 별표의 표(“칸 | 칸”)에서 수치 고치기 — 열 제목·행 이름·칸 안의 앞말로 어느 칸인지 정한다. 정할 수 없으면 바꾸지 않고 후보를 알린다 ──
+function raAppxKey(id){ const s=String(id||'').replace(/\s+/g,''), k=/^별지|서식/.test(s)?'별지':'별표'; return k+(s.match(/\d+/g)||[]).join('의'); }
+// 지시문에 적은 별표(“별표 1의 식비”·“별표2의2”) → 현행 별표 id 목록
+function raNamedAppx(t){ if(!_raArts) return []; const X=raArr(_raArts.appendix), out=[];
+  String(t||'').replace(new RegExp('(별\\s*표|별\\s*지)\\s*(?:제\\s*)?(\\d+)(?:\\s*호)?'+RA_REQ_GA+'(?:\\s*서식)?','g'),(all,k,a,b)=>{
+    const key=k.replace(/\s/g,'')+a+(b?'의'+b:''), x=X.find(y=>raAppxKey(y.id)===key); if(x&&!out.includes(x.id)) out.push(x.id); return all; });
+  if(!out.length&&/별\s*표(?!\s*(?:제\s*)?\d)/.test(String(t||''))){ const T=X.filter(x=>/^별\s*표/.test(x.id)); if(T.length===1) out.push(T[0].id); }
+  return out; }
+// 별표를 짚은 지시는 단위 없이 숫자만 적기도 한다(“별표 8의 팀원 1,100을 1,300으로”)
+function raXvBare(t){
+  const s=String(t||'').replace(/별\s*[표지]\s*(?:제\s*)?\d+(?:\s*호)?(?:\s*의\s*\d+(?!\d*,))?(?:\s*서식)?/g,' '), N='(?<![\\d,.])(\\d[\\d,]*(?:\\.\\d+)?)', num=x=>parseFloat(x.replace(/,/g,''));
+  const W='(?:([가-힣A-Za-z·]{2,14}?)(?:을|를|은|는|이|가|의)?\\s+)?', ok=(k,q)=>{ const key=k&&!RA_VQ_GENERIC.test(k)?k:''; return {...q, unit:'', key:key||q.oldStr||'', keyless:!key}; };
+  let m=s.match(new RegExp(W+N+'\\s*(?:에서|을|를|→|->|⇒)\\s*'+N+'\\s*(?:으로|로|$)')); if(m&&num(m[2])!==num(m[3])) return ok(m[1],{old:num(m[2]), oldStr:m[2], val:num(m[3]), ctx:raVqCtxWords(s,m[2],m[3])});
+  m=s.match(new RegExp(W+N+'\\s*(?:으로|로)(?![가-힣])')); if(m&&m[1]&&!RA_VQ_GENERIC.test(m[1])) return ok(m[1],{val:num(m[2]), ctx:raVqCtxWords(s,m[2],m[2])});
+  return null;
+}
+// 별표 본문 → 표마다 칸 목록 [{t, line, i, r, c, cs, rs}] — 병합은 layout(서버가 원본 표에서 뽑은 것)으로, 없으면 칸 수가 모두 같은 표만
+function raXGrids(x){
+  const L=String(x.body||'').split('\n'), lay=raXLayout(x), out=[];
+  const put=(rows,span)=>{ const occ=new Set(), cells=[];            // rows: 행마다 줄 번호 하나(“칸 | 칸”) 또는 칸마다의 줄 번호 목록
+    for(let r=0;r<rows.length;r++){ let c=0; const flat=Array.isArray(rows[r]), cs=flat?rows[r].map(ls=>({parts:ls.map(n=>({line:n,i:L[n].length-L[n].trimStart().length,t:L[n].trim()}))})):raXCells(L[rows[r]]).map(k=>({parts:[{line:rows[r],i:k.i,t:k.t}]}));
+      if(span&&cs.length!==span[r].length) return;
+      cs.forEach((k,j)=>{ while(occ.has(r+','+c)) c++; const w=span?+span[r][j].cs||1:1, h=span?+span[r][j].rs||1:1;
+        for(let a=0;a<h;a++) for(let b=0;b<w;b++) occ.add((r+a)+','+(c+b)); cells.push({t:k.parts.map(z=>z.t).join(' '),parts:k.parts,r,c,cs:w,rs:h}); c+=w; }); }
+    out.push(cells); };
+  if(lay&&!lay.some(s=>s.row)){                                    // 칸마다 한 줄로 풀린 본문 — 칸별 줄 수(n)로 되돌린다
+    if(!raXTable(x)) return out; const ix=L.map((l,i)=>i).filter(i=>L[i].trim()); let p=0; const take=n=>ix.slice(p,p+=n);
+    lay.forEach(s=>{ if(s.table) put(s.table.map(r=>r.map(c=>take(+c.n||0))),s.table); else take(+s.lines||0); }); return out; }
+  if(lay){ const ix=L.map((l,i)=>i).filter(i=>L[i].trim()); let p=0;
+    if(lay.reduce((n,s)=>n+(s.table?s.table.length:+s.lines||0),0)===ix.length){ lay.forEach(s=>{ const n=s.table?s.table.length:+s.lines||0; if(s.table) put(ix.slice(p,p+n),s.table); p+=n; }); return out; } }
+  for(let i=0;i<L.length;i++){ if(!L[i].includes('|')) continue; const g=[]; while(i<L.length&&L[i].includes('|')) g.push(i++);
+    if(g.length>1&&new Set(g.map(k=>raXCells(L[k]).length)).size===1) put(g,null); }
+  return out;
+}
+const RA_XV_NUM=new RegExp(`(?<![\\d,.]|제\\s*)(\\d[\\d,]*(?:\\.\\d+)?)(\\s*(?:${RA_VQ_UNIT}))?(?![\\d.]*\\s*(?:조|항|호|목|급|등급|번)(?![가-힣]))`,'g');
+function raXvCands(x, q, words){
+  const sq=s=>String(s||'').replace(/\s+/g,''), out=[], tu=String(x.body||'').match(/단\s*위\s*[:：]?\s*((?:[억천백만]\s*)*원|%|퍼센트|일|시간|명|회)/), head=sq(x.head)+sq(String(x.body||'').split('\n').find(l=>l.trim()&&!l.includes('|')));
+  raXGrids(x).forEach((G,gi)=>{
+    const pure=c=>/^[\s\d,.~∼\-–()（）]*\d[\s\d,.~∼\-–()（）]*(?:원|만원|천원|%|일|개월|년|시간|명|회|점)?$/.test(c.t), first=Math.min(...G.filter(pure).map(c=>c.r), 99);
+    const hr=Math.max(1,Math.min(first===99?1:first,3));             // 열 제목은 첫 숫자 칸보다 위(많아야 세 줄)
+    G.forEach(c=>{ if(c.r<hr&&!(first===0)) return;
+      const H=G.filter(h=>h.r<hr&&h.t&&h.c<c.c+c.cs&&h.c+h.cs>c.c), R=G.filter(h=>h!==c&&h.r>=hr&&h.t&&!pure(h)&&h.c<c.c&&h.r<c.r+c.rs&&h.r+h.rs>c.r&&(h.c+h.cs<=c.c)).sort((a,b)=>a.c-b.c);
+      c.parts.forEach((pt,pi)=>{ let m; RA_XV_NUM.lastIndex=0; const bf=c.parts.slice(0,pi).map(z=>z.t).join(' ');
+      while((m=RA_XV_NUM.exec(pt.t))){
+        const raw=m[1].replace(/[,.]+$/,''), us=sq(m[2]), hu=(H.map(h=>h.t).join(' ').match(/[(（]\s*(%|일|원|천원|만원|명|시간|회)\s*[)）]/)||[])[1], un=us||hu||(tu?sq(tu[1]):''), base=raVqUnitOf('0'+un);
+        const v=raVqNum(raw,un==='퍼센트'?'%':un), only=sq(c.t)===sq(raw+us);
+        if(q.unit&&base!==q.unit&&!(!un&&q.unit==='원'&&/,/.test(raw))) continue;
+        const val=q.unit?v:raVqNum(raw,'');
+        if(q.old!=null?val!==q.old:val===q.val) continue;
+        const pre=(bf?bf+' ':'')+pt.t.slice(0,m.index), P=sq(only?'':pre.replace(/^.*(?:,(?!\d)|[，(（:：])/,'')+pt.t.slice(m.index+m[0].length).replace(/(?:,(?!\d)|[，)）]).*$/,''));
+        if(q.old==null&&!only&&!words.some(w=>P.includes(w))) continue;
+        const hs=H.map(h=>sq(h.t)), rs=R.map(h=>sq(h.t)); let s=0, col=false, row=false;
+        words.forEach(w=>{ const inH=hs.some(t=>t.includes(w)), inR=rs.some(t=>t.includes(w)), ex=hs.includes(w)||rs.includes(w)||P===w; if(inH) col=true; if(inR||P.includes(w)) row=true;
+          if(inH||inR||P.includes(w)) s+=ex?1.5:1; else if(head.includes(w)) s+=.5; });
+        out.push({x, line:pt.line, at:pt.i+m.index, raw, us:m[2]||'', val, scale:q.unit&&un?raVqNum('1',un==='퍼센트'?'%':un):1, s, col, row, g:gi, c:c.c,
+          H:[...new Set(H.map(h=>h.t))].join(' '), R:[...new Set(R.filter((h,k)=>!k||R[k-1].rs>1&&R.slice(0,k).every(y=>y.rs>1)).map(h=>h.t))].join(' '), P:only?'':pre.replace(/^.*(?:,(?!\d)|[，(（:：])/,'').trim(), k:c, u:un}); } }); }); });
+  return out;
+}
+function raXvApply(A, text, ids){
+  if(!_raArts) return null; const q=raVqReq(text)||(ids?raXvBare(text):null); if(!q) return null;
+  const sq=s=>String(s||'').replace(/\s+/g,''), named=raNamedArts(text), ti=sq(_raArts.title||A.title), kw=q.keyless?'':sq(q.key);
+  const ctx=q.ctx||raVqCtxWords(text,'',''), words=[...new Set([kw,...ctx.map(sq)])].filter(w=>w.length>=2&&!/^별[표지]/.test(w)&&!ti.includes(w)&&!/^[\d,.]+/.test(w));
+  const X=raArr(_raArts.appendix).filter(x=>(ids?ids.includes(x.id):!named.length||raAppxCites(x.head).some(n=>named.includes(n)))), bodyOf=x=>{ const c=raArr(A.appx).find(y=>y.id===x.id); return c?c.type==='delete'?null:c.body:x.body; };
+  let C=[]; X.forEach(x=>{ const b=bodyOf(x); if(b!=null) C.push(...raXvCands({...x,body:b},q,words)); });
+  if(q.old==null) C=C.filter(c=>c.col||c.row);
+  if(!C.length) return {q, n:0, notes:[]};
+  const best=Math.max(...C.map(c=>c.s)); let pick=C.filter(c=>c.s===best);
+  if(!(best>=1||(ids&&C.length===1))) pick=[];
+  const lbl=c=>`${c.x.id} ${[c.R,c.H].filter(Boolean).map(s=>`“${s.length>24?s.slice(0,24)+'…':s}”`).join('·')}${c.P?` ${c.P}`:''} ${c.raw}${c.us.trim()}`;
+  const one=pick.length===1||(pick.length>1&&pick.every(c=>c.col&&c.x===pick[0].x&&c.g===pick[0].g&&c.c===pick[0].c&&c.val===pick[0].val)&&new Set(pick.map(c=>c.k)).size===pick.length);   // 열 이름을 적었으면 그 열의 같은 값은 함께
+  const card=x=>{ A.appx=raArr(A.appx); A.selx=A.selx||{}; let c=A.appx.find(y=>y.id===x.id); if(!c){ c={type:'modify',id:x.id,head:x.head,body:x.body,why:''}; A.appx.push(c); } A.selx[x.id]=true; return c; };
+  if(!one){ const L=pick.length?pick:C; [...new Set(L.map(c=>c.x.id))].slice(0,3).forEach(id=>{ const c=card(_raArts.appendix.find(y=>y.id===id)); if(!c.why) c.why='바꿀 칸을 고르세요'; });
+    A.valNote=`${q.old!=null?`현행 ${q.oldStr}${raJosa(q.oldStr,['이','가'])}`:`“${q.key}” 값이`} 표의 ${L.length}칸(${raWhere(L.slice(0,4).map(lbl))}${L.length>4?' 외':''})에 있어 어느 것인지 정하지 않았습니다. 행 이름과 열 이름을 함께 적어 다시 요청하거나 아래 칸에서 직접 고치세요.`;
+    return {q, n:0, notes:[], ambiguous:L.map(lbl)}; }
+  const x=pick[0].x, c=card(_raArts.appendix.find(y=>y.id===x.id)), L=String(c.body).split('\n'), neu=p=>raVqFmt(q.val/p.scale,p.raw,''),
+    vs=pick[0].scale>1?neu(pick[0])+pick[0].u:q.unit==='원'?q.val.toLocaleString('en-US')+'원':q.unit?q.val+q.unit:q.val.toLocaleString('en-US');
+  [...pick].sort((a,b)=>b.line-a.line||b.at-a.at).forEach(p=>{ L[p.line]=L[p.line].slice(0,p.at)+neu(p)+L[p.line].slice(p.at+p.raw.length); });
+  c.body=L.join('\n'); c.why='지시문의 값 반영 — 확인하세요';
+  const p=pick[0], where=[...new Set(pick.map(k=>[k.R,k.P].filter(Boolean).join(' ')))].filter(Boolean).join('·'), note=`${x.id} 표 ${where?`“${where}” 행 `:''}${p.H?`“${p.H}” 열 `:''}${p.raw}${p.us.trim()} → ${neu(p)}${p.us.trim()}`;
+  A.vqLog=[{id:x.id,isX:true,key:q.keyless?(p.H||p.R):q.key,col:p.H,where,old:p.raw+(p.us.trim()||(q.unit==='원'&&p.scale===1?'원':'')),neu:q.unit==='원'&&p.scale===1?vs:neu(p)+p.us.trim()}];
+  A.valNote=`지시문대로 바꿨습니다: ${note}. 맞는지 확인하세요(다른 칸은 바꾸지 않았습니다${pick.length>1?` — 같은 열의 같은 값 ${pick.length}칸을 함께 바꿈`:''}).`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)){ const hh=p.H.replace(/\s*[(（][^)）]*[)）]/g,'').trim(), w=(q.keyless||(hh&&!sq(p.H).includes(sq(q.key)))?[where,hh].filter(Boolean).join(' '):q.key)||x.id;
+    A.purpose=`${w}${raJosa(w,['을','를'])} ${q.old!=null?`${q.oldStr}에서 `:''}${vs}${raRo(vs)} 조정하려는 것임.`; }
+  return {q, n:pick.length, notes:[note]};
+}
+// “별표 2 삭제”·“별지 제3호 서식을 삭제”
+function raDelAppx(A, t, ids){
+  if(!ids.length||!/(?:별\s*[표지])[^.\n]{0,24}?\d*(?:\s*호)?(?:\s*서식)?\s*(?:을|를|은|는)?\s*(?:모두|전부|전체를?)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/.test(t)) return null;
+  const rest=String(t).replace(new RegExp('별\\s*[표지]\\s*(?:제\\s*)?\\d+(?:\\s*호)?(?:\\s*의\\s*\\d+)?(?:\\s*서식)?','g'),'\u0001'), m=rest.match(/\u0001((?:(?!\u0001)[\s\S])*?)삭제/g); if(!m) return null;
+  if(!/^\u0001\s*(?:[(（][^)）]*[)）])?\s*(?:을|를|은|는|도)?\s*(?:모두|전부|전체를?)?\s*삭제$/.test(m[m.length-1])) return null;   // “별표 2에서 ‘임원’ 행을 삭제”는 별표를 통째로 지우는 말이 아니다
+  A.appx=raArr(A.appx); A.selx=A.selx||{};
+  ids.forEach(id=>{ const o=raArr(_raArts.appendix).find(y=>y.id===id); let c=A.appx.find(y=>y.id===id); if(!c){ c={type:'modify',id,head:o.head,body:o.body,why:''}; A.appx.push(c); } c.type='delete'; c.why='지시문대로 삭제'; A.selx[id]=true; });
+  const all=ids.join(', '), ul=raEul(ids[ids.length-1]);
+  A.valNote=`지시문대로 ${all}${ul} 삭제로 담았습니다. 이 별표를 인용하는 조문(“${ids[0]}${raJosa(ids[0],['과','와'])} 같다” 등)이 있으면 함께 고치세요.`;
+  if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${all}${ul} 삭제하려는 것임.`;
+  return {n:ids.length, xdel:true, notes:[`${all} 삭제`]};
+}
 function raVqApply(A, text){
   const q=raVqReq(text); if(!q) return null;
   q.noQuo=q.unit==='명'&&!/출석|참석|찬성|정족수|의결|개의/.test(String(text));
@@ -1627,7 +1729,7 @@ function raRepApply(A, r){
 // 사람이 놓치기 쉬운 곳(고르지 않은 조문·별표)까지 찾아 바꾸고, 애매하면(값이 여러 개) 바꾸지 않고 알린다
 // 지시문에 적은 조(“제15조의 …”) — 있으면 그 조(와 그 조의 별표)만 고친다
 // 요청문 속 조 번호 — “제8조의 14일”·“제17조의 2만원”·“제8조의 2항”의 ‘의’는 소유격이지 가지번호(제8조의14)가 아니다
-const RA_REQ_ART='제\\s*(\\d+)\\s*조(?:\\s*의\\s*(\\d+)(?![\\d,.]|\\s*(?:만\\s*원|천\\s*원|원|일|개월|년|시간|%|퍼센트|회|항|호|배|명|분|세)(?:을|를|은|는|이|가|에|에서|으로|로|까지|부터|도|만|과|와|씩|간|이내|이상|이하|미만|초과)?(?![가-힣])))?';
+const RA_REQ_GA='(?:\\s*의\\s*(\\d+)(?![\\d,.]|\\s*(?:만\\s*원|천\\s*원|원|일|개월|년|시간|%|퍼센트|회|항|호|배|명|분|세)(?:을|를|은|는|이|가|에|에서|으로|로|까지|부터|도|만|과|와|씩|간|이내|이상|이하|미만|초과)?(?![가-힣])))?', RA_REQ_ART='제\\s*(\\d+)\\s*조'+RA_REQ_GA;
 function raNamedArts(t){ if(!_raArts) return []; const out=[];
   String(t||'').replace(new RegExp(RA_REQ_ART+'(?!\\s*[^가-힣\\s]{0,3}\\s*삭제)','g'),(x,a,b)=>{ const no=b?`${a}의${b}`:a; if(raOld(no)&&!out.includes(no)) out.push(no); return x; });
   return out; }
@@ -1677,7 +1779,8 @@ function raDelUnitsApply(A, us){
   return {n:done.length, del:`${all}${ul}`, notes:[`${all} 삭제`]};
 }
 function raRuleApply(A, text){
-  const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t);
+  const t=String(text||''), named=/삭제/.test(t)?[]:raNamedArts(t), nx=_raArts?raNamedAppx(t):[];
+  if(nx.length){ const r=raDelAppx(A,t,nx)||raXvApply(A,t,nx); if(r&&(r.n||r.ambiguous)) return r; }   // 별표를 짚은 지시 — 그 별표의 표에서 칸을 찾는다
   const du=_raArts&&!raVqReq(t)&&!raRepReq(t)&&!raDelArts(t).length?raDelUnits(t):[]; if(du.length) return raDelUnitsApply(A,du);
   const ins=_raArts?raInsReq(t):null; if(ins){ const r=raInsApply(A,ins); if(r) return r; }
   if(raVqReq(t)){ let r=raVqApply(A,t);
@@ -1685,6 +1788,7 @@ function raRuleApply(A, text){
       if(named.length){ named.forEach(no=>{ if(!A.changes.some(c=>c.no===no)){ const o=raOld(no); A.sel[no]=true; A.changes.push({type:'modify',no,title:o.title,body:o.body,why:''}); } }); raAppxForArts(named); r=raVqApply(A,t); }   // 지정한 조와 그 조의 별표 안에서만
       else { const add=raRuleEnsure(A,r.q.key); r=raVqApply(A,t); if(!(r&&r.n)) raRuleUndo(A,add); } }
     if(r&&(r.n||r.ambiguous)) return r;
+    const xr=nx.length?null:raXvApply(A,t,null); if(xr&&(xr.n||xr.ambiguous)) return xr;   // 조문에 없으면 별표의 표에서
     if(!/삭제/.test(t)) return r; }                                    // 수치 지시는 낱말 바꾸기로 넘기지 않는다(“일수”를 “20일”로 바꾸는 일이 없게)
   const rp=raRepReq(t);
   if(rp&&named.length) return raRepNamed(A, rp, named);           // “제15조의 여비를 출장비로” — 적은 조만
@@ -3649,7 +3753,7 @@ async function raAgAmend(P, step, fin, stop){
   if(relX.length){ s=step('관련 별표·서식'); fin(s,`${relX.map(_e).join(', ')} — 고친 조문의 머리 줄에 적힌 관련 별표를 수정안 칸에 담았습니다. 금액·일수가 표에 있으면 여기서 고치세요.`); }
   let vr=null;
   if(!ok){ vr=raRuleApply(A, A.intent||RA.agent.req);                // “일비를 3만원으로”(표의 열을 맞춰)·“A를 B로 바꿔”·“제N조 삭제”를 바로 반영
-    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':vr.del?'항·호 삭제':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
+    if(vr&&vr.n){ s=step(vr.rep?'낱말 바꾸기':vr.q?'수치 반영':vr.ins?'조문 신설 칸':vr.del?'항·호 삭제':vr.xdel?'별표 삭제':'조문 삭제'); fin(s,_e(raArr(vr.notes).join(' / '))+'<br>결과 화면에서 맞는지 확인하세요.'); } }
   if(vr&&vr.ins){                                                   // 신설 칸은 내용을 사람이 써야 점검·문서가 의미 있다
     A.changes=A.changes.filter(c=>c.type!=='modify'||raChanged(c)); A.step=1; _raSave();
     RA.agent.done={title:`${raLbl(vr.ins)}${vr.title?`(${vr.title})`:''} 신설 칸을 만들었습니다`,sub:'조문 내용은 지어내지 않고 비워 두었습니다. 고치기 단계에서 내용을 쓰면 대비표·개정문·문서가 바로 만들어집니다.',

@@ -2243,7 +2243,7 @@ _LAYOUT_CACHE: dict = {}
 
 
 def appendix_layouts(slug: str) -> dict:
-    """{별표 id: [{"lines": n} | {"table": [[{n, cs, rs}]]}]} — 원문 줄과 맞는 별표만. 원본 HTML 이 없거나 못 읽으면 {}."""
+    """{별표 id: [{"lines": n} | {"table": [[{n, cs, rs}]], row: 본문이 한 줄에 한 행이면 1}]} — 원문 줄과 맞는 별표만. 원본 HTML 이 없거나 못 읽으면 {}."""
     path = os.path.join(reg_chunks.REG_DIR, slug, "index.html")
     try:
         key = (path, os.path.getmtime(path))
@@ -2296,14 +2296,22 @@ def appendix_layouts(slug: str) -> dict:
             a = actual.get(b["id"])
             if not ok or not a or not any("table" in x for x in segs):
                 continue
+            act = [x for x in (_norm_line(y) for y in a["body"].split("\n")) if x]
             exp = [_norm_line(x) for sg in segs for x in (sg["lines"] if "lines" in sg else
                    [ln for r in sg["table"] for c in r for ln in c["lines"]])]
-            if [x for x in exp if x] != [x for x in (_norm_line(y) for y in a["body"].split("\n")) if x]:
-                continue
+            row = False
+            if [x for x in exp if x] != act:
+                # 표를 '칸 | 칸'(한 줄에 한 행)으로 적은 본문(HWPX·HWP 변환본)
+                exp = [_norm_line(x) for sg in segs for x in (sg["lines"] if "lines" in sg else
+                       ["|".join(" ".join(c["lines"]) for c in r) for r in sg["table"]])]
+                row = True
+                if [x for x in exp if x] != act or any(not "".join(ln for c in r for ln in c["lines"]) and len(r) == 1
+                                                       for sg in segs if "table" in sg for r in sg["table"]):
+                    continue
             if any(table_grid(sg["table"])[0] is None for sg in segs if "table" in sg):
                 continue
             out[b["id"]] = [{"lines": len([x for x in sg["lines"] if _norm_line(x)])} if "lines" in sg else
-                            {"table": [[{"n": c["n"], "cs": c["cs"], "rs": c["rs"]} for c in r] for r in sg["table"]]}
+                            {"table": [[{"n": c["n"], "cs": c["cs"], "rs": c["rs"]} for c in r] for r in sg["table"]], **({"row": 1} if row else {})}
                             for sg in segs]
     except Exception as e:                                       # 모양을 못 뽑으면 글로 둔다(개정·문서는 그대로 됨)
         print(f"[layout] {slug}: {e}")
