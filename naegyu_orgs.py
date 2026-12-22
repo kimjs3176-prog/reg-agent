@@ -2175,12 +2175,43 @@ def _teardown(_exc=None):
         _swap_lock.release()
 
 
+ORGS_KEEP = 60 * 86400                   # 기관 목록 저장본을 두는 시간(하루가 지나면 새로 받고, 알리오가 안 될 때만 묵은 것을 쓴다)
+
+
+def _orgs_load() -> dict | None:
+    """기관 목록 저장본 — 이 서버 임시 파일과 KV 가운데 새것."""
+    p = os.path.join(ORG_ROOT, "_orgs.json")
+    cur = _read_json(p)
+    if cur and time.time() - float(cur.get("at") or 0) < 86400:
+        return cur
+    N = _mods.get("server")
+    kv = _kv_get(N, "_orgs", ["list"]).get("list") if N is not None else None   # “_orgs”는 기관코드 꼴이 아니라 기관별 정리·세기에 끼지 않는다
+    if kv and float(kv.get("at") or 0) > float((cur or {}).get("at") or 0):
+        try:
+            _write_json(p, kv)
+        except OSError:
+            pass
+        return kv
+    return cur
+
+
+def _orgs_save(item: dict) -> None:
+    try:
+        _write_json(os.path.join(ORG_ROOT, "_orgs.json"), item)
+    except OSError:
+        pass
+    N = _mods.get("server")
+    if N is not None:
+        _kv_put(N, "_orgs", "list", item, ttl=ORGS_KEEP)      # 모든 기관이 함께 쓰는 한 벌(압축해 10KB 안팎)
+
+
 def register(app, N) -> None:
     """내규똑똑 앱(app, 모듈 N)에 기관 선택 주소를 붙인다."""
     import naegyu_chunks
     import reg_attach
     _mods.update({"server": N, "chunks": naegyu_chunks, "attach": reg_attach})
     _pristine.update({"server": _clone_all(_snap(N, _SERVER_KEYS)), "attach": _clone_all(_snap(reg_attach, _ATTACH_KEYS))})
+    _alio().set_org_store(_orgs_load, _orgs_save)
     app.before_request(_before)
     app.teardown_request(_teardown)
 

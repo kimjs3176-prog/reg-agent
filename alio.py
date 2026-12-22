@@ -226,10 +226,69 @@ def _json(method: str, path: str, body=None, deadline=None):
 
 
 # ── ① 기관 목록 ─────────────────────────────────────────────────────────────
+ORGS_TTL = 6 * 3600
+ORGS_STORE_TTL = 24 * 3600              # 저장해 둔 목록을 알리오에 다시 묻지 않고 쓰는 시간 — 공시 기관은 드물게 바뀐다
+ORGS_STALE_WAIT = 5.0                   # 묵은 목록이라도 있으면 알리오를 이만큼만 기다린다
+_org_store = {"load": None, "save": None}
+
+
+def set_org_store(load, save) -> None:
+    """기관 목록을 서버 밖에도 한 벌 둔다: load() → {"at", "orgs"} 또는 None, save({"at", "orgs"}).
+    새로 뜬 서버가 알리오를 기다리지 않게 하고, 알리오가 멈춘 동안에도 이미 저장된 기관을 이름으로 찾게 한다."""
+    _org_store.update(load=load, save=save)
+
+
+def _stored_orgs() -> dict | None:
+    if not _org_store["load"]:
+        return None
+    try:
+        st = _org_store["load"]()
+    except Exception as e:                               # noqa: BLE001 — 저장소가 안 되면 알리오에 묻는다
+        print(f"[alio] 기관 목록 저장본 읽기 실패: {type(e).__name__}")
+        return None
+    ok = isinstance(st, dict) and isinstance(st.get("orgs"), list) and st["orgs"] and all(isinstance(o, dict) and o.get("id") and o.get("name") for o in st["orgs"])
+    return st if ok else None
+
+
+def have_orgs() -> bool:
+    """알리오에 닿지 않아도 쓸 기관 목록이 있는지(이 서버의 캐시나 저장본)."""
+    return bool(_cache["orgs"] or _stored_orgs())
+
+
 def list_orgs(deadline=None) -> list:
+    now = time.time()
     with _lock:
-        if _cache["orgs"] and time.time() - _cache["orgs_at"] < 6 * 3600:
+        if _cache["orgs"] and now - _cache["orgs_at"] < ORGS_TTL:
             return _cache["orgs"]
+        old = _cache["orgs"]
+    st = _stored_orgs()
+    if st and now - float(st.get("at") or 0) < ORGS_STORE_TTL:
+        with _lock:
+            _cache["orgs"], _cache["orgs_at"] = st["orgs"], now
+        return st["orgs"]
+    keep = old or (st or {}).get("orgs")                 # 묵은 목록 — 알리오가 안 될 때 쓴다
+    if keep:
+        deadline = min(deadline or now + ORGS_STALE_WAIT, now + ORGS_STALE_WAIT)
+    try:
+        orgs = _fetch_orgs(deadline)
+    except AlioError as e:
+        if not keep:
+            raise
+        print(f"[alio] 기관 목록을 못 받아 저장본을 씁니다: {e.kind}")
+        with _lock:                                      # 10분 뒤에 다시 묻는다
+            _cache["orgs"], _cache["orgs_at"] = keep, now - ORGS_TTL + 600
+        return keep
+    with _lock:
+        _cache["orgs"], _cache["orgs_at"] = orgs, time.time()
+    if _org_store["save"]:
+        try:
+            _org_store["save"]({"at": time.time(), "orgs": orgs})
+        except Exception as e:                           # noqa: BLE001
+            print(f"[alio] 기관 목록 저장 실패: {type(e).__name__}")
+    return orgs
+
+
+def _fetch_orgs(deadline=None) -> list:
     j = _json("POST", "/item/itemOrganListSusi.json",
               {"apbaType": [], "jidtDptm": [], "area": [], "apbaId": "", "reportFormRootNo": REPORT_FORM}, deadline=deadline)
     arr = (j.get("data") or {}).get("organList") if isinstance(j, dict) else None
@@ -237,8 +296,6 @@ def list_orgs(deadline=None) -> list:
         raise AlioError("SCHEMA", "알리오 기관 목록이 비어 있습니다(사이트 개편 의심).")
     orgs = [{"id": o.get("apbaId"), "name": (o.get("apbaNa") or "").strip(), "type": o.get("typeNa") or "",
              "dept": o.get("jidtNa") or "", "apbaType": o.get("apbaType") or ""} for o in arr if o.get("apbaId")]
-    with _lock:
-        _cache["orgs"], _cache["orgs_at"] = orgs, time.time()
     return orgs
 
 
