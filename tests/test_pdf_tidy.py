@@ -126,3 +126,12 @@ def test_missing_first_hang_is_named():
 def test_numbered_title_matches_citation():
     assert ra._nk("302. 직제규정시행세칙") == ra._nk("직제규정 시행세칙")
     assert ra._nk("2026년 운영지침") == "2026년운영지침"
+
+
+def test_running_name_inside_sentence():
+    f = lambda s: alio.pdf_drop_inline_name(s, "복무규정")
+    assert f("청원휴가를 줄(복무규정) 수 있다.") == "청원휴가를 줄 수 있다."
+    assert f("기존 소(복무규정) 속업체") == "기존 소속업체"
+    assert f("(19.3.11.신설)(복무규정) 12. 이 규정은") == "(19.3.11.신설) 12. 이 규정은"
+    assert f("준용한다.(복무규정) - 4 -\n제6장") == "준용한다.\n제6장"
+    assert f("이 규정(복무규정)을 따른다") == "이 규정(복무규정)을 따른다"       # 본문이 적은 이름은 둔다

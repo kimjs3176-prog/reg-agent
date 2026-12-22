@@ -3876,7 +3876,7 @@ def _catalog_reg_hits(query: str, exclude_titles=None, limit: int = 12) -> list:
         body, body_low = _reg_body(slug)            # 소문자본까지 함께 캐시(요청마다 123건 lower() 하지 않게)
         if not body:
             continue
-        if not name_match and qL not in body_low:
+        if not name_match and (qL not in body_low or (qL in _ASK_INSIDE and not _ask_count(qL, body_low))):
             continue
         # F07: 본문 매칭이면 검색어가 든 곳을 발췌해 검색어가 반드시 포함되게 한다.
         # (기존 body[:20000]은 매칭이 20,000자 밖일 때 검색어가 빠진 앞부분만 반환)
@@ -5566,7 +5566,7 @@ def _int_terms(query: str) -> list:
             if len(n) < 2 or n == cand:
                 break
             cand = n
-            if cand.lower() in vocab:
+            if cand.lower() in vocab or _onto_key(cand) in _onto()["by_term"]:   # 규정엔 없어도 사전의 말('출산휴가는'→출산휴가)
                 w2 = cand
                 break
         if w2 == w and w.lower() not in vocab and cand != w and not _INT_NOUN_TAIL.search(w) and _onto_key(w) not in _onto()["by_term"]:
@@ -5733,7 +5733,14 @@ _ONTO_PARTICLES = ("에", "의", "을", "를", "은", "는", "이", "가", "으�
 
 
 def _onto_in_regs(k: str, vocab: set) -> bool:
-    return k in vocab or any(k + p in vocab for p in _ONTO_PARTICLES)
+    if k in vocab or any(k + p in vocab for p in _ONTO_PARTICLES):
+        return True
+    if len(k) < _ASK_LOOSE_MIN:
+        return False
+    seen = _QUERY_CORPUS.setdefault("loose", {})     # 띄어 쓴 꼴('산전후 휴가')로만 나오는 말 — 기관별 색인과 함께 비워진다
+    if k not in seen:
+        seen[k] = any(_ask_count(k, text) or _ask_count(k, at) for _, _, at, text in _ask_chunks())
+    return seen[k]
 
 
 def _onto_variants(c: dict, word: str = "") -> list:
@@ -6600,6 +6607,34 @@ def _ask_norm(t: str) -> str:
     return re.sub(r"[\s·ㆍ·「」『』\"'“”‘’/]", "", str(t or ""))      # '/'는 별표 칸 구분(붙일 때 넣은 것)
 
 
+_ASK_LOOSE_MIN = 4                                 # 이보다 짧은 말('이사'·'공가')은 붙여 읽으면 다른 낱말 사이에 걸린다
+
+
+def _ask_loose(text: str) -> str:
+    """띄어쓰기·가운뎃점을 뺀 글 — '산전후 휴가'·'산전·후 휴가'·'시간외 근무'를 붙여 쓴 말로도 찾게."""
+    for ch in (" ", "\n", "·", "ㆍ", "‧", "․", "･"):
+        text = text.replace(ch, "")
+    return text
+
+
+_ASK_INSIDE = {"사직원": re.compile(r"종\s*사직원")}
+
+
+def _ask_count(t: str, text: str, loose: str | None = None) -> int:
+    """글에 그 말이 나온 횟수. 네 글자 이상이면 띄어 쓴 꼴도 센다(loose: 미리 구한 _ask_loose(text))."""
+    n = text.count(t)
+    if n and t in _ASK_INSIDE:                       # '종사직원' 속의 '사직원'은 그 말이 아니다
+        n -= min(n, len(_ASK_INSIDE[t].findall(text)))
+    if n or len(t) < _ASK_LOOSE_MIN:
+        return n
+    return (_ask_loose(text) if loose is None else loose).count(t)
+
+
+def _ask_syn_weight(t: str, q: str) -> float:
+    """질문에 적은 말은 1, 용어 사전으로 넓힌 말은 0.6 — 그 말을 그대로 쓴 조문이 같은 뜻의 말만 있는 조문보다 앞서게."""
+    return 1.0 if t in q or t in _ask_loose(q) else 0.6
+
+
 # 질문 낱말에서 더 떼어 낼 동사 꼴·끝말('이월할'→이월, '결제해도'→결제, '년까지'→년)
 _ASK_VERB_TAIL = re.compile(r"(해도|하면|해서|하고|하려면|할|해|되면|되어|돼|까지|부터)$")
 # 묻는 말·서술 끝말 — 드물게 나와 가중치가 커지면 엉뚱한 조문을 끌어온다('있나'·'어디에')
@@ -6691,6 +6726,13 @@ def _ask_title_fit(q: str, art_title: str, text: str = "", reg: str = "") -> flo
     rest = [w for w in words if _ask_norm(w) not in _ask_norm(reg)] if reg else words    # '보수 지급일' → 「보수규정」 제4조(지급일)
     if rest and len(rest) < len(words) and loose(at) == loose(_ask_norm("".join(rest))):
         return 1.8
+    # 문장으로 물은 말 가운데 하나가 조 제목 그대로 — '채용 시 결격사유는' → 제16조(결격사유), '출산휴가는 며칠' → 제60조(출산휴가)
+    # (나머지 말도 절반은 그 조문에 나와야 한다 — '보수 지급일'에 여비규정의 '지급일'을 올리지 않게)
+    bare = {w: _INT_TAIL_RE.sub("", _ask_norm(w)) for w in words}
+    if len(at) >= 2 and any(at in (_ask_norm(w), b) for w, b in bare.items()):
+        others = [b for w, b in bare.items() if at not in (_ask_norm(w), b) and len(b) >= 2 and b not in _ASK_FILLER and b not in _ASK_STOP]
+        if 2 * sum(b in (text or "") or b in reg for b in others) >= len(others):
+            return 1.4
     return 1.0
 
 
@@ -6718,20 +6760,22 @@ def _ask_related(q: str, n: int = 8) -> list:
     for t in terms:
         df = _ASK_DF.get(t)
         if df is None:
-            df = sum(1 for _, _, at, text in chunks if t in text or t in at)
+            df = sum(1 for _, _, at, text in chunks if _ask_count(t, text) or _ask_count(t, at))
             _ASK_DF[t] = df
         dfs[t] = df
-        idf[t] = math.log((n_all + 1) / (df + 1)) if df else 0.0
+        idf[t] = (math.log((n_all + 1) / (df + 1)) if df else 0.0) * _ask_syn_weight(t, q)
     anchors = _ask_anchors(terms, dfs, n_all)
     scored = []
+    long_term = any(len(t) >= _ASK_LOOSE_MIN for t in terms)
     for title, no, at, text in chunks:
         head = title + " " + at
+        lt = _ask_loose(text) if long_term else ""
         sc, hit = 0.0, 0
         for t in terms:
             w = idf.get(t, 0.0)
             if not w:
                 continue
-            got = (3 if t in head else 0) + min(text.count(t), 4)
+            got = (3 if _ask_count(t, head) else 0) + min(_ask_count(t, text, lt), 4)
             if got:
                 sc += w * got
                 hit += 1
@@ -6739,7 +6783,7 @@ def _ask_related(q: str, n: int = 8) -> list:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
             sc *= _ask_subgroup(title, q)
             sc *= _ask_days_boost(q, at, text) * _ask_title_fit(q, at, text, title)
-            if anchors and not any(a in text or a in head for a in anchors):
+            if anchors and not any(_ask_count(a, text, lt) or _ask_count(a, head) for a in anchors):
                 sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))
     scored.sort(key=lambda x: -x[0])
