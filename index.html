@@ -6589,7 +6589,7 @@ function _apxHead(line, withSkip){
   const skip=/(아래와\s*같이|다음과\s*같이|[와과]\s*같이\s*(?:하고|하며|한다)|를\s*신설|일부를|별표\s*생략|<\s*생\s*략|하단의|중\s*「|\s를\s*‘|[”"’]\s*(?:으로|로)\s*한다)/.test(t.slice(0,200))
      || /^[<＜(（]?\s*(?:별\s*[표지]\s*)?생\s*략\s*[>＞)）]?$/.test(rest);   // 부칙 개정문·'[별지1] 생 략'
   if(skip && !withSkip) return null;
-  const dm=/(?:^|[\s〕\]>＞<＜(（,])삭\s*제\s*(?:$|[>＞)）]|[<＜(（]?\s*\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2})/.exec(rest.slice(0,90));
+  const dm=/(?:^|[\s〕\]>＞<＜(（,.\d])삭\s*제\s*(?:$|[>＞)）]|[<＜(（]?\s*(?:\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2}|[’‘'`´′]?\s*\d{2}\s*\.\s*\d{1,2}))/.exec(rest.slice(0,90));
   return {kind, no, rest, basis:basis?basis[1].replace(/\s+/g,' ').trim():'', deleted:!!dm && rest.length<100, skip};
 }
 function _apxStart(text){
@@ -6659,12 +6659,23 @@ function _apxName(h, lines, artTitle){
   const D='\\d{4}\\s*[.\\-]\\s*\\d{1,2}\\s*[.\\-]\\s*\\d{1,2}\\s*\\.?';
   const REV=/[<＜]\s*(?:개정|신설|전부개정|일부개정|삭제)[^>＞]*(?:[>＞]|$)/g;
   const BASIS=/[〈<(（＜]\s*((?:[^〉>)）＞〔\[]|〔[^〕]*〕|\[[^\]]*\]){1,60}?관련)\s*(?:[,，][^〉>)）＞]{0,60})?[〉>)）＞]/g;
+  // 날짜와 개정 말만 든 괄호('(19.10.11.개정)'·'(신설 ‘23.6.30.)'), 이름이 아닌 줄(옮긴 내력·비고·표 머리 칸) — 서버 _REV_PAREN·_NOT_TITLE 과 같다
+  const RV='[\\d\\s.,，․·\\-’‘\'`´′]|전부|전문|일부|제정|개정|신설|삭제|시행';
+  const RVP=new RegExp('[(（<＜](?=[^)）>＞]*\\d)(?:'+RV+')+[)）>＞]','g'), RVO=new RegExp('[(（<＜](?:'+RV+')*$'), RVC=new RegExp('^(?:'+RV+')+([)）>＞])?');
+  const NOT=/^(?:[\[〔(<]?\s*(?:종전\s*)?별\s*[표지].{0,40}이\s*동|[^\s:：]{0,8}\s*번\s*호\s*[:：]|[※*□■○◎●▣◦☞]|구\s*분(?:\s|$)|(?:연|순|일련)\s*번(?:\s|$|호)|접\s*수\s*(?:번\s*호|일\s*자|연\s*월\s*일|일(?:\s|$)|$)|관리\s*번호|직\s*급\s*(?:직\s*위|$)|(?:수\s*신|발\s*신|성\s*명|소\s*속|부\s*서\s*명|사\s*업\s*명|담\s*당\s*자?|년\s*월\s*일|일\s*자|신\s*고\s*자|인\s*도\s*자|처\s*리\s*기\s*간|제\s*호)$)/;
+  const GEN=/^(구분|항목|내용|번호|순번|연번|비고|종류|분류|대상|생략|단위)$/;
   const sp=x=>String(x||'').replace(/\s+/g,' ').trim();
+  const sq=c=>{ const tk=c.split(' ');   // '표 준 계 약 서' → '표준계약서'(글자마다 띄운 제목)
+    return (tk.length>=3 && tk.filter(x=>x.length===1).length>=tk.length*0.6) ? c.replace(/([가-힣]) (?=[가-힣])/g,'$1') : c; };
   let rest=String(h.rest||'');
+  if(RVO.test(rest)){   // 여러 줄로 이어진 개정 표기(PDF 공시본)는 닫힐 때까지 머리에 붙인다
+    const L=lines.map(x=>String(x).trim()); let add='';
+    for(let i=0,n=0;i<L.length&&n<8;i++){ if(!L[i]) continue; n++; const m=RVC.exec(L[i]); if(!m || !(m[1]||m[0].length===L[i].length)) break;
+      add+=' '+m[0]; if(m[1]){ rest+=add; lines=[L[i].slice(m[0].length), ...L.slice(i+1)]; break; } } }
   const hadBasis=BASIS.test(rest); BASIS.lastIndex=0;
   rest=rest.replace(BASIS,' ');
   if(!hadBasis) rest=rest.replace(/^\s*(제\s*\d+\s*조[^<＜〈()（）\[\]]{0,50}?관련)/,' ');
-  rest=rest.replace(/^\s*[\]〕】］)）>＞❳]/,'').replace(REV,' ').replace(new RegExp('(?:전부개정|일부개정|개정|신설|삭제)\\s*(?:'+D+'\\s*,?\\s*)+','g'),' ')
+  rest=rest.replace(/^\s*[\]〕】］)）>＞❳]/,'').replace(REV,' ').replace(RVP,' ').replace(new RegExp('(?:전부개정|일부개정|개정|신설|삭제)\\s*(?:'+D+'\\s*,?\\s*)+','g'),' ')
     .replace(new RegExp('(^|\\s)삭\\s*제\\s*(?:[<＜(（]\\s*'+D+'\\s*[>＞)）])?','g'),'$1 ');
   rest=sp(rest.replace(/^[\s,]+|[\s,]+$/g,''));
   // 다음 줄들(앞 6줄). 표 줄('a | b')은 칸마다 — 칸이 셋 이상인 표 줄('일련번호 | | 감사자 | …')은 적는 칸 머리라 글 줄 뒤로
@@ -6673,16 +6684,23 @@ function _apxName(h, lines, artTitle){
   const ls=h.deleted ? [] : lines.map(x=>String(x).trim()).filter(Boolean).slice(0,6);
   const nx=[...ls.flatMap(x=>!x.includes('|') ? [x] : (cellsOf(x).length<=2 ? cellsOf(x) : [])), ...ls.filter(x=>x.includes('|') && cellsOf(x).length>2).flatMap(cellsOf)];
   let nm='';
-  for(const cand of [rest, ...nx]){
-    const c=sp(String(cand).replace(REV,' '));
-    if((c.match(/[가-힣]/g)||[]).length>=2 && c.length<=60 && !c.slice(-4).includes('관련') && !/^[<＜(\d\[]/.test(c) && !/[:：]\s*$/.test(c)
+  if(!h.deleted && (rest.match(/[가-힣]/g)||[]).length<2){   // 머리에 이름이 없으면 바로 아랫줄 — '경력인정기준표(제15조제1항 관련)', 또는 이름 / '(제16조제1항관련)'
+    const pl=ls.filter(x=>!x.includes('|')).slice(0,4);
+    for(let i=0;i<pl.length;i++){ const m=new RegExp(BASIS.source).exec(pl[i]); if(!m || !/^[〈<(（＜]\s*제\s*\d+\s*조/.test(m[0])) continue;
+      const t=sp((m.index?pl[i].slice(0,m.index):(i?pl[i-1]:'')).replace(REV,' ').replace(RVP,' '));
+      if((t.match(/[가-힣]/g)||[]).length>=2 && t.length<=60 && !NOT.test(t)) nm=sq(t);
+      break; } }
+  for(const cand of nm?[]:[rest, ...nx]){
+    let c=sp(String(cand).replace(/\s*[(（]\s*[)）]$/,'').replace(REV,' ').replace(RVP,' ')).replace(/^[:：.·\s]+/,'');
+    if(/[\]〕]$/.test(c) && !/[\[〔(（]/.test(c)) c=c.slice(0,-1).trim();
+    if(h.kind==='별표' && GEN.test(c.replace(/\s+/g,''))) break;
+    if((c.match(/[가-힣]/g)||[]).length>=2 && c.length<=60 && !c.slice(-4).includes('관련') && !/^[<＜(\d\[]/.test(c) && !NOT.test(c) && !/[:：]\s*$/.test(c)
        && !/^({{ORG_NAME}}|{{ORG_SHORT}})(장)?(귀하)?$/.test(c.replace(/\s+/g,''))){
-      const tk=c.split(' ');   // '표 준 계 약 서' → '표준계약서'(글자마다 띄운 제목)
-      nm=(tk.length>=3 && tk.filter(x=>x.length===1).length>=tk.length*0.6) ? c.replace(/([가-힣]) (?=[가-힣])/g,'$1') : c;
+      nm=sq(c);
       break;
     }
   }
-  const generic=/^(구분|항목|내용|번호|순번|연번|비고|종류|분류|대상|생략|단위)$/.test(nm.replace(/\s+/g,''));
+  const generic=GEN.test(nm.replace(/\s+/g,''));
   if(h.kind==='별표' && !h.deleted && (generic || !nm)){
     const am=/제\s*(\d+)\s*조(?:\s*의\s*(\d+))?/.exec(h.basis||'');
     const at=am && artTitle ? artTitle(am[1]+(am[2]?'의'+am[2]:'')) : '';
@@ -8588,6 +8606,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223c', d:'2026-12-23', t:'별표·서식 이름을 더 정확히 읽습니다. 이름이 머리 아랫줄에 있거나 개정 날짜가 여러 줄인 공시본도 ‘구분’·‘접수번호’ 대신 제 이름으로 찾고 열 수 있습니다'},
   {id:'u20261223b', d:'2026-12-23', t:'‘보수 지급일’·‘재택근무’처럼 조 제목과 맞는 말로 찾으면 그 조문이 먼저 나옵니다. 에이전트는 ‘제3호 나목 삭제’, ‘30억원을 50억원으로’도 바로 개정안으로 만듭니다'},
   {id:'u20261223a', d:'2026-12-23', t:'PDF로 공시된 내규를 더 정확히 읽습니다. 목차만 보이던 규정의 본문이 조문별로 나오고, 쪽 꼬리말·연혁표가 문장 가운데 끼어들거나 호·목이 한 줄에 붙던 것을 바로잡았습니다. 조문 점검의 잘못된 경고도 줄었습니다'},
   {id:'u20261222e', d:'2026-12-22', t:'질문에 맞는 조문이 더 정확히 먼저 나옵니다. ‘연차 며칠’은 휴가 일수 조문부터, 규정 이름으로 찾으면 제1조부터 보입니다. 없는 규정을 물으면 같은 일을 정한 조문을 알려 줍니다. 에이전트에 ‘인사규정 점검해줘’라고 하면 조문 점검을 바로 합니다'},
