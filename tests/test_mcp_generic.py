@@ -148,3 +148,13 @@ def test_amend_changes_follow_article_order(core):
     assert t.index("제2조제1항") < t.index("제3조의2를") < t.index("제4조를 삭제")
     heads = [row["amended"].split("(")[0].split(" ")[0] for row in r["comparison_table"]]
     assert heads == ["제2조", "제3조의2", "제4조"], heads
+
+
+@needs_engine
+def test_repeal(core, tmp_path):
+    r = core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG, repeal=True, reason="여비규정으로 통합하려는 것임.",
+                                output_dir=str(tmp_path), format="docx")
+    assert not r.get("error"), r
+    assert r["amendment_text"].startswith("출장규정 폐지(안)") and "출장규정을 폐지한다." in r["amendment_text"]
+    assert r["repeal"] and r["comparison_table"][0]["amended"] == "<폐 지>" and r["saved"]["file"]
+    assert core.t_amend_regulation(regulation="출장규정", source_text=TXT, org=ORG).get("error")

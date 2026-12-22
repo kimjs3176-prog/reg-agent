@@ -1128,7 +1128,8 @@ def _bat(word: str) -> int:
 def _josa(word: str, pair=("은", "는")) -> str:
     if not (word or "").strip():
         return pair[0]
-    return pair[0] if _bat(word) else pair[1]
+    b = _bat(word)
+    return pair[0] if b and not (b == 2 and pair[0] == "으로") else pair[1]      # ㄹ 받침 뒤는 ‘로’
 
 
 def _kind_of(title: str) -> str:
@@ -5621,6 +5622,29 @@ def _check_target(t: str):
     return hit or next((r for r in (_named_match(n, regs) for n in _named_regs(t)) if r), None)
 
 
+def _repeal_req(t: str) -> bool:
+    """“여비규정 폐지해줘” — 등록된 내규 이름을 대고 그 내규를 없애라는 요청인지(“여비규정 제5조 폐지”·“임금피크제 폐지”는 아니다)."""
+    m = re.match(r"\s*[「“\"']?(.{2,60}?)[」”\"']?\s*(?:전부|전체|자체)?\s*(?:을|를)?\s*폐지(?:안|하|해|할|시|$|\s|[.!])", t)
+    if not m or re.search(r"제\s*\d+\s*(?:조|장|항)|별표|별지|서식|조항", t):
+        return False
+    k = _nk(re.sub(r"(?:을|를)$", "", m.group(1).strip()))
+    return bool(k) and any(_nk(r["title"]) == k for r in all_regs())
+
+
+def _new_reg_req(t: str) -> bool:
+    """“드론 안전관리 규정 신설해줘” — 이름을 대고 신설·도입·마련하라는 요청이 새 내규를 뜻하는지.
+    ‘휴가 규정 신설’처럼 기존 내규가 다루는 말이면 조항을 넣으라는 뜻일 때가 많아 개정으로 둔다."""
+    m = re.search(r"(?:^|[\s,.])([가-힣A-Za-z0-9·\s]{2,30}?)\s*(규정|규칙|지침|요령|세칙|가이드라인|매뉴얼)\s*(?:을|를)?\s*(?:신설|도입|마련)", t)
+    if not m or re.search(r"(?:에|에서|제\s*\d+\s*조\S*)\s", m.group(1) + " "):
+        return False
+    words = [w for w in (_nk(x) for x in m.group(1).split()) if len(w) >= 2 and w not in ("새로", "신규", "관련", "운영", "관리")]
+    regs = all_regs()
+    if not words or any(all(w in _nk(r["title"]) for w in words) for r in regs):
+        return False
+    known = lambda w: any(w in _nk(a["title"] + a["body"]) for r in regs for a in r["articles"])
+    return m.group(2) != "규정" or not all(known(w) for w in words)
+
+
 def heuristic_plan(req: str) -> dict:
     t = (req or "").strip()[:2000]                      # 한 문장 지시 — 긴 글을 넣어 정규식이 오래 돌지 않게
     plan = {"mode": "amend", "intent": t, "reasoning": []}
@@ -5633,6 +5657,10 @@ def heuristic_plan(req: str) -> dict:
     if not impact and ((_ASK_RE.search(t) and not _EDIT_RE.search(t) and not _FROM_TO.search(t)) or _ASK_FIRST.search(t)) and not _COMPARE_RE.search(t):
         plan.update(mode="advise", question=t)
         plan["reasoning"].append("내규 해석·적용을 묻는 질의로 판단 — 근거 조문을 찾아 회신")
+        return plan
+    if _repeal_req(t):
+        plan["repeal"] = True
+        plan["reasoning"].append(f"{ORG['reg_word']} 전체를 폐지하는 요청으로 판단 — 조문을 고치지 않고 폐지안을 만듭니다")
         return plan
     if (_COMPARE_RE.search(t) and not _ENACT_RE.search(t) and not re.search(r"(개정|고쳐|고치|바꿔|바꾸|정비|수정|신설|삭제|반영)", t)
             and not re.search(r"제\s*\d+\s*조", t)):
@@ -5713,18 +5741,18 @@ def heuristic_plan(req: str) -> dict:
                     arts=[law_art_no] if (law_art and lm == law_art and law_art_no) else [re.sub(r"\s+", "", x) for x in re.findall(_REQ_ART, t)])
         plan["reasoning"].append(f"상위 법령 「{plan['law']}」 개정에 따른 영향 분석으로 판단")
         return plan
-    if _ENACT_RE.search(t) and not re.search(r"개정", t):
+    if (_ENACT_RE.search(t) or _new_reg_req(t)) and not re.search(r"개정", t):
         # “업무용 드론을 안전하게 운영하기 위해 드론 운영지침을 새로 만들어줘” — 목적 구절은 떼어 목적으로, 내규명은 나머지에서
         why, t_name = "", t
         pm = re.match(r"\s*(.{4,80}?)\s*(?:을|를)?\s*위(?:해서|해|하여|한)\s+(.+)$", t) or re.match(r"\s*(.{4,80}?)\s*(?:하려고|하고자)\s+(.+)$", t)
-        if pm:
+        if pm and not re.search(r"(?:제정|신설|마련|도입)$", pm.group(1)):      # “규정을 제정하려고 해”의 앞말은 목적이 아니라 내규명이다
             why, t_name = pm.group(1).strip(), pm.group(2)
-        tm = re.search(r"([가-힣A-Za-z0-9·\s]{2,30}?(?:규정|규칙|지침|요령|기준|세칙))", t_name)
+        tm = re.search(r"([가-힣A-Za-z0-9·\s]{2,30}?(?:규정|규칙|지침|요령|기준|세칙|가이드라인|매뉴얼))", t_name)
         title = re.sub(r"^(새로운?|신규|새)\s*", "", tm.group(1).strip()) if tm else ""
         if not title:                                  # “드론 관련 내규를 새로 만들어줘” → “드론 운영지침”
             kw = compare_keyword(t)
             title = f"{kw} 운영지침" if kw else ""
-        core = re.sub(r"\s*(시행세칙|운영지침|운영규정|운영규칙|관리규정|관리규칙|관리지침|규정|규칙|세칙|지침|요령|기준)$", "", title).strip()
+        core = re.sub(r"\s*(시행세칙|운영지침|운영규정|운영규칙|관리규정|관리규칙|관리지침|규정|규칙|세칙|지침|요령|기준|가이드라인|매뉴얼)$", "", title).strip()
         purpose = _noun_purpose(why) if why else ""                         # “업무용 드론을 안전하게 운영하기” → “업무용 드론의 안전한 운영”
         plan.update(mode="enact", title=title, purpose=purpose or (f"{core}에 관한 사항" if core else ""), contents="")
         if why:
@@ -5808,6 +5836,9 @@ def _resolve_targets(plan: dict, req: str):
     if not reg:
         return
     plan["reg"] = {"slug": reg["slug"], "title": reg["title"], "category": reg["category"]}
+    if plan.get("repeal"):
+        plan["articles"] = []
+        return
     nos = [re.sub(r"\s+", "", x).replace("제", "").replace("조", "") for x in re.findall(_REQ_ART, req)]
     if nos and plan.get("reg_missing"):             # 없는 내규의 조 번호를 다른 내규에 갖다 대지 않는다(여비규정 제9조 → 예산지침 제9조(예산의 이월))
         plan["reasoning"].append(f"요청한 {', '.join(art_label(n) for n in nos)}는 「{plan['reg_missing']}」의 조 번호라 쓰지 않고 내용이 맞는 조문을 찾았습니다(확인 필요)")
@@ -5844,7 +5875,7 @@ def ra_plan():
     plan = heuristic_plan(req)
     provider, key, model = _ai_conf(b)
     plan["ai"] = False
-    if plan["mode"] != "check" and _ai_on(provider, key):   # 점검은 규칙으로 하므로 AI 계획이 필요 없다
+    if plan["mode"] != "check" and not plan.get("repeal") and _ai_on(provider, key):   # 점검은 규칙으로 하므로 AI 계획이 필요 없다
         gated = _server_ai_gate(b, provider, key)      # 서버 키 AI 호출이면 분당 상한 — 넘으면 429
         if gated is not None:
             return gated

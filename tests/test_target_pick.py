@@ -53,3 +53,27 @@ def test_missing_reg_number_is_not_borrowed():
 
 def test_only_generic_words_match_nothing():
     assert not R.similar_search("콘도 이용 일수", target=True)["regs"]
+
+
+def test_new_regulation_requests(monkeypatch):
+    regs = [{"slug": t, "title": t, "category": "규정", "articles": [{"no": "1", "title": n, "body": b}]} for t, n, b in (
+        ("복무규정", "휴가", "연차휴가와 육아휴직 급여, 안전관리를 정한다."), ("직장 내 괴롭힘 예방지침", "목적", "괴롭힘을 막는다."))]
+    monkeypatch.setattr(R, "all_regs", lambda: regs)
+    P = R.heuristic_plan
+    for q, title in (("드론 안전관리 규정 신설해줘", "드론 안전관리 규정"), ("데이터 거버넌스 지침을 마련해줘", "데이터 거버넌스 지침"),
+                     ("AI 활용 가이드라인 제정", "AI 활용 가이드라인"), ("제안제도 운영규정을 제정하려고 해", "제안제도 운영규정")):
+        p = P(q)
+        assert (p["mode"], p.get("title")) == ("enact", title), (q, p)
+    for q in ("휴가 규정 신설해줘", "육아휴직 급여 규정 신설해줘", "직장 내 괴롭힘 예방 지침 신설해줘", "복무규정에 안식월 규정을 신설해줘"):
+        assert P(q)["mode"] == "amend", q
+    assert R._josa("60일", ("으로", "로")) == "로" and R._josa("본부장", ("으로", "로")) == "으로"
+
+
+def test_repeal_requests(monkeypatch):
+    regs = [{"slug": t, "title": t, "category": "규정", "articles": [{"no": "5", "title": "일비", "body": "일비를 준다.", "deleted": False}]}
+            for t in ("여비규정(4200)", "임금피크제 운영지침")]
+    monkeypatch.setattr(R, "all_regs", lambda: regs)
+    for q in ("여비규정 폐지", "여비규정을 폐지해줘", "「여비규정」 전체를 폐지하고 인사규정으로 통합", "임금피크제 운영지침 폐지안 만들어줘"):
+        assert R.heuristic_plan(q).get("repeal"), q
+    for q in ("여비규정 제5조 폐지", "임금피크제 폐지해줘", "여비규정 별표 1 폐지", "없는규정 폐지"):
+        assert not R.heuristic_plan(q).get("repeal"), q

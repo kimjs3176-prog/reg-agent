@@ -810,7 +810,7 @@ def _secret():
 # 엔진에 넘기는 입력: 작업별로 허용한 키만, 글 길이 상한을 둔다. 엔진(JS 정규식)은 서버에서 돌고 QuickJS 는 정규식 계산을 중간에 끊지 못하므로
 # 입력 크기로 계산량을 묶는다(내려받기 링크도 같은 정리를 거친다).
 _KEYS = {"agent": ("request",), "amend": ("slug", "changes", "appendix_changes", "addenda", "reason", "effective", "references",
-                                          "source_text", "title", "alio_id", "org"),
+                                          "source_text", "title", "alio_id", "org", "repeal"),
          "enact": ("title", "text", "purpose", "addenda", "effective", "references", "org")}
 _CAP = {"request": 500, "slug": 200, "title": 120, "text": 30000, "purpose": 3000, "reason": 3000, "addenda": 3000, "effective": 40,
         "source_text": 200000, "alio_id": 200}
@@ -914,6 +914,11 @@ def clean_input(op, inp):
     if op == "amend":
         out["changes"], warn = _norm_changes(inp.get("changes"))
         out["appendix_changes"] = _norm_appx(inp.get("appendix_changes"))
+        if inp.get("repeal") in (True, 1, "true", "True", "1", "예"):
+            out["repeal"] = True
+            if out["changes"] or out["appendix_changes"]:
+                warn.append("폐지(repeal)라 changes·appendix_changes 는 쓰지 않았습니다.")
+            out["changes"], out["appendix_changes"] = [], []
     if "references" in _KEYS[op]:
         refs = _refs_in(inp.get("references"))
         if refs:
@@ -1041,7 +1046,7 @@ def _with_docs(op, inp, out_dir, fmt, documents):
     """엔진 실행 + 문서: stdio 는 output_dir 에 파일로, http 는 내려받기 링크로."""
     fmt = _fmt(fmt)
     inp, warn = clean_input(op, inp)
-    if op == "amend" and not inp["changes"] and not inp["appendix_changes"]:
+    if op == "amend" and not inp["changes"] and not inp["appendix_changes"] and not inp.get("repeal"):
         return {"error": "changes 에 고칠 조문을 하나 이상 주세요(예: [{\"article\": \"제15조\", \"body\": \"…\"}]).", "warnings": warn}
     link_inp = {k: v for k, v in inp.items() if not (k == "source_text" and inp.get("alio_id"))}   # 알리오면 링크에는 id 만
     inp, err = resolve_source(op, inp)
@@ -1080,14 +1085,14 @@ def t_run_agent(request, output_dir="", format="hwpx", documents=True):
 
 
 def t_amend_regulation(regulation="", changes=None, appendix_changes=None, addenda="", reason="", effective="", references=None,
-                       source_text="", alio_id="", org=None, output_dir="", format="hwpx", documents=True, agency=""):
+                       source_text="", alio_id="", org=None, output_dir="", format="hwpx", documents=True, agency="", repeal=False):
     if str(agency or "").strip() and not str(source_text or "").strip() and not str(alio_id or "").strip():
         alio_id, oname, err = _agency_rule(agency, regulation)          # 다른 기관(알리오) 규정을 이름으로 → 그 공시본을 현행으로
         if err:
             return err
         org = _with_agency_org(org, oname)
     base = {"changes": changes, "appendix_changes": appendix_changes, "addenda": addenda, "reason": reason, "effective": effective,
-            "references": references, "org": org}
+            "references": references, "org": org, "repeal": repeal}
     if str(source_text or "").strip() or str(alio_id or "").strip():      # 범용: 다른 기관 규정(붙여 넣은 원문·알리오 공시본)
         inp = {**base, "source_text": source_text, "alio_id": alio_id, "title": regulation}
     else:
@@ -1159,7 +1164,7 @@ TOOLS = [
          "regulation": {"type": "string", "description": "내규명(예: 여비규정). 이 서버에 등록된 내규면 이름만, source_text·alio_id 를 줄 때는 그 규정의 이름"},
          "source_text": {"type": "string", "description": "범용: 등록되지 않은 규정(다른 기관 사규 등)의 현행 원문 전체(제1조(목적) … 형식). 주면 이 원문을 현행으로 개정한다"},
          "alio_id": {"type": "string", "description": "범용: 알리오에 공시된 공공기관 규정을 현행으로 개정(alio_search_regulations 결과의 id). 기관명은 알리오 기관명을 쓴다"},
-         "changes": {"type": "array", "description": "고칠 조문들", "items": {"type": "object", "properties": {
+         "changes": {"type": "array", "description": "고칠 조문들(repeal 이면 빈 배열)", "items": {"type": "object", "properties": {
              "article": {"type": "string", "description": "조 번호(예: 제15조, 15, 3의2)"},
              "type": {"type": "string", "enum": ["modify", "insert", "delete"], "description": "개정(기본)·신설·삭제"},
              "title": {"type": "string", "description": "조 제목(비우면 현행 제목)"},
@@ -1170,6 +1175,7 @@ TOOLS = [
          "addenda": {"type": "string", "description": "부칙 문장(선택, 비우면 “이 규정은 발령한 날부터 시행한다.”)"},
          "reason": {"type": "string", "description": "개정 이유(선택, 이유서·검토 보고서에 씀)"},
          "effective": {"type": "string", "description": "시행일(선택, 예: 2027. 1. 1.)"},
+         "repeal": {"type": "boolean", "description": "true 면 규정 전체를 폐지하는 안(폐지안·이유서·심의안건서)을 만들고, 이 규정을 인용하는 다른 내규를 알려 준다. changes 는 빈 배열로 준다. reason 에 폐지 이유를 적는다"},
          **_AGENCY, **_ORG, **_REFS, **_SAVE, **_LINK}, "required": ["changes"]}),
     ("enact_regulation", "제정안 → 점검·사전검토·문서", t_enact_regulation,
      "새 내규안(AI 가 다른 기관 사례 등을 참고해 쓴 조문 전체)을 받아 조문 점검(인용 오류·항 번호·표기), 심의 사전검토(기관 심의기준), 제정 문서 세트(검토 보고서·내규안·제정 이유서·사전예고문 등, 기관 서식)를 만들어 결과 download 의 한글(hwpx) 링크로 준다. "
