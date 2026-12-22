@@ -2848,7 +2848,8 @@ body.dark .mode-switch{background:rgba(255,255,255,.07);}
 .policy-only #msAgent{display:none;}
 
 /* ── 무대: 히어로 → 검색 ── */
-:root body .main{max-width:var(--stage-max);padding:0 32px 96px;}
+:root body .main{max-width:var(--stage-max);padding:0 32px 96px;min-height:calc(100svh - var(--nav-h));}   /* 꼬리말은 늘 첫 화면 아래 — 결과가 들어올 때 튀지 않게 */
+body.boot-hide .main,body.boot .site-foot{visibility:hidden;}
 .main-content{transition:opacity .18s ease,transform .18s ease,filter .18s ease;}
 .main-content.stage-out{opacity:0;transform:translateY(6px);filter:blur(2px);}
 .main-content.stage-in{animation:stageIn .42s var(--ease-soft) both;}
@@ -2989,6 +2990,7 @@ body.dark .agent-shell,body.dark .ra-portal{
   .gnav-bl{display:none;}
   .mode-switch{position:relative;left:auto;top:auto;transform:none;order:3;flex-basis:100%;}
   .ms-tab{flex:1;padding:0 8px;font-size:14px;}
+  body.boot .gnav-util{min-width:226px;}   /* 단추 그림이 들어오기 전에도 같은 줄 배치 */
   :root body .gnav-pop{position:fixed;left:12px;right:12px;top:58px;width:auto;}
 }
 @media (min-width:641px) and (max-width:960px){ :root body .gnav-pop{left:auto;right:12px;width:340px;} }   /* 태블릿: 화면 가득 늘이지 않고 오른쪽에 */
@@ -3312,7 +3314,15 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
 }
 </style>
 </head>
-<body>
+<body class="boot">
+<script>/* 첫 그림부터 그 화면의 폭·배치로 — 아래 큰 스크립트가 돌 때까지 기다리면 내용이 한 번 크게 밀린다. _appModeFromUrl 과 같은 규칙 */
+(function(){ try{ var p=_locPath(), s=new URLSearchParams(location.search), b=document.body, q=(s.get('q')||'').trim(), tool=s.get('tool'),
+  m=(/^\/agent\/?$/.test(p)||s.get('mode')==='agent')?(document.documentElement.classList.contains('policy-only')?'internal':'agent'):(/^\/law\/?$/.test(p)||s.get('mode')==='law')?'law':'internal';
+  b.dataset.app=m; if(m==='agent'||(tool&&m==='internal')) b.classList.add('mode-agent'); if(q&&m!=='agent') b.classList.add('is-searching');
+  if(m!=='internal'||q||tool) b.classList.add('boot-hide');                          // 글귀가 바뀌는 화면은 정해질 때까지 자리만 잡아 둔다
+  setTimeout(function(){ b.classList.remove('boot','boot-hide'); }, 4000);           // 스크립트가 멈춰도 내용은 보인다
+}catch(e){} })();</script>
+<noscript><style>.boot-hide .main{visibility:visible!important;}</style></noscript>
 <a class="skip-link" href="#q" onclick="event.preventDefault();const q=document.getElementById('q');if(q){q.focus();q.scrollIntoView({block:'center'});}">검색으로 건너뛰기</a>
 <!-- 자주 찾는 법령 편집 모달 -->
 <!-- 기관·법령 편집 모달 -->
@@ -7328,7 +7338,7 @@ function renderInternalResults(d, q){
   const totalArts = items.reduce((s,it)=>s+(it.matched_count||0),0);
   const nmNote = nm.length?`, 이름이 맞는 규정 ${nm.length}개`:'';
   if(d.article_ref) setStatus(`${d.article_ref.note?'※ '+escHtml(d.article_ref.note)+' · ':''}「${escHtml(d.article_ref.title)}」 제${escHtml(String(d.article_ref.no).replace('의','조의'))}${/의/.test(d.article_ref.no)?'':'조'} — 조문을 누르면 전문에서 바로 봅니다`);
-  else if(d.fallback==='terms') setStatus(`문장을 낱말로 나눠 찾았습니다: ${(d.terms||[]).map(t=>'<b>'+escHtml(t)+'</b>').join(' · ')} · 내규 ${items.length}개 규정`);
+  else if(d.fallback==='terms') setStatus(`${(d.absent||[]).length?`${d.absent.map(t=>'‘'+escHtml(t)+'’').join('·')} — 이 기관 내규에 없는 말이라 나머지 낱말로 찾았습니다`:'문장을 낱말로 나눠 찾았습니다'}: ${(d.terms||[]).map(t=>'<b>'+escHtml(t)+'</b>').join(' · ')} · 내규 ${items.length}개 규정`);
   else{
     const viaNote=(d.expanded||[]).length?`. 같은 뜻의 말 ${d.expanded.map(t=>'<b>'+escHtml(t)+'</b>').join(', ')}도 함께 찾았습니다`:'';
     setStatus(`“${escHtml(q)}” 검색 결과: 규정 ${items.length}개, 조문 ${totalArts}건${nmNote}${viaNote}`);
@@ -8626,6 +8636,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261223l', d:'2026-12-23', t:'일상말로 찾기가 넓어졌습니다 — 지체상금률·내부고발자·CCTV·신원조회·사원증·선급금·산재보상 등. 규정에 없는 낱말을 빼고 찾았으면 그 낱말을 알려 줍니다. 화면이 처음 열릴 때 내용이 밀리던 것도 줄였습니다'},
   {id:'u20261223k', d:'2026-12-23', t:'규정명에 번호를 붙이는 기관(예: “인사규정(3100)”)에서 본문의 「인사규정」 링크와 이름 검색이 그 내규를 바로 찾습니다. 알리오가 점검 중이어도 이미 불러온 기관은 이름으로 찾을 수 있습니다'},
   {id:'u20261223j', d:'2026-12-23', t:'에이전트가 “○○ 조항 신설”, “2027년 1월 1일부터 시행”, 여러 낱말을 한꺼번에 바꾸는 지시, “○○법이 개정되면 영향받는 내규”도 알아듣습니다'},
   {id:'u20261223i', d:'2026-12-23', t:'검색 결과의 조문을 키보드와 화면 낭독기로도 열 수 있습니다. 조문 안의 인용 링크도 따로 고를 수 있습니다'},
@@ -13717,6 +13728,7 @@ try{ const _tool=new URLSearchParams(location.search).get('tool'); if(_tool && _
 try{ if(!history.state) history.replaceState({q:new URLSearchParams(location.search).get('q')||'', mode:mode, app:_appMode, ws:0}, '', location.pathname+location.search); }catch(e){}
 _hydrateIcons(document.getElementById('gnav'));
 _hydrateIcons(document.getElementById('agentView'));
+document.body.classList.remove('boot','boot-hide');
 </script>
 <script>
 // ══ v6 · 첫 화면(안 A: 바로 할 일) · 검색 결과(안 B: 왼쪽 분류 메뉴 · 개정할 때만 여는 오른쪽 에이전트 패널) ══

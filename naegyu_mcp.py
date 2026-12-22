@@ -786,8 +786,7 @@ def register(app, A):
         # 가장 드문 낱말(핵심어)이 없는 조문은 낮춘다 — '재택근무 신청 방법'에 아무 '신청' 조문이 앞서지 않게
         anchors = A._ask_anchors(terms, {t: _DF["df"].get(t, 0) for t in terms}, max(1, len(A._ask_chunks()) + len(_annex_rows())))
         off = lambda *ts: 1.0 if not anchors or any(A._ask_count(a, t) for a in anchors for t in ts) else A._ASK_OFF_ANCHOR
-        gone = [w for w in A._int_terms(q) if re.fullmatch(r"[가-힣]{2,}", w) and w not in A._ASK_STOP and w not in A._ASK_FILLER
-                and A._ASK_VERB_TAIL.sub("", w) == w and not any(A._word_in_regs(v.lower()) for v in A._int_term_group(w))]
+        gone = A._absent_words(q)
         if gone and any(idf.values()):                # 없는 말을 빼고 찾았으면 밝힌다(다른 낱말의 결과를 그 말의 근거로 읽지 않게)
             _note(f"※ {', '.join(chr(39) + w + chr(39) for w in gone[:3])}{_josa(gone[:3][-1], '은', '는')} 이 기관 내규에 나오지 않는 말이라 나머지 낱말로 찾은 결과입니다.")
         out = []
