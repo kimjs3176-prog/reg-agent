@@ -367,6 +367,10 @@ def rule_files(rule: dict, deadline=None) -> list:
         return hit
     _, page = _request("GET", detail_url(rule), deadline=deadline)
     files = parse_rule_files(page)
+    if not files:                      # 점검·오류 안내 화면(HTTP 200)을 '첨부 없음'으로 굳히지 않는다 — 빈 목록은 기억하지도 않는다
+        if len(page) < 300 or re.search(r"시스템\s*점검|서비스\s*(?:점검|중단)|점검\s*중|일시적(?:인|으로)|잠시\s*후", page):
+            raise AlioError("SCHEMA", "알리오가 상세 페이지 대신 안내 화면을 돌려주었습니다. 잠시 후 다시 시도하세요.")
+        return files
     with _lock:
         _cache["files"][ck] = files
         if len(_cache["files"]) > 2000:
@@ -509,10 +513,17 @@ def pdf_reflow(text: str, mark: str = "") -> str:
                                        (i + 1 >= len(lines) or lines[i + 1] in ("-", "–", "—", ""))):
             continue
         keep.append(ln)
-    out = []
+    out, item = [], 0                                                # item: 지금 읽는 호 번호(“2. …”)
     for ln in keep:
-        if not out or not ln or not out[-1]:
+        n = re.match(r"^(\d{1,2})\.(?!\d)", ln)
+        # 바로 다음 호면(“…별표 1↵2. 보수규정”) 앞 줄 끝 숫자와 붙이지 않는다. 날짜 토막(“2017.↵7.↵1.”)은 앞이 호가 아니거나 뒤에 글이 없다
+        nxt = bool(n and item and int(n.group(1)) == item + 1 and re.match(r"^\d{1,2}\.\s*[가-힣「『(\[]", ln)
+                   and (not out or not re.search(r"\d\.$", out[-1][-40:]) or re.search(r"\d{4}\.\s*\d{1,2}\.\s*\d{1,2}\.$", out[-1][-40:])))
+        if _UNIT_START.match(ln) and not n:
+            item = item if re.match(r"^[가-하]\.|^※", ln) else 0
+        if not out or not ln or not out[-1] or nxt:
             out.append(ln)
+            item = int(n.group(1)) if n else item
             continue
         prev = out[-1]
         tail = prev[-40:]       # 끝을 보는 검사는 꼬리만(긴 줄에서 제곱으로 느려지지 않게)
@@ -526,6 +537,7 @@ def pdf_reflow(text: str, mark: str = "") -> str:
             out[-1] = prev + " " + ln
         else:
             out.append(ln)
+            item = int(n.group(1)) if n else item
     # 조 제목이 여러 줄로 갈린 것(“제9조(일비,↵식비,↵숙박비의지급)”) — 괄호가 닫힐 때까지(최대 4줄) 잇는다
     merged, i = [], 0
     while i < len(out):

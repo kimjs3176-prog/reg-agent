@@ -423,6 +423,8 @@ def register(app, A):
         s = unicodedata.normalize("NFKC", s)[:200]
         # “제2장 제5조”의 2를 조 번호로 읽지 않게 ‘N조’ 꼴을 먼저 찾고, 없으면 첫 숫자
         m = re.search(r"(\d+)\s*조\s*(?:(?:의|[-‐‑‒–—―])\s*(\d+))?", s) or re.search(r"(\d+)\s*조?\s*(?:(?:의|[-‐‑‒–—―])\s*(\d+))?", s)
+        if m and re.match(r"\s*(?:항|호|목|장|절|관|편)", s[m.end():]):       # '제2항'·'제2장'만 온 것은 조 번호가 아니다
+            return ""
         if not m or len(m.group(1)) > 4 or len(m.group(2) or "") > 3:    # 조 번호는 네 자리 안 — 터무니없는 수는 번호로 보지 않는다
             return ""
         return m.group(1) + (f"의{m.group(2)}" if m.group(2) else "")
@@ -483,6 +485,8 @@ def register(app, A):
         reg = _reg(regulation)
         if re.search(r"부\s*칙", str(article or "")):   # '부칙 제1조'를 본칙 제1조(목적)로 바꿔 주지 않는다
             raise ToolError(_addenda_note(reg))
+        if re.match(r"\s*[\[［〔【<＜(（「]?\s*(?:별\s*[표지]|서\s*식)", str(article or "")):   # '별표 2'를 제2조로 읽지 않는다
+            raise ToolError("별표·별지는 조문이 아닙니다. 별표는 get_annex, 별지 서식은 get_form 으로 읽으세요.")
         no = _norm_art(article)
         if not no:
             raise ToolError("조문 번호를 입력하세요(예: 5, 제5조, 제16조의2).")
