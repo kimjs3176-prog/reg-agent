@@ -575,10 +575,12 @@ def prev_versions(oid: str, m: dict, deadline: float) -> list:
     if ck not in _prev_files_cache:
         A = _alio()
         files = A.rule_files(_alio_rule(oid, m), deadline)
-        _prev_files_cache[ck] = _prev_list(A, files, A.pick_latest(files))
-        if len(_prev_files_cache) > 2000:
+        v = _prev_list(A, files, A.pick_latest(files))
+        if len(_prev_files_cache) >= 2000:
             _prev_files_cache.clear()
-    return _prev_files_cache[ck]
+        _prev_files_cache[ck] = v
+        return v
+    return _prev_files_cache.get(ck) or []
 
 
 def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
@@ -2189,7 +2191,7 @@ def register(app, N) -> None:
 
     @app.route("/api/org/prepare", methods=["POST"])
     def org_prepare():
-        b = request.get_json(silent=True) if request.is_json else None
+        b = N._json_body() if request.is_json else None
         oid = valid_id((b or {}).get("org") if isinstance(b, dict) else "") or selected()
         if not oid:
             return jsonify({"success": False, "error": "기관 코드가 필요합니다."}), 400
@@ -2321,7 +2323,7 @@ def register(app, N) -> None:
             items = body.get("items") if isinstance(body, dict) else None
             if not isinstance(items, list):
                 raise ValueError
-        except (ValueError, OSError, EOFError):
+        except (ValueError, OSError, EOFError, RecursionError):
             return jsonify({"success": False, "error": "묶음을 읽지 못했습니다."}), 400
         try:
             return jsonify({"success": True, **seed(N, oid, items)})
@@ -2337,6 +2339,8 @@ def register(app, N) -> None:
         oid = valid_id(oid)
         if "%" in subpath:                               # Vercel 은 한글 경로를 %EC%97… 그대로 넘긴다(운영: 원문 링크가 모두 '없는 파일입니다')
             subpath = urllib.parse.unquote(subpath)
+        if "\0" in subpath:
+            return Response("없는 파일입니다.", status=404, mimetype="text/plain; charset=utf-8")
         root = os.path.realpath(os.path.join(org_dir(oid), "regulations")) if oid else ""
         p = os.path.realpath(os.path.join(root, subpath)) if root else ""
         if not root or not p.startswith(root + os.sep):

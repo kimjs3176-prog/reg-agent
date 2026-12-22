@@ -156,8 +156,33 @@ def _too_many():
 
 def _json_body():
     """JSON 객체 본문만 받는다. 배열·숫자·문자열·깨진 JSON 이면 None(호출부에서 400)."""
-    d = request.get_json(silent=True)
+    try:
+        d = request.get_json(silent=True)
+    except RecursionError:                            # 지나치게 깊은 중첩(silent 가 막지 못한다)
+        return None
     return d if isinstance(d, dict) else None
+
+
+def _cur_org_name() -> str:
+    """지금 요청이 보는 기관 이름 — 기관 선택 모드면 고른 기관, 아니면 저장소 기관."""
+    try:
+        import naegyu_orgs as _o
+        oid = _o.selected()
+        return (_o._org_name(oid) if oid else "") or ORG["name"]
+    except Exception:
+        return ORG["name"]
+
+
+def _law_versions(laws, name: str) -> tuple:
+    """검색 결과에서 같은 이름의 판들을 시행 순서로 → (판 목록, 현행 판의 위치). 공포만 되고 아직 시행 전인 판은 현행 뒤에 온다."""
+    same = [l for l in laws if (l.get("법령명한글") or "") == name]
+    dig = lambda l, k: re.sub(r"\D", "", str(l.get(k) or ""))[:8]
+    same.sort(key=lambda l: (dig(l, "시행일자") or dig(l, "공포일자"), dig(l, "공포일자")))
+    today = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime("%Y%m%d")      # 한국 날짜
+    cur = next((i for i in range(len(same) - 1, -1, -1) if str(same[i].get("현행연혁코드") or "").strip() == "현행"), None)
+    if cur is None:
+        cur = next((i for i in range(len(same) - 1, -1, -1) if dig(same[i], "시행일자") <= today), len(same) - 1)
+    return same, cur
 
 
 def _bad_body():
@@ -2423,7 +2448,7 @@ def get_law_amendments():
                 "method": "tag",
                 "amended_articles": [
                     {
-                        "조문번호": a["조문번호"],
+                        **_art_ids(a),
                         "조문제목": a["조문제목"],
                         "amended_date": re.sub(r"(\d{4})(\d{2})(\d{2})", r"\1.\2.\3",
                                                re.sub(r"\D", "", a["amended_date"])),
@@ -2440,14 +2465,12 @@ def get_law_amendments():
         hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
         if isinstance(hist_laws, dict): hist_laws = [hist_laws]
 
-        # 현재 법령과 이름이 같은 것만 필터 → 공포일자 기준 정렬
-        same_laws = [l for l in hist_laws
-                     if (l.get("법령명한글") or "") == (law_name_real or law_name)]
-        same_laws.sort(key=lambda x: x.get("공포일자", ""), reverse=True)
+        # 현재 법령과 이름이 같은 것만 → 현행 바로 앞 판(시행예정 판을 현행으로, 현행을 이전 판으로 보지 않게)
+        same_laws, cur_i = _law_versions(hist_laws, law_name_real or law_name)
 
         prev_root = None
-        if len(same_laws) >= 2:
-            prev_law = same_laws[1]
+        if cur_i >= 1:
+            prev_law = same_laws[cur_i - 1]
             prev_no  = prev_law.get("법령일련번호", "")
             if prev_no:
                 for param in ("MST",):                # 법령일련번호는 MST 다 — ID 에 넣으면 다른 법령이 올 수 있다
@@ -2461,30 +2484,31 @@ def get_law_amendments():
         changed = []
         if prev_root is not None:
             _, _, prev_articles = _parse_articles(prev_root)
-            # 조문번호 기준으로 dict 구성
-            prev_map = {a["조문번호"]: a for a in prev_articles if a.get("type") == "article"}
-            curr_map = {a["조문번호"]: a for a in articles       if a.get("type") == "article"}
+            # 조문번호 + 가지번호 기준(제16조와 제16조의2 는 다른 조문)
+            key = lambda a: (a["조문번호"], a.get("조문가지번호") or "")
+            prev_map = {key(a): a for a in prev_articles if a.get("type") == "article"}
+            curr_map = {key(a): a for a in articles       if a.get("type") == "article"}
 
             for no, curr in curr_map.items():
                 prev = prev_map.get(no)
                 if prev is None:
                     # 신설 조문
                     changed.append({
-                        "조문번호": no, "조문제목": curr["조문제목"],
+                        **_art_ids(curr), "조문제목": curr["조문제목"],
                         "amended_date": law_date_fmt, "amend_type": "신설",
                         "조문내용": curr["조문내용"][:200] + ("..." if len(curr["조문내용"]) > 200 else ""),
                     })
                 elif prev["조문내용"].strip() != curr["조문내용"].strip():
                     # 내용 변경
                     changed.append({
-                        "조문번호": no, "조문제목": curr["조문제목"],
+                        **_art_ids(curr), "조문제목": curr["조문제목"],
                         "amended_date": law_date_fmt, "amend_type": "개정",
                         "조문내용": curr["조문내용"][:200] + ("..." if len(curr["조문내용"]) > 200 else ""),
                     })
             for no, prev in prev_map.items():
                 if no not in curr_map:
                     changed.append({
-                        "조문번호": no, "조문제목": prev["조문제목"],
+                        **_art_ids(prev), "조문제목": prev["조문제목"],
                         "amended_date": law_date_fmt, "amend_type": "삭제",
                         "조문내용": "(삭제된 조문)",
                     })
@@ -2547,11 +2571,10 @@ def get_prev_article():
         hist_data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
         hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
         if isinstance(hist_laws, dict): hist_laws = [hist_laws]
-        same = [l for l in hist_laws if (l.get("법령명한글","")) == law_name]
-        same.sort(key=lambda x: x.get("공포일자",""), reverse=True)
-        if len(same) < 2:
+        same, cur_i = _law_versions(hist_laws, law_name)
+        if cur_i < 1:
             return jsonify({"content": "(이전 버전 없음)"})
-        prev = same[1]
+        prev = same[cur_i - 1]
         prev_no = prev.get("법령일련번호","")
         if not prev_no:
             return jsonify({"content": "(이전 버전 없음)"})
@@ -2573,6 +2596,11 @@ def get_prev_article():
         return jsonify({"content": "(이전 버전 조문 없음)"})
     except Exception as e:
         return jsonify({"error": _safe_err(e)}), _err_status(e)
+
+
+def _art_ids(a: dict) -> dict:
+    """조문을 가리키는 필드 — 화면(artNoLabel)이 '제16조의2'로 보이게 가지번호까지."""
+    return {k: a.get(k) or "" for k in ("조문번호", "조문가지번호", "조문표시번호")}
 
 
 def _parse_art_no(art_no: str, branch: str = "") -> tuple:
@@ -2608,8 +2636,7 @@ def get_art_history():
         hist_data = _law_get_json({"target": "law", "query": law_name, "display": "20"})
         hist_laws = hist_data.get("LawSearch", {}).get("law", []) or []
         if isinstance(hist_laws, dict): hist_laws = [hist_laws]
-        same = [l for l in hist_laws if (l.get("법령명한글","")) == law_name]
-        same.sort(key=lambda x: x.get("공포일자",""))
+        same, cur_i = _law_versions(hist_laws, law_name)
 
         def _load(lsi):
             for param in ("MST",):                # 법령일련번호는 MST 다 — ID 에 넣으면 다른 법령이 올 수 있다
@@ -2654,7 +2681,6 @@ def get_art_history():
                 content = art.get("조문내용","")
                 date_raw = law.get("공포일자","")
                 date_fmt = re.sub(r"(\d{4})(\d{2})(\d{2})", r"\1.\2.\3", date_raw)
-                is_last  = (i == len(same)-1)
 
                 if prev_content is None:
                     entry_type = "신설"
@@ -2667,7 +2693,8 @@ def get_art_history():
 
                 history.append({
                     "date": date_fmt,
-                    "type": "현행" if is_last else entry_type,
+                    "type": "시행예정" if i > cur_i else entry_type,
+                    "_i": i,
                     "content": content,
                     "prev": prev_content,
                     "prev_date": prev_date or "",
@@ -2677,6 +2704,9 @@ def get_art_history():
             except Exception:
                 continue
 
+        now = [h for h in history if h.pop("_i") <= cur_i]
+        if now:                                          # 현행 판까지의 마지막 글이 지금 시행 중인 조문이다
+            now[-1]["type"] = "현행"
         history.reverse()
         return jsonify({"success": True, "law_name": law_name,
                         "art_no": art_no, "branch": branch, "history": history, "truncated": truncated})
@@ -6285,7 +6315,7 @@ def _reg_hierarchy() -> list:
     by_title = {m.get("title", ""): m for m in man if m.get("title")}
     # 긴 이름부터 찾아 '보수규정'이 '임원보수규정' 안에서 잘못 잡히지 않게 한다
     names = sorted(by_title, key=len, reverse=True)
-    short = {t: norm(t).replace(norm(ORG["name"]), "") for t in names}
+    short = {t: norm(t).replace(norm(_cur_org_name()), "") for t in names}
     nodes = []
     for t, m in by_title.items():
         cat = (m.get("category") or "기타").strip()
@@ -6472,7 +6502,7 @@ _ASK_STOP = {"어떻게", "얼마", "얼마나", "언제", "언제까지", "무�
              "있나요", "있어요", "있는지", "없나요", "하나요", "해야", "하는", "알려줘", "알려주세요", "궁금", "궁금해요",
              "경우", "때", "우리", "제가", "저는", "그럼", "그리고", "어디", "누가", "어떤", "무슨", "몇", "인가요"}
 _ASK_SYSTEM = (
-    f"당신은 {ORG['name']} 직원의 내규 질문에 답하는 도우미입니다. "
+    "당신은 {org} 직원의 내규 질문에 답하는 도우미입니다. "
     "아래에 [A1]·[A2]… 번호를 붙인 우리 기관 내규 조문만 근거로 씁니다. "
     "조문에 없는 내용은 추측하거나 일반 상식·법령으로 채우지 마세요. 조문으로 답할 수 없으면 found 를 false 로 두고 "
     "answer 에 '제시된 조문에서 답을 찾지 못했다'는 취지와 확인할 곳(담당 부서)을 짧게 씁니다.\n"
@@ -6681,7 +6711,7 @@ def internal_ask():
             budget -= len(apx)
             ctx[k] += f"\n〔별표 {n}〕(「{x['reg']}」 별표 — 위 조문이 가리키는 표)\n{apx}"
             x["full"] += " " + apx
-    text, err = _ai_generate(provider, api_key, mdl, _ASK_SYSTEM, "조문:\n" + "\n\n".join(ctx) + "\n\n질문: " + q,
+    text, err = _ai_generate(provider, api_key, mdl, _ASK_SYSTEM.replace("{org}", _cur_org_name(), 1), "조문:\n" + "\n\n".join(ctx) + "\n\n질문: " + q,
                              max_tokens=3000, temperature=0.1, json_mode=True)
     if err:
         return jsonify({"success": False, "error": f"AI 오류: {err}", "candidates": cands}), 502

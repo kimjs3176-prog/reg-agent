@@ -703,12 +703,10 @@ async function loadStatus(recheck){
 }
 
 function renderQueueCategories(cats){
-  /* update category selects in queue if any */
-  document.querySelectorAll('.q-cat-sel').forEach(function(sel){
-    var cur=sel.value;
-    sel.innerHTML=cats.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+'</option>';}).join('');
-    if(cur) sel.value=cur;
-  });
+  /* 목록이 늦게 와도 보이는 구분과 보낼 구분이 같게 — 직접 고르지 않은 파일은 등록 내규로 다시 짐작한다 */
+  if(!_queue.length||_uploading) return;
+  _queue.forEach(function(q){ if(q.status==='pending'&&!q.catPicked) q.category=guessCatForTitle(q.title); });
+  renderQueue();
 }
 
 /* ── dashboard rendering ── */
@@ -839,11 +837,11 @@ function renderQueue(){
       +(existing?'<div class="q-replace">\u2714 개정판으로 교체 (현재: '+esc(existing.revision||'정보 없음')+')</div>':'')
       +'</td>'
       +'<td data-label="규정명"><input list="regNames" value="'+esc(q.title)+'" '
-      +(q.status!=='pending'?'disabled':'')+' onchange="updateQueueField('+i+',\'title\',this.value)"></td>'
+      +(_uploading||(q.status!=='pending'&&q.status!=='error')?'disabled':'')+' onchange="updateQueueField('+i+',\'title\',this.value)"></td>'
       +'<td data-label="개정 구분"><input value="'+esc(q.revision)+'" '
-      +(q.status!=='pending'?'disabled':'')+' onchange="updateQueueField('+i+',\'revision\',this.value)"></td>'
+      +(_uploading||(q.status!=='pending'&&q.status!=='error')?'disabled':'')+' onchange="updateQueueField('+i+',\'revision\',this.value)"></td>'
       +'<td data-label="규정 구분"><select class="q-cat-sel" '
-      +(q.status!=='pending'?'disabled':'')+' onchange="updateQueueField('+i+',\'category\',this.value)">'
+      +(_uploading||(q.status!=='pending'&&q.status!=='error')?'disabled':'')+' onchange="updateQueueField('+i+',\'category\',this.value)">'
       +cats.map(function(c){return '<option value="'+esc(c)+'"'+(q.category===c?' selected':'')+'>'+esc(c)+'</option>';}).join('')
       +'</select></td>'
       +'<td data-label="상태"><span class="q-status '+statusCls+'">'+
@@ -860,8 +858,9 @@ function renderQueue(){
 
 function updateQueueField(i,field,val){
   _queue[i][field]=val;
+  if(field==='category') _queue[i].catPicked=true;
   if(field==='title'){
-    _queue[i].category=guessCatForTitle(val);
+    if(!_queue[i].catPicked) _queue[i].category=guessCatForTitle(val);
     renderQueue();
   }
 }
@@ -897,7 +896,7 @@ function clearQueue(){
 /* ── batch upload ── */
 async function doBatchUpload(){
   if(_uploading) return;
-  var pending=_queue.filter(function(q){return q.status==='pending';});
+  var pending=_queue.filter(function(q){return q.status==='pending'||q.status==='error';});   /* 실패한 파일은 다시 올린다 */
   if(!pending.length){alert('업로드할 파일이 없습니다.'); return;}
   var uploader=$('bUploader').value.trim();
   if(!uploader){alert('올린 사람을 입력해주세요.'); return;}
@@ -911,6 +910,7 @@ async function doBatchUpload(){
     }
   }
 
+  pending.forEach(function(q){q.status='pending';q.result=null;});
   _uploading=true;
   _queueLock(true);
   $('batchUploadBtn').disabled=true;

@@ -123,7 +123,50 @@ def _local(tag: str) -> str:
 
 
 # 본문 흐름이 아닌 하위 트리: HWPX 머리말·꼬리말·각주·미주, DOCX 호환용 대체 그림(mc:Fallback — mc:Choice 와 같은 글이 한 번 더)
-_SKIP_TAGS = {"header", "footer", "footNote", "endNote", "Fallback"}
+_SKIP_TAGS = {"header", "footer", "footNote", "endNote", "Fallback",
+              "hiddenComment", "moveFrom"}              # 숨은 설명(HWPX), 옮기기 전 자리의 글(DOCX 변경 추적)
+
+
+def _clean_tree(root: ET.Element) -> None:
+    """본문이 아닌 글을 트리에서 걷어 낸다: HWPX 메모, 변경 추적으로 지운 글(deleteBegin~deleteEnd). DOCX 줄바꿈 없는 붙임표는 글자로 바꾼다.
+    지운 구간은 한 단락 안에서 짝이 맞을 때만 지운다 — 짝이 없으면 본문을 잃지 않게 그대로 둔다."""
+    for el in root.iter():
+        for sub in list(el):
+            n = _local(sub.tag)
+            if n == "fieldBegin" and (sub.get("type") or "").upper() == "MEMO":
+                el.remove(sub)
+            elif n == "noBreakHyphen":
+                sub.tag, sub.text = sub.tag[:-len(n)] + "t", "-"
+    if not any(_local(e.tag) == "deleteBegin" for e in root.iter()):
+        return
+
+    def texts(node):                                  # 이 단락의 글 조각(안쪽 단락 제외)을 문서 순서로
+        for el in node:
+            n = _local(el.tag)
+            if n == "p":
+                continue
+            if n == "t":
+                yield el, "text"
+                for sub in el:
+                    yield sub, "tail"
+            else:
+                yield from texts(el)
+
+    for p in [e for e in root.iter() if _local(e.tag) == "p"]:
+        span = None
+        for el, where in texts(p):
+            n = _local(el.tag)
+            if where == "tail" and n == "deleteEnd" and span is not None:
+                for e, w in span:
+                    setattr(e, w, "")
+                span = None
+            elif where == "tail" and n == "deleteBegin" and span is None:
+                span = []
+            if span is not None:
+                span.append((el, where))
+
+
+_BOX_UNIT = re.compile(r"제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（]|[①-⑳]|\d{1,2}\.\s")
 
 
 def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
@@ -155,7 +198,7 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
         out = [el.text or ""]
         for sub in el:
             n = _local(sub.tag)
-            out.append("\n" if n in break_tags or n == "lineBreak" else " " if n in ("tab", "nbSpace", "fwSpace") else "")
+            out.append("\n" if n in break_tags or n == "lineBreak" else " " if n in ("tab", "nbSpace", "fwSpace") else "-" if n == "hyphen" else "")
             out.append(sub.tail or "")
         return "".join(out)
 
@@ -174,7 +217,7 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                 if t in text_tags:
                     parts.append(tag_text(el))
                     continue
-                if is_tab(el, node):
+                if is_tab(el, node) or t in break_tags:
                     parts.append(" ")
                     continue
                 if t == para_tag and parts:
@@ -217,15 +260,13 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
         return None
 
     def table_block(tbl: ET.Element):
-        rows = []
+        rows, src = [], {}                           # src: 셀 → 원래 요소
         vtop = {}                                    # DOCX 세로 병합: 격자 열 → 병합을 시작한 셀
         for tr in own(tbl, row_tag):
             cells, col, grown = [], 0, []
             for sub in own(tr, "gridBefore"):        # 행 앞에 비워 둔 격자 칸
                 col += _int(next(iter(sub.attrib.values()), 1))
-            for tc in tr:
-                if _local(tc.tag) != cell_tag:
-                    continue
+            for tc in own(tr, cell_tag):             # 콘텐츠 컨트롤(w:sdt)로 감싼 칸도 읽는다
                 cs, rs = cell_span(tc)
                 vm, at = vmerge(tc), col
                 col += cs
@@ -234,6 +275,7 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
                     grown.append(vtop[at])
                     continue
                 cells.append({"t": cell_text(tc), "cs": cs, "rs": rs})
+                src[id(cells[-1])] = tc
                 for k in range(at, at + cs):
                     vtop.pop(k, None)
                 if vm == "restart":
@@ -261,6 +303,12 @@ def _xml_blocks(root: ET.Element, para_tag: str, table_tag: str,
             for r in rows:
                 if r and r[0].get("blocks") is not None:
                     blocks.extend(r[0]["blocks"])     # 표를 감싼 틀: 안쪽 표를 표 그대로 꺼낸다(이미 읽은 블록 — 다시 읽으면 겹칠수록 배로 느려진다)
+                    continue
+                tc = src.get(id(r[0])) if r else None
+                paras = [b for b in _xml_blocks(tc, para_tag, table_tag, row_tag, cell_tag, text_tags, break_tags)
+                         if b.get("text")] if tc is not None else []
+                if any(_BOX_UNIT.match(b["text"]) for b in paras[1:]):   # 조문을 통째로 담은 틀: 단락을 한 줄로 뭉치지 않는다
+                    blocks.extend(paras)
                     continue
                 blocks.append({"type": "p", "text": (r[0]["t"] if r else "").strip()})
             return None
@@ -354,6 +402,7 @@ def _hwpx_blocks(raw: bytes) -> list:
             raise ValueError("HWPX 본문(Contents/section*.xml)을 찾을 수 없습니다.")
         for n in names:
             root = _xml_fromstring(budget.read(n))
+            _clean_tree(root)
             blocks += _xml_blocks(root, "p", "tbl", "tr", "tc",
                                   {"t"}, {"lineBreak"})
     return blocks
@@ -364,6 +413,7 @@ def _docx_blocks(raw: bytes) -> list:
     with zipfile.ZipFile(_io.BytesIO(raw)) as z:
         budget = _ZipBudget(z)
         root = _xml_fromstring(budget.read("word/document.xml"))
+    _clean_tree(root)
     return _xml_blocks(root, "p", "tbl", "tr", "tc", {"t"}, {"br", "cr"})
 
 

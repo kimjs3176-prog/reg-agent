@@ -186,7 +186,8 @@ def mcp_endpoint():
     if request.method == "GET" and "text/html" in request.headers.get("Accept", ""):   # 브라우저로 주소를 열면 연결 안내
         return _guide_page()
     # 호출 상한은 토큰 확인보다 먼저 센다 — 틀린 토큰 요청도 세어 MCP_TOKEN 무차별 대입을 늦춘다
-    if request.method == "POST" and rate_limited():
+    # (토큰을 건 서버는 GET·DELETE 도 401/405 로 맞고 틀림이 드러나므로 함께 센다)
+    if (request.method == "POST" or (os.environ.get("MCP_TOKEN") or "").strip()) and rate_limited():
         return _rpc_error(429, -32000, "요청이 너무 많습니다. 잠시 후 다시 시도하세요.", origin, {"Retry-After": _retry_after()})
     if not _auth_ok():
         return _rpc_error(401, -32001, "Unauthorized: Authorization: Bearer <MCP_TOKEN> 이 필요합니다.", origin,

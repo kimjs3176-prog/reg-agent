@@ -58,7 +58,7 @@ def main():
             continue
         try:
             msg = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):          # 지나치게 깊은 중첩·긴 정수도 서버를 죽이지 않게
             _send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             continue
         if isinstance(msg, list):                     # 묶음 요청(2025-03-26 이전 판)
