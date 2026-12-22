@@ -698,6 +698,21 @@ _TOC_ART = re.compile(r"^\s*(?:[^\n제]{0,60}?\d{2,5}-\d{1,3}\s*)?제\s*\d+\s*�
 _TOC_HEAD = re.compile(r"^\s*(?:제\s*\d+\s*[장절관편](?:\s*의\s*\d+)?|부\s*칙\s*$)")
 
 
+_TOC_IN = re.compile(r"제\s*\d+\s*조(?:\s*의\s*\d+)?(?!\s*[(（제에의를을와과및])")
+
+
+def pdf_join_spaced_title(text: str) -> str:
+    """제목을 글자마다 띄워 찍은 PDF(“차 량 관 리 규 정”)는 본문의 같은 낱말까지 갈라져 뽑힌다(“차 량 관 리 담당”) — 붙여 쓴다."""
+    first = next((ln.strip() for ln in (text or "").split("\n") if ln.strip()), "")
+    if not re.fullmatch(r"[가-힣](?: [가-힣]){3,29}", first):
+        return text
+    t = first.replace(" ", "")
+    for n in range(len(t), 2, -1):
+        for i in range(len(t) - n + 1):
+            text = text.replace(" ".join(t[i:i + n]), t[i:i + n])
+    return text
+
+
 def pdf_drop_toc(text: str) -> str:
     """PDF 공시본 맨 앞의 목차를 뗀다 — '제1조 목적제2조 여비의종류 …', '제9조 삭제', '제2장 국내여비', '부칙'.
     본문 첫 조문(줄 머리 '제1조(')보다 앞에 괄호 없는 조 머리 줄이 둘 이상일 때만 목차로 본다.
@@ -706,6 +721,16 @@ def pdf_drop_toc(text: str) -> str:
     if not m:
         return text
     head = text[:m.start()].split("\n")
+    glued = [list(_TOC_IN.finditer(ln)) for ln in head]              # 제목 뒤에 목차가 통째로 붙은 줄(“이사회규정제1 조 목적 제2 조 적용범위…”)
+    if any(len(x) >= 3 for x in glued):
+        keep = []
+        for ln, hits in zip(head[:-1], glued):
+            ln = ln[:hits[0].start()].strip() if len(hits) >= 3 or hits and keep and len(ln) < 80 else ln
+            flat = re.sub(r"\s+", "", ln)
+            if hits and (not flat or any(flat == re.sub(r"\s+", "", x) for x in keep)) or _TOC_ART.match(ln) or _TOC_HEAD.match(ln):
+                continue
+            keep.append(ln)
+        return "\n".join(keep + [head[-1]]) + text[m.start():]
     if sum(len(re.findall(r"제\s*\d+\s*조", ln)) for ln in head if _TOC_ART.match(ln)) < 2:   # 목차 조 머리가 둘 이상(한 줄에 몰려 있어도)
         return text
     keep = [ln for ln in head[:-1] if not (_TOC_ART.match(ln) or _TOC_HEAD.match(ln))]
@@ -810,6 +835,9 @@ def src_warn(text: str) -> str:
     body = re.sub(r"\s+", "", t)
     if len(body) >= 300 and len(re.findall(r"[가-힣]", body)) < len(body) * 0.2:
         return "원본 파일의 글자가 깨져 일부가 제대로 보이지 않을 수 있습니다. 원본 파일로 확인하세요."
+    if not re.search(r"제\s*\d+\s*조", t) and (len(re.findall(r"(?m)^[ \t]*[ㆍ·・][ㆍ·・ \t]*$", t)) >= 3
+                                               or len(re.findall(r"제 [조장호](?=\s|$)", t)) >= 2):
+        return "원본 PDF에서 조문 글자를 읽지 못해 표·서식 일부만 보입니다. 원본 파일로 확인하세요."
     nless = len(_NUMLESS_REF.findall(t))
     if nless >= 3 and nless * 1000 >= len(t) * 0.5:
         return "원본 PDF의 조·항 번호와 숫자가 제자리에서 빠져 일부 문장이 뒤섞여 보입니다. 원본 파일로 확인하세요."
@@ -851,6 +879,56 @@ def pdf_drop_running_heads(text: str, title: str) -> str:
 _FOOT_ANY = re.compile(r"([가-힣]{1,8})(?<!제)(\d{4})[ \t]*[-–][ \t]*(?=\d)(?!\d{1,4}\s*호)")
 
 
+_RT_DATE = r"[’‘']?\d{2,4}\s?\.\s?\d{1,2}\s?\.\s?(?:3[01]|[12]\d|0?[1-9])\s?\.?"
+_RT_FIRST = re.compile(r"제\s?정\s?" + _RT_DATE + r"\s*$")
+_RT_ROW = re.compile(r"^\s*(?:[(（][^()（）\n]{1,14}[)）]\s?)?(?:제\s?\d{1,3}\s?차\s?)?(?:전부|일부|전문)?\s?개\s?정\s?" + _RT_DATE)
+
+
+def pdf_lift_revtable(text: str, title: str = "") -> str:
+    """첫 쪽 옆 단의 개정 연혁표(“제 정 1972.11. 1.↵제8차개정 1993. 4.10.↵…”)가 조문 한가운데 끼어 뽑힌 것을
+    본문 앞으로 옮기고, 갈라진 앞뒤 글을 잇는다. 연혁 줄이 둘 이상 이어질 때만."""
+    m1 = re.search(r"(?m)^[ \t]*제\s*1\s*조\s*[(（]", text or "")
+    if not m1:
+        return text
+    head, lines = text[:m1.start()], text[m1.start():].split("\n")
+    name = re.sub(r"[^가-힣A-Za-z0-9]", "", re.sub(r"^\s*\d{1,4}\s*\.\s*", "", title or ""))
+    for i, ln in enumerate(lines[:400]):
+        if re.match(r"^\s*[\[［<〔]?\s*부\s*칙", ln):
+            break
+        m = _RT_FIRST.search(ln)
+        if not m:
+            continue
+        j = i + 1
+        while j < len(lines) and (d := _RT_ROW.match(lines[j])):
+            j += 1
+            if lines[j - 1][d.end():].strip():
+                break
+        if j - i < 3:
+            continue
+        before = ln[:m.start()].rstrip()
+        if name:                                                     # 연혁표 위의 규정 이름(“…규정｣이사회 규정”)도 표의 것이다
+            before = re.sub(r"[^가-힣A-Za-z0-9\n]?\s*".join(map(re.escape, name)) + r"\s*$", "", before).rstrip()
+        before = re.sub(r"[(（]\s*(?:타\s*규정|전부|일부)\s*개정\s*[)）]\s*$", "", before).rstrip()
+        last = lines[j - 1]
+        tail = last[_RT_ROW.match(last).end():].strip()
+        rows = [ln[m.start():].strip()] + [x.strip() for x in lines[i + 1:j - 1]] + [last[:_RT_ROW.match(last).end()].strip()]
+        rest = ([tail] if tail else []) + lines[j:]
+        k = next((x for x, t in enumerate(rest) if t.strip()), None)
+        cutdate = k is not None and re.search(r"\d\.$", before) and re.match(r"\d{1,2}\.?\s?[>＞)）,]", rest[k].strip())     # “<개정 2023.7.” + “25.>”
+        if before and k is not None and (cutdate or not _LINE_END.search(before[-40:]) and not _UNIT_START.match(rest[k].strip())):
+            import hwp5
+            before, rest = before + (" " if hwp5._WORD_END.search(before[-12:]) else "") + rest[k].strip(), rest[k + 1:]
+        return head.rstrip("\n") + "\n" + "\n".join(rows) + "\n" + "\n".join(lines[:i] + ([before] if before else []) + rest)
+    return text
+
+
+def pdf_tidy(text: str, title: str = "") -> str:
+    """PDF 에서 뽑은 본문 다듬기 — 변환할 때와 예전에 변환해 둔 것을 불러올 때 같은 길로(다시 돌려도 그대로)."""
+    text = pdf_drop_running_heads(pdf_drop_toc(pdf_join_spaced_title(text)), title)
+    text = pdf_join_spaced_title(pdf_drop_roman_foot(pdf_drop_running_foot(text), title))     # 쪽마다 찍힌 “(회계규정)”을 떼면 제목 줄이 맨 앞에 온다
+    return pdf_fix_lines(pdf_lift_revtable(text, title))
+
+
 def pdf_drop_running_foot(text: str) -> str:
     """분류 번호 쪽 꼬리말(“인사0100 - 11”)이 이어 붙은 본문에서 꼬리말을 지운다(예전에 변환해 둔 글도).
     “…시행시인사0300-2인사담당부서장이” → “…시행시인사담당부서장이”, “인사0100 - 81. 제1항” → “1. 제1항”(8쪽).
@@ -890,6 +968,150 @@ def pdf_drop_running_foot(text: str) -> str:
             return d[k:]
         text = re.sub(re.escape(code) + r"[ \t]*[-–][ \t]*(\d+)", cut, text)
     return re.sub(r"[ \t]+\n", "\n", re.sub(r"\n{3,}", "\n\n", text))
+
+
+# ── 줄 폭에서 끊긴 문장 끝·풀린 원문자·붙은 호목 ─────────────────────────────────
+_DA_STRONG = "없있였았었했않됐겠렸졌겼왔갔섰봤났니"          # 이 글자 뒤의 줄바꿈 “다.”는 언제나 문장 끝이다(“…할 수 없↵다.”)
+_DA_VERB = _DA_STRONG + "한된는같른진친킨린난든인운은단준둔간온쓴높크하본눈"   # 앞에 ‘나.’ 목이 없을 때만 문장 끝으로 본다(“나. 권한↵다. 책임”과 가른다)
+_MOK_SEQ = "가나다라마바사아자차카타파하"
+_NOT_ITEM = re.compile(r"(?:제|표|호|지|항|조|서식|법률|규칙|고시|훈령|예규)$")
+
+
+_ROMAN_FOOT = re.compile(r"([Ⅰ-Ⅻ]+[ \t]?-[ \t]?\d{1,3})[ \t]?-[ \t]?\d{1,3}[ \t]?-")      # “Ⅸ-3 - 2 -”(편-번호-쪽)
+
+
+def pdf_drop_roman_foot(text: str, title: str = "") -> str:
+    """내규집 쪽 꼬리말(“임직원행동강령Ⅸ-3 - 2 -”)을 지운다 — 문장 한가운데 끼어들어 호·목을 가르던 것.
+    같은 편 번호가 두 번 이상 나올 때만 꼬리말로 본다. 줄째 지운 자리에서 끊긴 문장은 다시 잇는다(별표부터는 잇지 않는다)."""
+    seen: dict = {}
+    for m in _ROMAN_FOOT.finditer(text or ""):
+        k = re.sub(r"\s", "", m.group(1))
+        seen[k] = seen.get(k, 0) + 1
+    keys = {k for k, v in seen.items() if v >= 2}
+    t = re.sub(r"\s+", "", title or "")
+    # “(인사규정)”처럼 쪽마다 줄 끝에 찍힌 규정 이름 — 세 번 이상일 때만
+    paren = re.compile(r"[(（]" + r"[ \t]*".join(map(re.escape, t)) + r"[)）][ \t]*$") if len(t) >= 3 else None
+    if paren and len(re.findall(paren.pattern, text or "", re.M)) < 3:
+        paren = None
+    if not keys and not paren:
+        return text
+    name = (r"(?:" + r"[ \t]*".join(c if re.match(r"[가-힣A-Za-z0-9]", c) else r"[^\w\n]?" for c in t) + r"[ \t]*)?") if t else ""
+    pat = re.compile(name + _ROMAN_FOOT.pattern)
+    out, cut, appx, body = [], False, False, False
+    for ln in text.split("\n"):
+        new = pat.sub(lambda m: "" if re.sub(r"\s", "", m.group(1)) in keys else m.group(0), ln) if keys else ln
+        tailcut = bool(paren and paren.search(new))
+        if tailcut:
+            new = paren.sub("", new).rstrip()
+        if new != ln and not new.strip():
+            cut = True
+            continue
+        s = new.strip()
+        appx = appx or bool(_APPX_HEAD.match(s) and not _APPX_CITE.match(s) and len(out) > 3)
+        body = body or bool(re.match(r"제\s*1\s*조", s))              # 앞머리(담당 부서·개정 이력)는 잇지 않는다
+        prev = out[-1].rstrip() if out else ""
+        if cut and body and not appx and s and prev and len(prev) > 15 and not _LINE_END.search(prev[-40:]) and not _UNIT_START.match(s) \
+                and not re.match(r"(?:제\s*\d+\s*조|부\s*칙)", s):
+            import hwp5
+            out[-1] = prev + (" " if hwp5._WORD_END.search(prev[-12:]) else "") + s
+        else:
+            out.append(new)
+        cut = tailcut
+    return "\n".join(out)
+
+
+def pdf_fix_lines(text: str) -> str:
+    """PDF 에서 뽑은 본문의 줄 모양을 고친다(다시 돌려도 그대로, 별표·별지부터는 손대지 않는다).
+    · “…전보할 수 없↵다. 다만,” → 한 줄로 — ‘다.’가 다목으로 읽혀 문장이 갈라지던 것
+    · “◯1 담당관은” → “① 담당관은”(원 글자와 숫자가 따로 뽑힌 항 번호)
+    · “1. …사고2.100만원…↵3. …” → 2호를 제 줄로(앞뒤 번호가 이어질 때만), 목(“…것나.세칙…↵다. …”)도 같다"""
+    if not text:
+        return text
+    lines = re.sub(r"(?m)^([ \t]*)[◯〇][ \t]?(\d{1,2})(?![\d.])[ \t]*(?=[가-힣「“(])",
+                   lambda m: m.group(1) + (_CIRC[int(m.group(2)) - 1] + " " if 1 <= int(m.group(2)) <= 20 else m.group(0).strip()), text)
+    lines = re.sub(r"◯(\d{1,2})(?![\d.])", lambda m: _CIRC[int(m.group(1)) - 1] if 1 <= int(m.group(1)) <= 20 else m.group(0), lines).split("\n")
+    out, mok, ho = [], "", 0
+    n = len(lines)
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if _APPX_HEAD.match(s) and not _APPX_CITE.match(s) and i > 3:
+            out.extend(lines[i:])
+            break
+        prev = out[-1].rstrip() if out else ""
+        if re.match(r"다\.(?!\d)", s) and prev and prev[-1] in _DA_VERB and not re.fullmatch(r"[가-하]\.", prev):
+            if prev[-1] in _DA_STRONG or mok != "나" and not re.search(r"나\.", prev):
+                out[-1] = prev + s
+                continue
+        m = re.match(r"([가-하])\.\s", s + " ")
+        if m and m.group(1) in _MOK_SEQ:
+            mok = m.group(1)
+        elif re.match(r"(?:제\s*\d+\s*조|[①-⑳]|\d{1,2}\.)", s):
+            mok = ""
+        for part in [q for p in _split_items(ln, lines[i + 1].strip() if i + 1 < n else "") for q in _split_mok(p)]:
+            m = re.match(r"\s*(\d{1,2})\.(?=(\d{1,5}\s?[가-힣])?)", part)
+            if m and m.group(2) and int(m.group(1)) == ho + 1:
+                part = part[:m.end()] + " " + part[m.end():]      # “2.100만원 이상” → “2. 100만원 이상”(소수로 읽히지 않게)
+            if m and (not m.group(2) or part[m.end():m.end() + 1] == " "):
+                ho = int(m.group(1))
+            elif re.match(r"\s*(?:제\s*\d+\s*조|[①-⑳])", part):
+                ho = 0
+            out.append(part)
+    return "\n".join(out)
+
+
+def _split_mok(ln: str) -> list:
+    """한 줄에 붙은 목을 가른다 — 줄 머리 목(“가. …단체나.감독…”)에서 이어지는 것, 호 끝에 붙은 “가.”는 “나.”까지 있을 때만.
+    “…한다. 다만”의 ‘다.’는 앞 글자로 가려 목으로 보지 않는다."""
+    mk, ho = re.match(r"\s*([가-하])\.", ln), re.match(r"\s*\d{1,2}\.", ln)
+    if mk and mk.group(1) in _MOK_SEQ:
+        k, base = _MOK_SEQ.index(mk.group(1)) + 1, mk.end()
+    elif ho:
+        k, base = 0, ho.end()
+    else:
+        return [ln]
+    cuts, start = [], k
+    while k < len(_MOK_SEQ):
+        h = None
+        for x in re.finditer(r"(?<=[가-힣)>])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「“(\d])", ln[base:]):
+            at = base + x.start() + len(x.group(0)) - 2
+            if _MOK_SEQ[k] == "다" and (ln[:at].rstrip()[-1:] in _DA_VERB or re.match(r"다\.\s?(?:다만|단,)", ln[at:])):
+                continue
+            h = at
+            break
+        if h is None:
+            break
+        cuts.append(h)
+        base, k = h + 2, k + 1
+    if not cuts or ho and start == 0 and len(cuts) < 2:
+        return [ln]
+    pts = [0] + cuts + [len(ln)]
+    return [ln[a:b].strip() for a, b in zip(pts, pts[1:])]
+
+
+def _split_items(ln: str, nxt: str) -> list:
+    """한 줄에 붙은 호·목을 가른다 — 줄 머리 번호에서 시작해 차례대로 이어지고, 다음 줄 머리가 그다음 번호일 때만."""
+    m = re.match(r"\s*(\d{1,2})\.(?!\d)|\s*(\d{1,2})\.(?=\d{1,4}[가-힣])", ln)
+    mk = None if m else re.match(r"\s*([가-하])\.", ln)
+    if m:
+        cur, tail = int(m.group(1) or m.group(2)), re.match(r"(\d{1,2})\.", nxt)
+        end = int(tail.group(1)) if tail else 0
+        head = lambda k: re.compile(r"(?<=[가-힣)>])\s?" + str(k) + r"\.(?=\s?(?:\d{1,5}\s?)?[가-힣「“(])")      # noqa: E731
+    elif mk and mk.group(1) in _MOK_SEQ:
+        cur, tail = _MOK_SEQ.index(mk.group(1)), re.match(r"([가-하])\.", nxt)
+        end = _MOK_SEQ.find(tail.group(1)) if tail else 0
+        head = lambda k: re.compile(r"(?<=[가-힣)>])\s?" + _MOK_SEQ[k] + r"\.(?=\s?[가-힣「“(])")                 # noqa: E731
+    else:
+        return [ln]
+    if not cur + 1 < end <= cur + 6:                      # 다음 줄이 바로 다음 번호면 빠진 것이 없다
+        return [ln]
+    out, rest, base = [], ln, m.end() if m else mk.end()
+    for k in range(cur + 1, end):
+        h = next((x for x in head(k).finditer(rest, base) if not _NOT_ITEM.search(rest[:x.start()])), None)
+        if not h:
+            return [ln]                                   # 하나라도 못 찾으면 그대로 둔다
+        out.append(rest[:h.start()].rstrip())
+        rest, base = rest[h.start():].lstrip(), len(str(k)) + 1 if m else 2
+    return out + [rest]
 
 
 def _zip_name(i) -> str:
