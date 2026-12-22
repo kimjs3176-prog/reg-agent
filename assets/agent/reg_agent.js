@@ -1635,6 +1635,12 @@ function raNamedArts(t){ if(!_raArts) return []; const out=[];
   return out; }
 // 조를 통째로 지우라는 지시의 조 번호들 — “제7조와 제9조를 삭제”·“제7조부터 제9조까지 삭제”.
 // 조와 ‘삭제’ 사이에 항·호·단서·낱말이 끼면(“제7조제2항을 삭제”·“제5조에서 ‘원장’을 삭제”) 조 전체를 지우는 말이 아니므로 빈 목록 → 사람이 고친다
+// “제20조 정년 삭제” — 조 번호 뒤에 괄호 없이 적은 그 조의 제목은 건너뛰고 읽는다
+function raSkipTitle(s, no){
+  const o=raOld(no), k=String((o&&o.title)||'').replace(/\s+/g,''); if(k.length<2) return s;
+  let i=0, j=0; while(i<s.length&&j<k.length){ if(/\s/.test(s[i])) i++; else if(s[i]===k[j]){ i++; j++; } else return s; }
+  return j===k.length?s.slice(i):s;
+}
 function raDelArts(text){
   const t=String(text||''), out=[], live=((_raArts&&_raArts.articles)||[]).filter(a=>!a.deleted).map(a=>a.no);
   const ms=[...t.matchAll(new RegExp(RA_REQ_ART+'(?:\\s*[(（][^)）\\n]{0,60}[)）])?','g'))].map(m=>({no:m[2]?`${m[1]}의${m[2]}`:m[1], s:m.index, e:m.index+m[0].length}));
@@ -1642,7 +1648,7 @@ function raDelArts(text){
   ms.forEach((m,i)=>{ g.push(m); const nx=ms[i+1], gap=nx?t.slice(m.e,nx.s):'';
     m.to=/^\s*(?:부터|에서|~|∼|～|-)\s*$/.test(gap);                                       // 범위의 시작
     if(nx&&(m.to||/^\s*(?:[,，·ㆍ]|및|와|과|하고|이랑|그리고)\s*(?:및\s*)?$/.test(gap))) return;
-    const tail=t.slice(m.e).match(/^\s*(까지)?\s*(?:의\s*)?(?:조항|조문|규정)?\s*(?:을|를|은|는|도)?\s*(?:(?:이제|더\s*이상)\s*)?(?:필요\s*없(?:으니|어서|으므로)\s*,?\s*)?(?:모두|전부|전체를?|완전히|통째로|각각)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/);
+    const tail=raSkipTitle(t.slice(m.e),m.no).match(/^\s*(까지)?\s*(?:의\s*)?(?:조항|조문|규정)?\s*(?:을|를|은|는|도)?\s*(?:(?:이제|더\s*이상)\s*)?(?:필요\s*없(?:으니|어서|으므로)\s*,?\s*)?(?:모두|전부|전체를?|완전히|통째로|각각)?\s*삭제(?!\s*(?:하지|되지|하면|되면|된))/);
     if(tail&&!g.some(x=>x.to&&/에서/.test(t.slice(x.e,x.e+4))&&!tail[1])) g.forEach((x,k)=>{ if(!out.includes(x.no)) out.push(x.no);
       if(x.to&&g[k+1]) live.forEach(no=>{ if(raCmp(no,x.no)>0&&raCmp(no,g[k+1].no)<0&&!out.includes(no)) out.push(no); }); });
     g=[]; });
@@ -1660,7 +1666,7 @@ function raDelUnitsApply(A, us){
     const had=A.changes.find(x=>x.no===u.no), all=raUnits(had?had.body:o.body);
     const hit=all.filter(x=>x.h===u.h&&(!u.ho||x.ho===u.ho));                     // 항을 지우면 그 항의 호·목도 함께
     if(!hit.length||(had&&had.type==='delete')||hit[0].lv!==(u.ho?'ho':'h')){ miss.push(lb); return; }
-    const mk=hit[0].text.match(/^(?:[①-⑳㉑-㉟㊱-㊿]|\d{1,2}\.)/)[0], nb=all.filter(x=>x===hit[0]||!hit.includes(x)).map(x=>x===hit[0]?`${mk} 삭제`:x.text).join('\n');
+    const mk=(u.ho?hit[0].text.match(/^\d{1,2}\./):hit[0].text.match(/[①-⑳㉑-㉟㊱-㊿]/))[0], nb=all.filter(x=>x===hit[0]||!hit.includes(x)).map(x=>x===hit[0]?`${mk} 삭제`:x.text).join('\n');
     if(had) had.body=nb; else { A.sel[u.no]=true; A.changes.push({type:'modify',no:u.no,title:o.title,body:nb,why:`지시문대로 ${lb} 삭제`}); }
     done.push(lb); });
   if(!done.length){ A.valNote=`${miss.join(', ')}${raJosa(miss[miss.length-1],['을','를'])} 이 ${RA_ORG.reg_word}에서 찾지 못해 지우지 않았습니다. 조·항·호 번호를 확인하세요.`; return {n:0, notes:[], delMiss:A.valNote}; }
@@ -2234,7 +2240,7 @@ function raUnits(body){
   const out=[]; let h=0, ho=0;
   String(body||'').replace(/\r/g,'').replace(/ⓛ/g,'①').replace(/[\u2780-\u2789]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x2780+0x2460)).split('\n').forEach(raw=>{
     const ln=raw.trim(); if(!ln) return;
-    const mh=ln.match(/^([①-⑳㉑-㉟㊱-㊿])/);
+    const mh=ln.match(/^(?:[(（<＜〈\[](?:전문\s*|일부\s*|본조\s*)?(?:개정|신설|제정|시행)[^()（）<>＜＞〈〉\[\]]{0,120}[)）>＞〉\]]\s*)*([①-⑳㉑-㉟㊱-㊿])/);   // “(개정 2016.10.31.) ① …” 도 제1항
     if(mh){ h=RA_HANG.indexOf(mh[1])+1; ho=0; out.push({lv:'h',h,ho:0,mk:'',text:ln}); return; }
     const m1=ln.match(/^(\d{1,2})\.\s/); if(m1){ ho=+m1[1]; out.push({lv:'ho',h,ho,mk:'',text:ln}); return; }
     const m2=ln.match(/^([가-하])\.\s/); if(m2&&ho){ out.push({lv:'mk',h,ho,mk:m2[1],text:ln}); return; }
@@ -2458,7 +2464,7 @@ function raRtFind(units, lb){
   return units.findIndex(u=>u.lv==='b');
 }
 function raRtMark(u, n){                                           // 단위의 번호 표기를 바꾼다(항 ①→②, 호 3.→4.)
-  if(u.lv==='h') return u.text.replace(/^[①-⑳㉑-㉟㊱-㊿]/, RA_HANG[n-1]||'①');
+  if(u.lv==='h') return u.text.replace(/[①-⑳㉑-㉟㊱-㊿]/, RA_HANG[n-1]||'①');
   if(u.lv==='ho') return u.text.replace(/^\d{1,2}\./, n+'.');
   return u.text;
 }
@@ -2541,7 +2547,7 @@ function raApplyAmend(arts, text, appendix){
       if((mm=s.match(/^([^“]+?)(?:을|를) 삭제한다$/))){ const lb=raRtLabel(mm[1]); const a=lb&&findA(lb.no); if(!a){ errors.push(s); return; }
         if(!lb.h&&!lb.ho&&!lb.mk){ a.deleted=true; a.body=''; a.title=''; return; }
         const units=raUnits(a.body), i=raRtFind(units,lb); if(i<0){ if(units.some(u=>u.lv==='h'&&u.h===lb.h&&RA_DELMARK.test(u.text))) return; errors.push(s); return; }
-        const mk=(units[i].text.match(RA_UMARK)||[''])[0]; if(!RA_DELMARK.test(units[i].text)) units[i].text=mk.trim()+' 삭제';   // 번호는 남기고 “삭제”(이미 “② 삭제 <2024. 1. 1.>”면 날짜 표기째 그대로)
+        const mk=units[i].lv==='h'?RA_HANG[units[i].h-1]||'':(units[i].text.match(RA_UMARK)||[''])[0]; if(!RA_DELMARK.test(units[i].text)) units[i].text=mk.trim()+' 삭제';   // 번호는 남기고 “삭제”(이미 “② 삭제 <2024. 1. 1.>”면 날짜 표기째 그대로)
         let e=i+1; while(e<units.length&&(lb.mk?false:lb.ho?units[e].lv==='mk':units[e].lv!=='h'&&units[e].lv!=='b')) e++;   // 아래 단위도 함께
         units.splice(i+1,e-i-1); a.body=units.map(u=>u.text).join('\n'); lastH=lb.h||lastH; return; }
       // 5) 신설: “제15조에 제7항을 다음과 같이 신설한다” / “제15조제1항에 제4호 및 제5호를 각각 …” / “제7조의2를 다음과 같이 신설한다”
@@ -3393,7 +3399,7 @@ const RA_AG_EX=[
 function raAgEx(){ return RA_ORG&&raArr(RA_ORG._ex).length?RA_ORG._ex:RA_AG_EX; }
 function raExReg(){ const m=raAgEx1().match(/^(.+?)(?:\s+제\s*\d|의\s)/); return m?m[1].trim():'여비규정'; }   // 예시에 쓴 내규명
 function raAgEx1(){ const e=raAgEx(); return (e.find(x=>x[0]==='개정')||e[0]||['',''])[1]; }
-const RA_MODE_L={amend:'개정',enact:'제정',bulk:'일괄 정비',upper:'상위법 영향',compare:'다른 기관 사례',advise:'내규 자문'};
+const RA_MODE_L={amend:'개정',enact:'제정',bulk:'일괄 정비',upper:'상위법 영향',compare:'다른 기관 사례',advise:'내규 자문',check:'조문 점검'};
 function raAgentView(){
   const G=RA.agent;
   const mic={'개정':'amend','제정':'enact','일괄 정비':'bulk','상위법':'upper','다른 기관':'search','자문':'advise'};
@@ -3508,7 +3514,7 @@ const RA_AG_ST={run:['진행 중','run'],ok:['완료','ok'],warn:['확인 필요
 function raAgentOut(){
   const G=RA.agent; if(!G.steps.length) return '';
   const P=G.plan;
-  const head=P?`<div class="ra-ag-plan"><span class="ra-pill ok">${raIc(P.mode==='amend'?'amend':P.mode==='enact'?'enact':P.mode==='bulk'?'bulk':P.mode==='compare'?'search':P.mode==='advise'?'advise':'upper')}${_e(RA_MODE_L[P.mode]||P.mode)}</span>`+
+  const head=P?`<div class="ra-ag-plan"><span class="ra-pill ok">${raIc(P.mode==='amend'?'amend':P.mode==='enact'?'enact':P.mode==='bulk'?'bulk':P.mode==='compare'?'search':P.mode==='advise'?'advise':P.mode==='check'?'check':'upper')}${_e(RA_MODE_L[P.mode]||P.mode)}</span>`+
     (P.reg?`<span class="ra-pill">「${_e(P.reg.title)}」${raArr(P.articles).length?' '+P.articles.map(a=>raLbl(a.no)).join('·'):''}</span>`:'')+
     (P.mode==='bulk'?`<span class="ra-pill">“${_e(P.old)}” → “${_e(P.new)}”</span>`:'')+(P.mode==='upper'?`<span class="ra-pill">「${_e(P.law)}」 ${_e(raArr(P.arts).join(', '))}</span>`:'')+
     (P.mode==='enact'&&P.title?`<span class="ra-pill">「${_e(P.title)}」</span>`:'')+(P.mode==='compare'?`<span class="ra-pill">알리오 “${_e(P.keyword||'')}”</span>`:'')+`<span class="ra-pill subtle">${P.ai?'AI 계획':'규칙 기반 계획'}</span></div>`:'';
@@ -3554,13 +3560,14 @@ async function raAgentRun(){
     else if(P.mode==='bulk') await raAgBulk(P,step,fin,stop);
     else if(P.mode==='compare') await raAgCompare(P,step,fin,stop);
     else if(P.mode==='advise') await raAgAdvise(P,step,fin,stop);
+    else if(P.mode==='check') await raAgLint(P,step,fin,stop);
     else await raAgUpper(P,step,fin,stop);
     if(P.mode==='amend'||P.mode==='enact'||P.mode==='bulk') G.sig={...(G.sig||{}),[P.mode]:raWorkSig(P.mode)};   // 에이전트가 만든 상태를 기억
   }catch(e){ if(e!=='stop'){ console.error(e); const last=G.steps[G.steps.length-1]; if(last&&last.st==='run') fin(last,'처리 중 오류가 났습니다.','err'); } }
   if(!G.done){                                                   // 멈췄어도 다음에 할 일은 남긴다
     const bad=G.steps.filter(x=>x.st==='err').pop(), m=G.plan&&G.plan.mode;
     const go={amend:['개정 화면에서 이어 하기',"raTab('amend')"],enact:['제정 화면에서 이어 하기',"raTab('enact')"],bulk:['일괄 정비 화면 열기',"raTab('bulk')"],
-      upper:['상위법 영향 화면 열기',"raTab('upper')"],advise:['자문 화면 열기',"raTab('advise')"],compare:[`우리 ${RA_ORG.reg_word}에서 비슷한 규정 찾기`,`RA.regs.q='${_a(String((G.plan||{}).keyword||'').slice(0,20))}';raTab('regs')`]}[m];
+      upper:['상위법 영향 화면 열기',"raTab('upper')"],advise:['자문 화면 열기',"raTab('advise')"],check:['점검 화면 열기',"raTab('check')"],compare:[`우리 ${RA_ORG.reg_word}에서 비슷한 규정 찾기`,`RA.regs.q='${_a(String((G.plan||{}).keyword||'').slice(0,20))}';raTab('regs')`]}[m];
     G.done={title:'끝까지 하지 못했습니다',sub:bad?String(bad.d||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,160):'',acts:[['다시 시도','raAgentRun()',1]].concat(go?[go]:[])};
   }
   G.running=false; _raSave(); raRerender('agent');
@@ -3576,6 +3583,17 @@ async function raAgAdvise(P, step, fin, stop){
   const src=raArr(d.sources);
   fin(s,`<b>[${_e(d.conclusion)}]</b> ${_e(String(d.answer||'').replace(/\s*\[\d+\]/g,'').slice(0,220))}`+(src.length?`<br>근거: ${src.slice(0,4).map(x=>_e(raAdvLbl(x))).join(', ')}${src.length>4?` 외 ${src.length-4}건`:''}`:''), src.length?'ok':'warn');
   RA.agent.done={title:'자문 회신이 준비됐습니다', sub:`${d.ai?'AI 회신':'규칙 기반 안내'}, 근거 조문 ${src.length}건`, acts:[['회신 열기',"raTab('advise')",1]]};
+}
+// 점검: 등록된 내규 하나를 규칙으로 점검하고 결과를 ‘내규 하나 점검’ 화면에 둔다(고치지 않는다)
+async function raAgLint(P, step, fin, stop){
+  const s=step(`「${P.title}」 조문 점검`);
+  const d=await raPost('/api/regagent/lint',{reg:P.title});
+  if(!d.success) stop(s,d.error||'점검 실패');
+  RA.check.reg=d.reg||P.title; RA.check.one=d;
+  const iss=raArr(d.issues), n=l=>iss.filter(i=>i.level===l).length, e=n('error'), w=n('warn'), top=iss.filter(i=>i.level!=='info').slice(0,3);
+  fin(s,`오류 ${e} 주의 ${w} 표기 제안 ${n('info')}`+(top.length?'<br>'+top.map(i=>{ const lb=i.no?raLbl(raNormNo(i.no)):'', m=String(i.msg||''); return _e((lb&&!m.includes(lb)?lb+': ':'')+m.slice(0,120)); }).join('<br>'):''),e?'warn':'ok');
+  RA.agent.done={title:e+w?`「${d.reg}」에서 살펴볼 곳 ${e+w}건을 찾았습니다`:`「${d.reg}」에 오류나 주의할 곳이 없습니다`, sub:'조문 형식·인용·부칙을 규칙으로 점검했습니다. 내용이 타당한지는 담당자가 판단하세요.',
+    acts:[['점검 결과 열기',"raTab('check')",1]].concat(e+w?[['지적된 조문 고치기',`raCheckToAmend('${_a(d.slug||'')}','${_a(d.reg||'')}')`]]:[])};
 }
 async function raAgCheck(mode, step, fin){
   let s=step('조문 점검');

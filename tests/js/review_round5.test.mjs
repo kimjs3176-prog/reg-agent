@@ -28,6 +28,7 @@ test('조의 일부를 지우라는 말로 조 전체를 삭제하지 않는다'
   assert.equal(f('제7조를 삭제해줘'),'7'); assert.equal(f('제7조(지급)는 전부 삭제'),'7');
   assert.equal(f('제7조와 제9조를 삭제해줘'),'7,9'); assert.equal(f('제7조부터 제9조까지 삭제').split(',').sort().join(),'7,8,9');
   assert.equal(f('제5조를 고치고 제9조를 삭제'),'9');
+  assert.equal(f('여비규정 제7조 지급 삭제'),'7'); assert.equal(f('제7조 지급 단서 삭제'),''); assert.equal(f('제7조 일비 삭제'),'');   // 제목을 괄호 없이 적어도 조 삭제
   const M=setup(c); // 항만 지우라는 말은 그 항만 “② 삭제”로 — 조 전체를 지우지 않는다
   assert.equal(c.raRuleApply(M,'제7조제2항을 삭제해줘').n,1);
   assert.equal(M.changes.map(x=>[x.type,x.no,x.body].join('|')).join(),'modify|7|① 여비를 지급한다. 다만, 출장비는 제외한다.\n② 삭제');
@@ -96,4 +97,12 @@ test('위원 수를 바꾸라는 말로 의사정족수를 바꾸지 않는다',
   const c=load(); const list=[A('9','의결','인사위원회는 위원장을 포함한 5인 이상의 출석과 출석위원 과반수의 찬성으로 의결한다.')];
   for(const q of ['인사위원회 위원을 5명에서 7명으로 늘려줘','제9조 위원을 5명에서 7명으로','제9조 위원장을 7명으로']){ const M=setup(c,list); const r=c.raRuleApply(M,q); assert.equal(r?r.n:0,0,q); assert.ok(M.changes.every(x=>/5인 이상의 출석/.test(x.body)),q); }
   const M=setup(c,list); assert.equal(c.raRuleApply(M,'제9조 출석 위원을 5명에서 7명으로').n,1); assert.match(M.changes[0].body,/7인 이상의 출석/);
+});
+
+test('개정 표기 뒤의 ①도 제1항으로 읽는다',()=>{
+  const c=load(); const body='(개정 2016.10.31.) ① 인사위원회를 거친다. (신설 2016.10.31.)\n② 의견을 듣는다.';
+  assert.deepEqual([...c.raUnits(body)].filter(u=>u.lv==='h').map(u=>u.h),[1,2]);
+  const M=setup(c,[A('33','징계절차',body)]); assert.equal(c.raRuleApply(M,'제33조제1항을 삭제해줘').n,1);
+  assert.equal(M.changes[0].body,'① 삭제\n② 의견을 듣는다.');
+  assert.equal(c.raRoundTrip().ok,true);
 });
