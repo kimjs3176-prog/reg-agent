@@ -5884,6 +5884,23 @@ def _named_match(name: str, regs: list):
     return part[0] if len(part) == 1 else None
 
 
+_EDIT_NEW = re.compile(r"(?:매월|매년|주|월|연|최대|최소)?\s*(?:[\d,.]+\s*(?:만|천|백|억)?\s*(?:원|일|개월|월|년|주|시간|분|명|인|회|퍼센트|%|배|세|급|점|건)?)\s*(?:이내|이상|이하|까지)?\s*(?:으로|로|까지)(?![가-힣])")
+_EDIT_TAIL = re.compile(r"\s*(?:(?:허용|인정|가능|포함|제외|추가|삭제|신설|조정|변경|수정|개정|개선|완화|강화|확대|축소|연장|단축|상향|하향|인상|인하)(?:하도록|되도록|하게|하고|해서|하여|해)?|바꾸고|바꿔서?|바꾸어|고쳐서?|고치어|늘려서?|줄여서?|올려서?|낮춰서?|높여서?|내려서?|정비해|수\s*있게|수\s*있도록|하게)?"
+                        r"\s*(?:해\s*)?(?:주세요|주십시오|줘요?|주라|줄래|달라|바랍니다|부탁\S*|싶\S*|하자|할래|해|하기|요청)?\s*[.!~]*\s*$")
+
+
+def _edit_core(req: str) -> str:
+    """고칠 곳을 찾을 말만 — 새 값(“7일로”)과 고치라는 말(“늘려줘”)을 뗀다. “결혼 휴가를 7일로 변경해줘” → “결혼 휴가를”."""
+    t = _EDIT_NEW.sub(" ", str(req or ""))
+    for _ in range(3):
+        n = _EDIT_TAIL.sub("", t).strip()
+        if n == t:
+            break
+        t = n
+    t = re.sub(r"\s+", " ", t).strip()
+    return t if len(re.sub(r"[^가-힣A-Za-z]", "", t)) >= 2 else str(req or "")
+
+
 def _resolve_targets(plan: dict, req: str):
     """개정: 대상 내규·조문을 고른다(명시된 내규명 우선, 없으면 유사 검색).
     요청에 적은 내규명이 등록된 내규에 없으면 비슷한 내규로 조용히 바꾸지 않고 reg_missing 으로 알린다(화면은 ‘확인 필요’)."""
@@ -5914,7 +5931,16 @@ def _resolve_targets(plan: dict, req: str):
     if lost:                                        # 없는 이름은 주제로 — “여비규정” → 여비를 다룬 내규를 찾는다
         q += " " + " ".join(re.sub(_REG_NAME_SUFFIX + r"$", "", n) for n in lost)
     sim = similar_search(q, "", 15, target=True)
-    if not reg and sim["regs"]:
+    first = None                                    # 내규명을 적지 않은 지시 — 자문과 같은 찾기로 고른다(조 제목·일상어를 더 잘 맞춘다)
+    if not reg and not lost and not plan.get("repeal") and not re.search(_REQ_ART, req):   # 조 번호를 적었으면 내규명도 일부 적은 것 — 이름 맞춤을 보는 유사 검색으로
+        src = [s for s in advise_sources(_edit_core(req), cap=6)["sources"] if s.get("role") == "main"]
+        if src and find_reg(src[0]["slug"]):
+            first = src[0]
+            reg = find_reg(first["slug"])
+            plan["reasoning"].append(f"내용이 가장 가까운 「{reg['title']}」 {art_label(first['no'])}{'(' + first['title'] + ')' if first.get('title') else ''}{_josa('조', ('을', '를'))} 대상으로 선택(관련도 1위)")
+    if first:
+        pass
+    elif not reg and sim["regs"]:
         reg = find_reg(sim["regs"][0]["slug"])
         if lost:
             plan["reg_missing"] = lost[0]
@@ -5952,6 +5978,9 @@ def _resolve_targets(plan: dict, req: str):
         if g:
             top = g["articles"][0]["score"] if g["articles"] else 0
             nos = [a["no"] for a in g["articles"] if a["score"] >= top * 0.55][:3]
+        if first and first["no"] not in nos:
+            nos = [first["no"], *nos[:2]]
+        if g or nos:
             if nos:
                 plan["reasoning"].append("관련 조문: " + ", ".join(art_label(n) for n in nos) + " (내용 일치도 기준)")
     else:

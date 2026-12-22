@@ -1326,7 +1326,7 @@ function raSenPreviewX(x){ return raXChanged(x)?`<div class="ra-sen">${raIc('doc
 //    조문은 그 낱말 바로 뒤(30자 안)의 같은 단위 숫자만 바꾼다. 확정할 수 없으면 손대지 않는다(사용자가 확인·수정). ──
 const RA_VQ_UNIT='억\\s*원|천\\s*만\\s*원|백\\s*만\\s*원|만\\s*원|천\\s*원|원|일|개월|년|시간|주일|주(?![가-힣])|퍼센트|%|회|명|인|세|배|점';
 // “일수·금액·기간·한도”처럼 그 자체로는 무엇인지 모르는 말은 앞 낱말(“연차휴가 일수” → 연차휴가)을 열쇠로 쓴다
-const RA_VQ_GENERIC=/^(?:일수|금액|기간|기한|(?:보고|제출|신청|처리|정산)\s*기한|한도|횟수|시간|비율|요율|액수|상한액?|하한액?|기준액?|단가|수당액|지급액|지급률|일|액|수|이상|이하|미만|초과|이내|매월|매년|연간|현행)$/;
+const RA_VQ_GENERIC=/^(?:일수|금액|기간|기한|(?:보고|제출|신청|처리|정산)\s*기한|한도|횟수|시간|비율|요율|액수|상한액?|하한액?|기준액?|단가|수당액|지급액|지급률|일|액|수|이상|이하|미만|초과|이내|매월|매년|매주|연간|주|월|연|현행)$/;
 // 금액·기간 한 덩어리 — “2만5천원”·“25,000원”·“3만 원”·“14일”. 앞이 숫자·쉼표면(“25,000”의 “000”) 잡지 않는다
 const RA_VQ_AMT=`(?<![\\d,.])(?:\\d[\\d,]*(?:\\.\\d+)?\\s*만\\s*\\d[\\d,]*\\s*천\\s*원|\\d[\\d,]*(?:\\.\\d+)?\\s*(?:${RA_VQ_UNIT}))`;
 function raVqAmt(s){ const t=String(s||'').replace(/\s/g,'');
@@ -1346,8 +1346,8 @@ function raVqKeyWord(w){ w=String(w||''); if(/(?:을|를|은|는|의)$/.test(w))
 // 요청문의 다른 낱말(“4시간 미만”·“출산”) — 한 조 안에 같은 현행 값이 여럿일 때 어느 것인지 가리는 데 쓴다
 function raVqCtxWords(t, a, b){
   return String(t||'').replace(a,' ').replace(b,' ').replace(/제\s*\d+\s*조(?:\s*의\s*\d+)?/g,' ')
-    .split(/[^가-힣A-Za-z0-9]+/).map(w=>w.replace(/(?:에서|으로|을|를|은|는|이|가|의|에|로|도)$/,''))
-    .filter(w=>w.length>=2&&!/(?:규정|규칙|지침|세칙|요령|기준)$/.test(w)&&!RA_VQ_GENERIC.test(w)&&!/(?:줘|해|요|자|고|게|서)$/.test(w)&&!/^(?:올려|내려|바꿔|늘려|줄여|변경|조정|인상|인하|현행|현재|지금)/.test(w)); }
+    .split(/[^가-힣A-Za-z0-9]+/).map(w=>/(?:회의|강의|협의|심의|결의|동의|합의|건의|논의|문의)$/.test(w)?w:w.replace(/(?:에서|으로|을|를|은|는|이|가|의|에|로|도)$/,''))
+    .filter(w=>w.length>=2&&!/(?:규정|규칙|지침|세칙|요령|기준)$/.test(w)&&!RA_VQ_GENERIC.test(w)&&!/(?:줘|해|요|(?<!배우|근로|퇴직|담당|책임|후보|대상|계약|신청|환|감독|사용|종사)자|고|게|서)$/.test(w)&&!/^(?:올려|내려|바꿔|늘려|줄여|변경|조정|인상|인하|현행|현재|지금)/.test(w)); }
 // 값의 모양을 풀지 않고 적힌 그대로 찾아 바꾸는 지시 — 분수(100분의 5)와 단위가 달라지는 기간(180일 → 1년)
 const RA_VQ_LITV=`(?<![\\d,.])(?:\\d[\\d,]*\\s*분의\\s*\\d[\\d,]*(?:\\.\\d+)?|\\d[\\d,]*(?:\\.\\d+)?\\s*(?:${RA_VQ_UNIT}|분(?!의)))`;
 function raVqLit(t){
@@ -1360,8 +1360,11 @@ function raVqLit(t){
 }
 // 그 자리가 든 항의 번호(항이 없으면 0)
 function raHangAt(body, i){ let h=0; const re=/(?:^|\n|[.。]\s)\s*(?:[(（<＜][^()（）<>＜＞\n]{0,60}[)）>＞]\s*)*([①-⑳㉑-㉟㊱-㊿])/g; let m; while((m=re.exec(String(body||'')))&&m.index+m[0].length<=i) h=RA_HANG.indexOf(m[1])+1; return h; }
+// “월급날을 20일로” — 내규는 ‘지급일’이라고 적는다. 내규에 그 말이 그대로 있으면 두고, 없을 때만 바꿔 찾는다
+function raVqPlain(t){ return String(t||'').replace(/월급날|급여일|(?:월급|급여|보수)\s*(?:주는|나오는|받는)\s*날/g,w=>_raArts&&raArr(_raArts.articles).some(a=>(String(a.title||'')+String(a.body||'')).includes(w))?w:'지급일')
+  .replace(/돌아가(?:셨|시|신)\S*(?:\s*(?:때|경우|날))?(?:의|에)?/g,'사망').replace(/부모님/g,'부모'); }
 function raVqReq(t){
-  t=String(t||'');
+  t=raVqPlain(t);
   // ① 현행 값을 함께 적은 꼴 — “여비 2만원을 3만원으로”·“14일에서 30일로”·“2만5천원 → 3만원”: 그 값과 같은 곳만 바꾼다(다른 숫자를 건드리지 않게)
   const mo=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s*(?:을|를|은|는|이|가|의)?\\s+)?(?:현행\\s*)?(${RA_VQ_AMT})\\s*(?:이내|이상|이하|미만|초과|전|후)?\\s*(?:(?:에서|을|를|이던\\s*것을|인\\s*것을)\\s*(${RA_VQ_AMT})\\s*(?:이내|이상|이하|미만|초과|전|후)?\\s*(?:으로|로)|(?:→|->|⇒|➔)\\s*(${RA_VQ_AMT}))`));
   if(mo){ const nw=mo[3]||mo[4], ou=raVqUnitOf(mo[2]), nu=raVqUnitOf(nw), old=raVqAmt(mo[2]), val=raVqAmt(nw);
@@ -1370,12 +1373,13 @@ function raVqReq(t){
       if(key.length<2||RA_VQ_GENERIC.test(key)||/^(?:제\d+조|조문|내규|규정|현행|지급액|금액)$/.test(key)) key='';
       return {key:key||mo[2].replace(/\s/g,''), val, unit:nu, old, oldStr:mo[2].replace(/\s+/g,''), keyless:!key, ctx:raVqCtxWords(t, mo[2], nw)}; } }
   const li=raVqLit(t); if(li) return li;                             // 분수·단위가 바뀌는 값(“100분의 5를 100분의 3으로”·“180일을 1년으로”)
-  const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:이내|이하|이상|한도|범위)?\\s*(?:으로|로)`));
+  const m=t.match(new RegExp(`(?:([가-힣A-Za-z·]{2,14})\\s+)?([가-힣A-Za-z·]{1,14})\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(${RA_VQ_UNIT})\\s*(?:이내|이하|이상|한도|범위|전|후)?\\s*(?:으로|로|까지)`));
   if(!m) return null;
   const strip=w=>String(w||'').replace(/(을|를|은|는|이|가|의)$/,'');
   let key=strip(m[2]);
   if(new RegExp(`^(?:${RA_VQ_UNIT})(?:에서|이내|을|를)$`).test(key.replace(/\s/g,''))) return null;   // “일에서”·“원에서” — 단위 낱말은 찾을 말이 아니다
-  if(RA_VQ_GENERIC.test(key)){ const pv=String(m[1]||'').replace(/의$/,''); if(!pv||pv.length<2||/^(?:제\d+조|조문|내규|규정)$/.test(pv)) return null; key=pv; }
+  if(RA_VQ_GENERIC.test(key)){ const pv=String(m[1]||'').replace(/(?:을|를|은|는|의)$/,''); if(!pv||pv.length<2||/^(?:제\d+조|조문|내규|규정)$/.test(pv)) return null; key=pv;
+    if(/^(?:주|월|연|매월|매년|매주|연간)$/.test(strip(m[2]))&&RA_VQ_GENERIC.test(pv)){ const b=t.slice(0,m.index).match(/([가-힣A-Za-z·]{2,14})\s*$/), w=b?b[1].replace(/의$/,''):''; if(w.length<2||RA_VQ_GENERIC.test(w)) return null; key=w; } }   // “교육 시간을 연 40시간으로” → 교육
   if(key.length<2) return null;
   let n=parseFloat(m[3].replace(/,/g,'')), u=m[4].replace(/\s/g,'');
   if(u==='억원'||u==='천만원'||u==='백만원'){ n=raVqNum(n,u); u='원'; } else if(u==='만원'){ n*=10000; u='원'; } else if(u==='천원'){ n*=1000; u='원'; } else if(u==='퍼센트') u='%'; else if(u==='인') u='명';
@@ -1558,6 +1562,7 @@ function raXvCands(x, q, words){
       while((m=RA_XV_NUM.exec(pt.t))){
         const raw=m[1].replace(/[,.]+$/,''), us=sq(m[2]), hu=(H.map(h=>h.t).join(' ').match(/[(（]\s*(%|일|원|천원|만원|명|시간|회)\s*[)）]/)||[])[1], un=us||hu||(tu?sq(tu[1]):''), base=raVqUnitOf('0'+un);
         const v=raVqNum(raw,un==='퍼센트'?'%':un), only=sq(c.t)===sq(raw+us);
+        if(q.old==null&&((sq(us)==='일'&&/\d\s*월\s*$/.test(pt.t.slice(0,m.index)))||(!only&&pt.t.length>120))) continue;   // 날짜(“9월 2일”)·표 안의 긴 설명글은 고칠 값이 아니다
         if(q.unit&&base!==q.unit&&!(!un&&q.unit==='원'&&/,/.test(raw))) continue;
         const val=q.unit?v:raVqNum(raw,'');
         if(q.old!=null?val!==q.old:val===q.val) continue;
@@ -1567,16 +1572,19 @@ function raXvCands(x, q, words){
         words.forEach(w=>{ const inH=hs.some(t=>t.includes(w)), inR=rs.some(t=>t.includes(w)), ex=hs.includes(w)||rs.includes(w)||P===w; if(inH) col=true; if(inR||P.includes(w)) row=true;
           if(inH||inR||P.includes(w)) s+=ex?1.5:1; else if(head.includes(w)) s+=.5; });
         out.push({x, line:pt.line, at:pt.i+m.index, raw, us:m[2]||'', val, scale:q.unit&&un?raVqNum('1',un==='퍼센트'?'%':un):1, s, col, row, g:gi, c:c.c,
-          H:[...new Set(H.map(h=>h.t))].join(' '), R:[...new Set(R.filter((h,k)=>!k||R[k-1].rs>1&&R.slice(0,k).every(y=>y.rs>1)).map(h=>h.t))].join(' '), P:only?'':pre.replace(/^.*(?:,(?!\d)|[，(（:：])/,'').trim(), k:c, u:un}); } }); }); });
+          H:[...new Set(H.map(h=>h.t))].join(' '), rows:rs.join(' '),
+          R:[...new Set(R.filter((h,k)=>!k||(k===1&&G.some(y=>y!==R[0]&&y.c===R[0].c&&y.r!==R[0].r&&sq(y.t)===sq(R[0].t)))||R[k-1].rs>1&&R.slice(0,k).every(y=>y.rs>1)).map(h=>h.t))].join(' '), P:only?'':pre.replace(/^.*(?:,(?!\d)|[，(（:：])/,'').trim(), k:c, u:un}); } }); }); });
   return out;
 }
 function raXvApply(A, text, ids){
   if(!_raArts) return null; const q=raVqReq(text)||(ids?raXvBare(text):null); if(!q||q.lit) return null;
   const sq=s=>String(s||'').replace(/\s+/g,''), named=raNamedArts(text), ti=sq(_raArts.title||A.title), kw=q.keyless?'':sq(q.key);
-  const ctx=q.ctx||raVqCtxWords(text,'',''), words=[...new Set([kw,...ctx.map(sq)])].filter(w=>w.length>=2&&!/^별[표지]/.test(w)&&!ti.includes(w)&&!/^[\d,.]+/.test(w));
-  const X=raArr(_raArts.appendix).filter(x=>(ids?ids.includes(x.id):!named.length||raAppxCites(x.head).some(n=>named.includes(n)))), bodyOf=x=>{ const c=raArr(A.appx).find(y=>y.id===x.id); return c?c.type==='delete'?null:c.body:x.body; };
+  const ctx=q.ctx||raVqCtxWords(raVqPlain(text),'',''), words=[...new Set([kw,...ctx.map(sq)])].filter(w=>w.length>=2&&!/^별[표지]/.test(w)&&!ti.includes(w)&&!/^[\d,.]+/.test(w));
+  const cw=RA_VQ_COMMON.test(q.key)&&q.old==null?ctx.map(sq).filter(w=>w!==kw&&!/\d/.test(w)&&!RA_VQ_WHO.test(w)&&!RA_VQ_UP.test(w)&&!RA_VQ_DN.test(w)&&!ti.includes(w)).concat(/[가-힣]{2,}휴가$/.test(kw)&&!/^경조/.test(kw)?kw.replace(/(?:전후)?휴가$/,''):[]):[];   // “배우자 출산휴가” — 출산 행의 배우자 칸
+  const X=raArr(_raArts.appendix).filter(x=>(ids?ids.includes(x.id):q.old==null&&/^별\s*지/.test(x.id)?false:!named.length||raAppxCites(x.head).some(n=>named.includes(n)))), bodyOf=x=>{ const c=raArr(A.appx).find(y=>y.id===x.id); return c?c.type==='delete'?null:c.body:x.body; };
   let C=[]; X.forEach(x=>{ const b=bodyOf(x); if(b!=null) C.push(...raXvCands({...x,body:b},q,words)); });
   if(q.old==null) C=C.filter(c=>c.col||c.row);
+  if(cw.length) C=C.filter(c=>{ const s=sq([c.H,c.rows,c.P].join(' ')); return cw.every(w=>raVqWord(s,w)); });   // “결혼 휴가” — 결혼 행의 값만
   if(!C.length) return {q, n:0, notes:[]};
   const best=Math.max(...C.map(c=>c.s)); let pick=C.filter(c=>c.s===best);
   if(!(best>=1||(ids&&C.length===1))) pick=[];
@@ -1614,12 +1622,14 @@ const RA_VQ_UP=/늘려|늘리|확대|연장|상향|올려|올리|인상|높여|�
 // 그 낱말에 붙은 값들. 셈하는 값(“누계 8시간은 병가 1일로 계산한다”)은 고칠 값이 아니다. lim: 한도를 정한 값(“연 60일의 범위 안에서 병가를”)
 function raVqSpots(body, q){
   const s=String(body||''), K=(q.unit==='원'&&q.key.length===2?'(?<![가-힣])':'')+raVqKeyRe(q.key), U=q.unit==='원'?'(?:만\\s*원|천\\s*원|원)':q.unit==='%'?'(?:%|퍼센트)':q.unit==='명'?'(?:명|인)':q.unit, N=`(?<![\\d,.])\\d[\\d,]*(?:\\.\\d+)?\\s*${U}`, out=[];
-  const put=(i,x)=>{ if(out.some(o=>o.i===i)||/[=＝×]\s*$/.test(s.slice(0,i))) return; const post=s.slice(i+x.length);   // “(1식=8,330원)”은 셈식
-    if(/^\s*(?:은|는|을|를)?\s*\d+\s*(?:시간|분|일)/.test(post)||/^\s*(?:으로|로)\s*(?:계산|환산|본다|보아|보며|간주|산정|친다)/.test(post)||(q.noQuo&&RA_VQ_QUO.test(post))||(!q.thr&&/^\s*(?:을|를)?\s*(?:이상|초과|미만|넘)/.test(post))) return;   // “30일 이상 계속되는 경우”·“6일을 초과하면”은 조건이다
+  const put=(i,x)=>{ if(out.some(o=>o.i===i)||/[=＝×]\s*$/.test(s.slice(0,i))) return; const post=s.slice(i+x.length), pr=s.slice(0,i);   // “(1식=8,330원)”은 셈식
+    if(q.unit==='일'&&(/\d\s*월\s*$/.test(pr)||(/휴가$/.test(q.key)&&/(?:날|일)\s*(?:로?부터)\s*$/.test(pr)))) return;   // “1월 31일”은 날짜, “결혼한 날부터 30일 이내”는 쓰는 기간이지 휴가 일수가 아니다
+    if(/^\s*(?:은|는|을|를)?\s*\d+\s*(?:시간|분|일)/.test(post)||/^\s*(?:으로|로)\s*(?:계산|환산|본다|보아|보며|간주|산정|친다)/.test(post)||(q.noQuo&&RA_VQ_QUO.test(post))||(!q.thr&&/^\s*(?:[(（][^)）]*[)）])?\s*(?:을|를)?\s*(?:이상|초과|미만|넘)/.test(post))) return;   // “30일 이상 계속되는 경우”·“6일을 초과하면”은 조건이다
     const v=raVqAmt(x); if(!isFinite(v)||v===q.val||(q.dir>0&&v>q.val)||(q.dir<0&&v<q.val)) return;
     out.push({i, s:x, v, lim:/^\s*(?:의\s*)?(?:범위|한도|이내)/.test(post)}); };
   let m; const a=new RegExp(`${K}[^\\n.。]{0,30}?(${N})`,'g'); while((m=a.exec(s))) put(m.index+m[0].length-m[1].length, m[1]);
   const b=new RegExp(`(${N})\\s*(?:의\\s*)?(?:범위|한도|이내)[^\\n.。,]{0,14}?${K}`,'g'); while((m=b.exec(s))) put(m.index, m[1]);
+  if(/^(?:통지|통보|제출|신고|신청|보고|청구|요구|공고)$/.test(q.key)){ const d=new RegExp(`(${N})\\s*(?:이내|이전|전)(?:까지)?(?:에)?[^\\n.。]{0,40}?${K}`,'g'); while((m=d.exec(s))) put(m.index, m[1]); }   // “회의 개최 7일 전까지 일시·장소를 정하여 … 통지하여야 한다”
   if(!out.length){ const c=new RegExp(`(${N})(?:\\s*간)?(?:\\s*의)?\\s*(?:[가-힣]{1,4}\\s+)?${K}`,'g'); while((m=c.exec(s))) put(m.index, m[1]); }
   return out.sort((x,y)=>x.i-y.i); }
 // 조 제목이 그 말일 때(“징계 시효” ↔ 제51조(징계사유의 시효)) — 첫 항의 본문(괄호·단서 밖)에 같은 단위의 값이 하나뿐이면 그 값
@@ -1637,7 +1647,7 @@ function raVqByTitle(c, q){
   const s=String(c.body||''), h0=s.match(/^\s*제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（][^)）]*[)）]/), st=h0?h0[0].length:0;
   let en=s.search(/②/); if(en<0) en=s.length; const d=s.slice(st,en).search(/(?:다만|단)\s*[,，]/); if(d>=0) en=Math.min(en,st+d);
   const out=[]; let m; const re=new RegExp(RA_VQ_AMT,'g'); re.lastIndex=st;
-  while((m=re.exec(s))&&m.index<en){ const pre=s.slice(st,m.index), dep=(pre.match(/[(（<＜]/g)||[]).length-(pre.match(/[)）>＞]/g)||[]).length; if(dep>0||raVqUnitOf(m[0])!==q.unit) continue; out.push({i:m.index,s:m[0],v:raVqAmt(m[0])}); }
+  while((m=re.exec(s))&&m.index<en){ const pre=s.slice(st,m.index), dep=(pre.match(/[(（<＜]/g)||[]).length-(pre.match(/[)）>＞]/g)||[]).length; if(dep>0||raVqUnitOf(m[0])!==q.unit||/\d\s*월\s*$/.test(pre)) continue; out.push({i:m.index,s:m[0],v:raVqAmt(m[0])}); }
   if(new Set(out.map(o=>o.v)).size!==1) return []; const v=out[0].v; return v===q.val||(q.dir>0&&v>q.val)||(q.dir<0&&v<q.val)?[]:out; }
 // 지시문이 조 제목을 통째로 말했으면 그 조 — “연봉 감액 기준을 2일로”를 끝말(“감액”)만으로 찾아 다른 조를 고치지 않게
 function raSaidTitle(t, one){
@@ -1656,6 +1666,31 @@ function raSaidOne(A, no, q){
   A.valNote=`${raLbl(no)}(${o.title})에 하나뿐인 ${old}${raJosa(old,['을','를'])} ${neu}${raJosa(neu,['으로','로'])} 바꿨습니다. 맞는지 확인하세요(다른 곳은 바꾸지 않았습니다).`;
   if(!String(A.purpose||'').trim()||/의 내용을 정비하려는 것임\.$/.test(A.purpose)) A.purpose=`${o.title}에 관한 기준 ${old}${raJosa(old,['을','를'])} ${neu}${raJosa(neu,['으로','로'])} 조정하려는 것임.`;
   return {q, n:1, notes:[`${raLbl(no)} ${old} → ${neu}`]}; }
+// “결혼 휴가를 7일로” — 휴가·신고처럼 여러 제도에 두루 쓰는 말은, 앞에 적은 말(결혼)이 그 값 둘레(문장·항의 첫 줄·조 제목)에 있을 때만 그 값이다.
+// 없으면 다른 제도의 값(포상휴가 10일)일 수 있으므로 바꾸지 않는다
+const RA_VQ_COMMON=/^(?:휴가|출산휴가|출산전후휴가|경조사?휴가|휴직|신고|신청|제출|보고|통보|통지|승인|허가|지급|수당|위원|임기|처리|보존|계약|교육|근무|수수료|출장|심의|회의)$/, RA_VQ_WHO=/^(?:직원|임직원|임원|우리|기관|회사|때|경우|관련|대상|최대|최소|이제|앞으로|모든|전체|내규)$/;
+function raVqWord(s, w){ return w==='부모'?/(?<!조)부모/.test(s):s.includes(w); }   // “조부모”는 부모가 아니다
+// “본인이 결혼하는 경우: 5일” — 휴가 일수를 경우마다 호로 적은 조. 말한 낱말이 모두 든 호의 첫 값(괄호 밖)
+function raVqCases(live, q, W){
+  const ws=[...new Set(W.concat(q.key.replace(/(?:전후)?휴가$/,'').replace(/^경조사?$/,'')))].filter(w=>w.length>=2), out=[]; if(!/휴가$/.test(q.key)||!ws.length) return out; const sq=s=>String(s||'').replace(/\s+/g,'');
+  live.forEach(c=>{ const s=String(c.body||''); if(!/휴가/.test(String(c.title||'')+s)) return; const L=[]; let at=0;
+    s.split('\n').forEach(ln=>{ const i0=at; at+=ln.length+1; const m=ln.match(/^\s*(?:\d{1,2}|[가-하])\s*\.(?!\d)([^:：\n]{2,60})[:：]\s*/); if(!m||!ws.every(w=>raVqWord(sq(m[1]),w))) return;
+      const v=ln.slice(m[0].length).match(new RegExp('^[^(（\\d]{0,12}?('+RA_VQ_AMT+')')); if(!v) return; const x=v[1], n=raVqAmt(x), u=raVqUnitOf(x)===q.unit; if(!u&&!/일|주|개월|월/.test(raVqUnitOf(x))) return; if(u&&(n===q.val||(q.dir>0&&n>q.val)||(q.dir<0&&n<q.val))) return;                                   // 단위가 달라도(“본인의 결혼: 1주일”) 후보로 세어, 남은 자녀 결혼 1일을 그 값으로 잘못 고르지 않게
+      L.push({u, i:i0+m[0].length+v[0].length-x.length, s:x, v:n, lbl:`${raLbl(c.no)} “${m[1].trim()}” ${x}`}); });
+    if(L.length) out.push({c,L}); });
+  return out; }
+function raVqNarrow(sp, q, tx){
+  if(!RA_VQ_COMMON.test(q.key)) return sp; const sq=s=>String(s||'').replace(/[\s·ㆍ․‧･]+/g,''), ti=sq(_raArts&&_raArts.title);
+  const W=[...new Set(raVqCtxWords(raVqPlain(tx),'','').map(sq))].filter(w=>w!==q.key&&!/\d/.test(w)&&!RA_VQ_WHO.test(w)&&!RA_VQ_UP.test(w)&&!RA_VQ_DN.test(w)&&!ti.includes(w)); if(!W.length) return sp; q.ctxW=W;
+  const cs=raVqCases(sp.map(x=>x.c),q,W), all=cs.flatMap(x=>x.L); if(all.length===1&&all[0].u) return sp.map(x=>cs.find(y=>y.c===x.c)||{c:x.c,L:[]});
+  if(all.length){ q.cases=all.map(o=>o.lbl); return sp.map(x=>({c:x.c,L:[]})); }
+  if(!sp.some(x=>x.L.length)) return sp;
+  const lv1=/휴가$/.test(q.key), has=s=>W[lv1?'every':'some'](w=>raVqWord(sq(s),w)), full=sp.filter(x=>[...W,q.key].every(w=>sq(x.c.title).includes(w)));   // 말한 낱말이 모두 제목에 든 조가 있으면 그 조의 값만
+  const out=(full.length?sp.filter(x=>full.includes(x)):sp).map(x=>{ const lv=x.L.map(o=>{ const s=String(x.c.body||''), pre=s.slice(0,o.i), k=Math.max(...[...pre].map((ch,i)=>/[①-⑳]/.test(ch)?i:-1),0);
+      return has(raVqSentence(s,o.i))?2:has(s.slice(k).split('\n')[0])||has(x.c.title)?1:0; }); return {c:x.c, L:x.L, lv}; });
+  const top=Math.max(0,...out.flatMap(x=>x.lv)); if(!top){ q.unsure=W;
+    q.unsureAt=sp.filter(x=>x.L.length).map(x=>`${raLbl(x.c.no)} ${[...new Set(x.L.map(o=>o.s.replace(/\s+/g,'')))].join('·')}`); return sp.map(x=>({c:x.c,L:[]})); }
+  return sp.map(x=>{ const y=out.find(z=>z.c===x.c); return {c:x.c, L:y?y.L.filter((o,i)=>y.lv[i]===top):[]}; }); }
 function raVqApply(A, text, only){
   const q=raVqReq(text); if(!q) return null;
   q.noQuo=q.unit==='명'&&!/출석|참석|찬성|정족수|의결|개의/.test(String(text));
@@ -1667,11 +1702,13 @@ function raVqApply(A, text, only){
   A.vqLog=null;
   const neuOf=o=>raVqFmt(q.val,o.replace(/[^\d,.]/g,''),o.replace(/[\d,.\s]/g,''));
   const live=A.changes.filter(c=>c.type!=='delete'&&(!only||c.no===only)); let sp=live.map(c=>({c, L:raVqSpots(c.body,q)}));
+  if(!only&&!raNamedArts(tx).length) sp=raVqNarrow(sp,q,tx);
+  if(q.cases){ A.valNote=`“${q.ctxW.join(' ')}”에 맞는 값이 ${q.cases.length}곳(${q.cases.slice(0,4).join(' / ')})이라 어느 것인지 정하지 않았습니다. 누구의 경우인지 함께 적어 다시 요청하거나(예: “본인 결혼 휴가를 7일로”) 아래 칸에서 직접 고치세요.`; return {q, n:0, notes:[], ambiguous:q.cases}; }
   if(sp.some(x=>x.L.some(o=>o.lim))&&new Set(sp.flatMap(x=>x.L.map(o=>o.v))).size>1) sp=sp.map(x=>({c:x.c, L:x.L.filter(o=>o.lim)}));   // 값이 여럿이면 한도를 정한 값만
-  if(!sp.some(x=>x.L.length)) sp=live.map(c=>({c, L:raVqByTitle(c,q)}));
+  if(!sp.some(x=>x.L.length)&&!q.unsure&&!q.ctxW) sp=live.map(c=>({c, L:raVqByTitle(c,q)}));
   sp.forEach(({c,L})=>{ const r=raVqSwap(c.body,L,q.val); if(r.n){ const neu=neuOf(r.olds[0]); plan.push([c,r.body,r.olds,`${raLbl(c.no)} ${r.olds.join('·')} → ${neu}`,0,{col:'',where:'',old:[...new Set(r.olds)].join('·'),neu}]); } });
   const place=q.unit==='원'?raVqPlace(tx):'';
-  raArr(A.appx).forEach(x=>{ if(x.type==='delete'||(only&&!raAppxCites(x.head).includes(only))) return; const t=place?null:raVqInTable(x.body,q);
+  raArr(A.appx).forEach(x=>{ if(x.type==='delete'||q.ctxW||/^별\s*지/.test(x.id)||(only&&!raAppxCites(x.head).includes(only))) return; const t=place?null:raVqInTable(x.body,q);
     if(place){ const L=raVqPlaceSpots(x.body,q,place); if(!L.length) return; const olds=L.map(o=>o.s), neu=q.val.toLocaleString('en-US'); let b=String(x.body); [...L].reverse().forEach(o=>{ b=b.slice(0,o.i)+neu+b.slice(o.i+o.s.length); });
       plan.push([x,b,olds.map(o=>o+'원'),`${x.id} ${olds.join('·')} → ${neu}`,1,{col:'',where:'',old:[...new Set(olds)].join('·')+'원',neu:neu+'원'}]); return; }
     const r=t&&t.n?t:raVqSwap(x.body,raVqSpots(x.body,q),q.val);
@@ -1918,7 +1955,7 @@ function raRuleApply1(A, text){
   if(raVqReq(t)){ let r=raVqApply(A,t);
     if(r&&!r.n&&!r.ambiguous&&r.q.old==null){                      // 현행 값을 적은 지시는 raVqOldApply가 범위·후보를 이미 다 정했다
       if(named.length){ named.forEach(no=>{ if(!A.changes.some(c=>c.no===no)){ const o=raOld(no); A.sel[no]=true; A.changes.push({type:'modify',no,title:o.title,body:o.body,why:''}); } }); raAppxForArts(named); r=raVqApply(A,t); }   // 지정한 조와 그 조의 별표 안에서만
-      else { const w=raArr(r.q.fullW), add=raRuleEnsure(A,w.length>1?x=>x.includes(r.q.key)||(x.length<60&&w.every(y=>raVqKeyNear(x,y))):r.q.key,r.q.key); r=raVqApply(A,t); if(!(r&&r.n)) raRuleUndo(A,add); } }
+      else { const w=raArr(r.q.fullW), add=raRuleEnsure(A,/^[가-힣]{2,}휴가$/.test(r.q.key)&&RA_VQ_COMMON.test(r.q.key)?x=>x.includes(r.q.key)||/경조|청원\s*휴가|특별\s*휴가/.test(x):w.length>1?x=>x.includes(r.q.key)||(x.length<60&&w.every(y=>raVqKeyNear(x,y))):r.q.key,r.q.key); r=raVqApply(A,t); if(!(r&&r.n)) raRuleUndo(A,add); } }
     if(r&&(r.n||r.ambiguous)) return r;
     const xr=nx.length?null:raXvApply(A,t,null); if(xr&&(xr.n||xr.ambiguous)) return xr;   // 조문에 없으면 별표의 표에서
     const s1=named.length||nx.length||raVqReq(t).old!=null?'':raSaidTitle(t,1), r1=s1?raSaidOne(A,s1,raVqReq(t)):null; if(r1) return r1;   // “이의신청 기준을 60일로” — 조 제목이 그 말이고 값이 하나뿐
@@ -4025,10 +4062,10 @@ async function raAgAmend(P, step, fin, stop){
       RA.agent.done={title:`「${A.title}」에 “${vr.rep.a}”${raJosa(vr.rep.a,['이','가'])} 없습니다`,sub:`모든 ${RA_ORG.reg_word}에서 찾아 바꾸려면 일괄 정비를 쓰세요.`,
         acts:[[`모든 ${RA_ORG.reg_word}에서 찾기(일괄 정비)`,"raAgentGoBulk()",1],['개정 화면 열기',"RA.amend.step=1;raTab('amend')"]]};
       return; }
-    fin(s,'대상 조문'+(relX.length?'과 관련 별표를':'을')+' 수정안 칸에 담았습니다. '+(vr&&vr.delMiss?_e(vr.delMiss)+' ':vr&&vr.ambiguous?`${vr.q.old!=null?`현행 “${_e(vr.q.oldStr)}”${raJosa(vr.q.oldStr,['이','가'])} 여러 곳에 있어`:`“${_e(vr.q.key)}” 값이 여러 곳에 서로 다르게 있어`}(${vr.ambiguous.slice(0,4).map(x=>_e(x.replace(/ → .*$/,''))).join(' / ')}) 어느 것인지 추측하지 않고 그대로 두었습니다. 조 번호를 넣어 다시 요청하거나 직접 고치세요. `:vr&&vr.q?`${vr.q.old!=null?`현행 “${_e(vr.q.oldStr)}”${vr.q.keyless?'':`(${_e(vr.q.key)})`}이 들어 있는 곳`:`“${_e(vr.q.key)}” 값이 들어 있는 곳`}을 찾지 못해 바꾸지 않았습니다${vr.q.old==null&&raNear(vr.q.key).length?` — 이 ${_e(RA_ORG.reg_word)}에 있는 비슷한 말: ${raNear(vr.q.key).map(w=>'“'+_e(w)+'”').join(', ')}`:'(조 번호·용어를 확인하세요)'}. `:'')+'문장을 고친 뒤 확인·검토 단계로 넘어가세요.','warn');
+    fin(s,'대상 조문'+(relX.length?'과 관련 별표를':'을')+' 수정안 칸에 담았습니다. '+(vr&&vr.delMiss?_e(vr.delMiss)+' ':vr&&vr.ambiguous?`${vr.q.old!=null?`현행 “${_e(vr.q.oldStr)}”${raJosa(vr.q.oldStr,['이','가'])} 여러 곳에 있어`:`“${_e(vr.q.key)}” 값이 여러 곳에 서로 다르게 있어`}(${vr.ambiguous.slice(0,4).map(x=>_e(x.replace(/ → .*$/,''))).join(' / ')}) 어느 것인지 추측하지 않고 그대로 두었습니다. 조 번호를 넣어 다시 요청하거나 직접 고치세요. `:vr&&vr.q?`${vr.q.old!=null?`현행 “${_e(vr.q.oldStr)}”${vr.q.keyless?'':`(${_e(vr.q.key)})`}이 들어 있는 곳`:`“${_e(vr.q.key)}” 값이 들어 있는 곳`}을 찾지 못해 바꾸지 않았습니다${vr.q.unsure?` — ${_e(vr.q.unsureAt.slice(0,3).join(', '))}이 있지만 “${_e(vr.q.unsure[0])}”에 관한 값인지 분명하지 않습니다`:vr.q.old==null&&raNear(vr.q.key).length?` — 이 ${_e(RA_ORG.reg_word)}에 있는 비슷한 말: ${raNear(vr.q.key).map(w=>'“'+_e(w)+'”').join(', ')}`:'(조 번호·용어를 확인하세요)'}. `:'')+'문장을 고친 뒤 확인·검토 단계로 넘어가세요.','warn');
     A.step=1;
     // 수치 지시를 못 바꾼 이유를 결론 줄에 올린다 — 단계 안내까지 내려 읽지 않아도 다음 행동을 알 수 있게(비슷한 말로 바로 다시 요청)
-    const vq=vr&&vr.q, near=vq&&!vr.ambiguous&&vr.q.old==null?raNear(vr.q.key).filter(w=>/^[가-힣]+$/.test(w)).slice(0,2):[];
+    const vq=vr&&vr.q, near=vq&&!vr.ambiguous&&!vr.q.unsure&&vr.q.old==null?raNear(vr.q.key).filter(w=>/^[가-힣]+$/.test(w)).slice(0,2):[];
     _raRetryKey=vq?vr.q.key:null;
     const inX=vq&&!vr.ambiguous?raAppxHas(vr.q.key):[];
     if(inX.length){                                                 // 표에 있는 값 — 별표를 고치기 단계에 담아 바로 고치게 한다
@@ -4041,7 +4078,7 @@ async function raAgAmend(P, step, fin, stop){
       _raSave(); return; }
     RA.agent.done=vq&&vr.ambiguous?{title:vr.q.old!=null?`현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['이','가'])} 여러 곳에 있어 그대로 두었습니다`:`“${vr.q.key}” 값이 여러 곳에 서로 달라 그대로 두었습니다`,sub:`${vr.ambiguous.slice(0,4).map(x=>x.replace(/ → .*$/,'')).join(' / ')}${vr.ambiguous.length>4?' 외':''} — 어느 값인지 추측하지 않았습니다. 고치기 단계에서 해당 값을 직접 고치세요.`,
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]}
-      :vq?{title:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
+      :vq?{title:vr.q.old!=null?`「${A.title}」에서 현행 ${vr.q.oldStr}${raJosa(vr.q.oldStr,['을','를'])} 찾지 못했습니다`:vr.q.unsure?`“${vr.q.unsure[0]}”에 관한 ${vr.q.key} 값을 찾지 못해 그대로 두었습니다`:`「${A.title}」에서 “${vr.q.key}” 값을 찾지 못했습니다`,sub:vr.q.unsure?`${vr.q.unsureAt.slice(0,3).join(', ')} 값은 다른 경우의 ${vr.q.key}일 수 있습니다. 맞으면 조 번호를 넣어 다시 요청하세요.`:near.length?`이 ${RA_ORG.reg_word}에는 ${near.map(w=>'“'+w+'”').join(', ')}${raJosa(near[near.length-1],['이','가'])} 있습니다. 그 말로 다시 요청하거나 고치기 단계에서 직접 고치세요.`:'조 번호·용어를 확인해 다시 요청하거나 고치기 단계에서 직접 고치세요.',
         acts:near.map((w,i)=>[`“${w}”${raJosa(w,['으로','로'])} 다시 요청`,`raAgentRetryKey('${w}')`,i?0:1]).concat([['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",near.length?0:1]])}
       :{title:`「${A.title}」 개정 대상 조문을 준비했습니다`,sub:'결과 화면의 “고치기” 단계에서 조문 문장을 고치면 대비표·개정문·문서가 바로 만들어집니다.',
         acts:[['고치기 단계 열기',"RA.amend.step=1;raTab('amend')",1]]};
