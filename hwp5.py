@@ -164,6 +164,8 @@ def pdf_gap_keys(ref: str, ctx: int = 3) -> set:
     keys = set()
     for ln in (ref or "").split("\n"):
         for seg in re.split(r" {6,}", ln):           # 단 사이(넓은 빈칸)는 낱말 사이가 아니다
+            if re.fullmatch(r"\s*[가-힣](?: {1,5}[가-힣]){3,}\s*", seg):
+                continue                             # 글자마다 띄운 제목(“차 량 관 리 규 정”) — 낱말 사이가 아니다
             s, gaps = _gaps(seg)
             for i in gaps:
                 if 0 < i < len(s):

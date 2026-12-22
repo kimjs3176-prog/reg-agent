@@ -433,8 +433,29 @@ _PT_DEL_HEAD = re.compile(r"\s*[<＜〔\[【［]?\s*(?:삭\s*제|종전)")
 _PT_DEL_RAW = re.compile(r"^[<＜〈〔\[(（]?\s*삭\s*제")
 _PT_DEL_TITLE = re.compile(r"\s*삭\s*제\s*")
 # 조 제목 자리에 개정 표기만 남은 삭제 조 — ‘제7조의5(2019.9.24. 본조삭제)’, ‘제3조(2020. 1. 1. 삭제)’
-_PT_DEL_TITLE_NOTE = re.compile(r"\s*(?:\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*,?\s*)+(?:본\s*조\s*)?삭\s*제\s*|\s*본\s*조\s*삭\s*제\s*")
+_PT_DEL_TITLE_NOTE = re.compile(r"\s*[’‘']?(?:\d{2}(?:\d{2})?\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*,?\s*)+(?:본\s*조\s*)?삭\s*제\s*|\s*본\s*조\s*삭\s*제\s*")
 _PT_DEL_BODY = re.compile(r"^[<＜〈〔\[【［]?\s*(?:삭\s*제|종전)\s*[〕\]】］〉>＞]?\s*(?:[<＜〈〔\[(（][^\n]{0,40}[>＞〉〕\])）]|\d{4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?)?\s*$")
+
+
+_PT_DEL_NOTES = re.compile(r"\s*[’‘']?\d{2,4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*(?:전문\s*|본\s*조\s*)?(?:개정|신설)\s*")   # “(81.3.5.개정)(86.1.1.삭제)”
+_PT_DEL_LAST = re.compile(r"\s*(?:[(（][^()（）\n]{0,60}[)）]\s*)*[(（]\s*[’‘']?\d{2,4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*삭\s*제\s*[)）]\s*$")
+# 한 줄에 묶어 지운 조 — “제 14 조 및 제 15 조 (95.3.25.삭제)”, “제269조 내지 제270조 삭제 <2020.1.1.>”
+_PT_DEL_RANGE = re.compile(
+    r"제\s*(\d{1,4})\s*조\s*(내지|부터|및|[~∼～․ㆍ·,-])\s*제\s*(\d{1,4})\s*조(?:\s*까지)?\s*"
+    r"(?:[(（<＜〔\[]\s*[’‘']?(?:\d{2,4}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?\s*)?삭\s*제[^()（）<>＜＞〔〕\[\]]{0,30}[)）>＞〕\]]"
+    r"|삭\s*제\s*(?:[(（<＜〔\[][^()（）<>＜＞〔〕\[\]]{0,40}[)）>＞〕\]])?)\s*$")
+
+
+def _split_del_range(ln: str) -> list:
+    """묶어 지운 조를 조마다 한 줄(“제14조 삭제”)로 편다. 아니면 그대로."""
+    m = _PT_DEL_RANGE.search(ln)
+    if not m or m.start() and not re.search(r"[)）>＞〕\].。]\s*$|삭\s*제\s*$", ln[:m.start()]):
+        return [ln]
+    a, b = int(m.group(1)), int(m.group(3))
+    if not a < b <= a + 60 or m.group(2) in ("및", ",", "·", "ㆍ", "․") and b != a + 1:
+        return [ln]
+    head = ln[:m.start()].strip()
+    return ([head] if head else []) + [f"제{n}조 삭제" for n in range(a, b + 1)]
 
 
 def _cite_continues(lines: list, i: int, rest: str) -> bool:
@@ -533,6 +554,7 @@ def parse_text(text: str, clean: bool = True) -> dict:
                 split_lines.append(ln[cut:p].strip())
             cut = p
         split_lines.append(ln[cut:].strip())
+    split_lines = [x for ln in split_lines for x in (_split_del_range(ln) if "삭" in ln else [ln])]
 
     split_lines = _drop_toc(split_lines)
     arts, chapters = [], []
@@ -610,7 +632,8 @@ def parse_text(text: str, clean: bool = True) -> dict:
         deleted = (not body and (not a["title"] or bool(_PT_DEL_RAW.match(raw)))) \
             or bool((_PT_DEL_TITLE.fullmatch(a["title"]) or _PT_DEL_TITLE_NOTE.fullmatch(a["title"]))
                     and not _ANNOT_ONLY.sub("", body).strip()) \
-            or bool(_PT_DEL_BODY.match(body))
+            or bool(_PT_DEL_BODY.match(body)) \
+            or bool(_PT_DEL_NOTES.fullmatch(a["title"]) and _PT_DEL_LAST.match(raw))
         out.append({"no": a["no"], "title": a["title"], "body": body,
                     "chapter": a["chapter"], "deleted": deleted})
     return {"articles": out, "chapters": chapters, "addenda": "\n".join(add),
@@ -697,8 +720,11 @@ def all_regs() -> list:
 _NK_RE = re.compile(r"[\s·ㆍ․_]")
 
 
+_NK_NO = re.compile(r"^\s*\d{1,4}(?:-\d{1,3})?\.\s*(?=[가-힣])")   # 이름 앞 분류 번호(“302. 직제규정시행세칙”) — 본문은 번호 없이 인용한다
+
+
 def _nk(s: str) -> str:
-    return _NK_RE.sub("", s or "").lower()
+    return _NK_RE.sub("", _NK_NO.sub("", s or "")).lower()
 
 
 def find_reg(slug: str = "", title: str = ""):
@@ -1100,8 +1126,8 @@ _L_HANG = re.compile(r"(?:^|\n|[.。]\s+|" + _L_REVNOTE + r")\s*([" + _HANG_CH +
 _L_HANG_SPLIT = re.compile(r"(?:^|\n)\s*[" + _HANG_CH + "]")
 _L_HO = re.compile(r"(?:^|\n)\s*(\d{1,2})\.(?!\d)")
 _L_HO2 = re.compile(r"(?:^|\n|[.:：다]\s+|\s/\s|\s)(\d{1,2})\.(?!\d)\s*(?=\S)")
-_L_HO_SPLIT = re.compile(r"(?:^|\n)\s*\d{1,2}\.(?!\d)")
-_L_MOK = re.compile(r"(?:^|\n)\s*([가-하])\.\s")
+_L_HO_SPLIT = re.compile(r"(?:^|\n)\s*\d{1,2}(?:의\s?\d{1,2})?\.(?!\d)")      # “1의2.”(가지 호)에서도 목은 “가”부터 다시
+_L_MOK = re.compile(r"(?:^|\n)\s*([가-하])\.(?!\d)")      # “가.“기준연봉”이란”처럼 붙여 쓴 목도 센다
 _L_XREF_HEAD = re.compile(r"\s*(?:\(\s*이하[^)]{0,30}\)\s*)?제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
 _L_LAW_TITLE_CITE = re.compile(r"(?:법|령|규칙)\s*」?\s*(?:부\s*칙\s*(?:<[^>]{0,40}>)?\s*)?제\s*\d+\s*조(?:\s*의\s*\d+)?\s*\([^)]{0,60}\)")
 _L_APPX_SKIP = re.compile(r"부\s*칙|다른\s*내규의\s*개정|해당\s*조항\s*중|종전의|시행\s*당시")
@@ -1178,7 +1204,9 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         hangs = [c for c in _L_HANG.findall(body)]
         if hangs:
             exp = _HANG_CH[:len(hangs)]
-            if "".join(hangs) != exp:
+            if len(hangs) >= 1 and "".join(hangs) == _HANG_CH[1:len(hangs) + 1]:
+                add("warn", "hang", no, f"{lbl}의 첫 항에 ①이 없습니다({' '.join(hangs)}부터 시작).")
+            elif "".join(hangs) != exp:
                 add("error", "hang", no, f"{lbl}의 항 번호 순서가 맞지 않습니다({' '.join(hangs)}).")
             if len(hangs) == 1:
                 add("info", "hang1", no, f"{lbl}에 항이 ①만 있습니다. 항이 하나면 번호를 붙이지 않습니다.")
@@ -1192,7 +1220,7 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
             if hos and hos != list(range(1, len(hos) + 1)):
                 add("warn", "ho", no, f"{lbl}의 호 번호가 1부터 차례대로가 아닙니다({', '.join(map(str, hos))}).")
             for hseg in _L_HO_SPLIT.split(seg):          # 목은 호마다 “가”부터 다시
-                moks = _L_MOK.findall(hseg)
+                moks = [x for x in _L_MOK.findall(hseg) if x in _MOK_CH]   # “대출 서↵류. 다만”처럼 줄이 끊긴 낱말은 목이 아니다
                 if moks:
                     expm = "".join(_MOK_CH[:len(moks)])
                     if "".join(moks) != expm and len(moks) <= len(_MOK_CH):
@@ -1354,14 +1382,14 @@ def lint_articles(arts: list, addenda: str = "", appendix: str = "", title: str 
         _OPEN = r"[\[［〔❲【<〈＜(（]\s*"                  # “(별지 제1호 서식)”도 서식 머리로 본다
         cited = own_cites(r"별표\s*(\d+)")
         exist = set(re.findall(_OPEN + r"별표\s*(\d+)", appendix or ""))
-        for c in sorted(cited - exist, key=int):
+        for c in sorted((c for c in cited - exist if int(c)), key=int):
             if appendix or exist:
-                add("warn", "appx", "", f"본문에서 [별표 {c}]를 인용하지만 별표가 없습니다.")
+                add("warn", "appx", "", f"본문에서 별표 {c}{_josa(c, ('을', '를'))} 인용하지만 별표가 없습니다.")
         cited_f = own_cites(r"별지\s*제?\s*(\d+)\s*호")
         exist_f = set(re.findall(_OPEN + r"별지\s*제?\s*(\d+)\s*호", appendix or ""))
         for c in sorted(cited_f - exist_f, key=int):
             if appendix or exist_f:
-                add("warn", "appx", "", f"본문에서 [별지 제{c}호 서식]을 인용하지만 서식이 없습니다.")
+                add("warn", "appx", "", f"본문에서 별지 제{c}호 서식을 인용하지만 서식이 없습니다.")
     order = {"error": 0, "warn": 1, "info": 2}
     issues.sort(key=lambda x: (order.get(x["level"], 3), art_key(x["no"])))
     return issues

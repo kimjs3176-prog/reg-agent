@@ -529,7 +529,7 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
         if os.path.splitext(fname)[1].lower() == ".pdf":
-            text = A.pdf_drop_running_foot(A.pdf_drop_running_heads(text, title))  # '여비규정611-4' 쪽머리·'인사0100 - 11' 쪽 꼬리말
+            text = A.pdf_tidy(text, title)  # '여비규정611-4' 쪽머리·'인사0100 - 11' 쪽 꼬리말
         conv = N._convert_upload(f"{title}.txt", (text or "").encode("utf-8"), title, meta) if (text or "").strip() else \
             {"view_html": f"<!doctype html><meta charset=utf-8><title>{_html_escape(title)}</title><p>본문을 읽지 못했습니다. 원본 파일을 내려받아 보세요.</p>",
              "text": ""}
@@ -694,7 +694,7 @@ def _repair(item: dict) -> dict:
     e = item.get("entry") or {}
     fixed = A.pdf_unscramble(t) if A.pdf_scrambled(t) else t
     if str(e.get("orig_ext") or "").lower() == ".pdf":   # PDF 공시본 — 맨 앞 목차·쪽머리('여비규정611-4')를 뗀다
-        fixed = A.pdf_drop_running_foot(A.pdf_drop_running_heads(A.pdf_drop_toc(fixed), str(e.get("title") or "")))
+        fixed = A.pdf_tidy(fixed, str(e.get("title") or ""))
     fixed = A.drop_toc_block(fixed)                      # '목 차' 아래 조 머리만 늘어선 목차(한/글 공시본도)
     if fixed == t:
         return item
