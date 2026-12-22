@@ -439,6 +439,19 @@ _MST_TAGS  = ("법령MST", "법령Mst", "행정규칙MST", "행정규칙Mst", "l
 _NAME_TAGS = ("법령명한글", "법령명", "행정규칙명")
 
 
+_LAW_DOTS = "·ㆍ‧･・∙•"
+
+
+def _law_key(s: str) -> str:
+    """법령명 견주기용 — 띄어쓰기와 가운뎃점(·ㆍ‧ 등 글꼴마다 다른 점)을 뺀다(api_server._name_key 와 같은 기준)."""
+    return re.sub(f"[\\s{_LAW_DOTS}]+", "", s or "").lower()
+
+
+def _law_dot_variants(name: str) -> list:
+    """가운뎃점이 든 이름의 검색어 — 법제처 법령 표기(ㆍ) 먼저, 행정규칙에 섞여 있는 키보드 표기(·)는 그다음."""
+    return list(dict.fromkeys(re.sub(f"\\s*[{_LAW_DOTS}]\\s*", d, name or "").strip() for d in "ㆍ·"))
+
+
 def _mst_of(item: ET.Element) -> str:
     for tag in _MST_TAGS:
         v = (item.findtext(tag) or "").strip()
@@ -479,11 +492,17 @@ def _lookup_law_live(law_name: str, target: str = "law") -> dict:
     """
     out = {"mst": "", "id": "", "name": "", "rank": 99}
     try:
-        root = _law_get_xml("lawSearch.do",
-                            {"target": target, "query": law_name, "display": "30"})
-        items = [el for el in root if _mst_of(el)] or \
-                [el for el in root.iter() if el is not root and _mst_of(el)]
-        want = _norm_key(law_name)
+        want = _law_key(law_name)
+        root, items = None, []
+        for qv in _law_dot_variants(law_name):     # 앞 표기로 같은 이름을 못 찾을 때만 다음 표기로 다시 찾는다
+            r = _law_get_xml("lawSearch.do", {"target": target, "query": qv, "display": "30"})
+            got = [el for el in r if _mst_of(el)] or \
+                  [el for el in r.iter() if el is not r and _mst_of(el)]
+            exact = any(_law_key(el.findtext(t) or "") == want for el in got for t in _NAME_TAGS)
+            if root is None or exact or (got and not items):
+                root, items = r, got
+            if exact:
+                break
         today = time.strftime("%Y%m%d")
 
         def _txt(it, *tags):
@@ -496,7 +515,7 @@ def _lookup_law_live(law_name: str, target: str = "law") -> dict:
         best_key = None
         for it in items:
             nm = _txt(it, *_NAME_TAGS)
-            n = _norm_key(nm)
+            n = _law_key(nm)
             rank = (0 if n == want else            # 완전 일치
                     1 if n.startswith(want) else   # '특허법 시행령' 류
                     2 if want in n else 3)         # 부분 포함 → 무관
@@ -1033,7 +1052,7 @@ def search_laws():
             try:
                 d = _law_get_json({"target": "admrul", "query": query, "display": "10"},
                                   timeout=(5, 10))
-                ls = d.get("LawSearch", {})
+                ls = d.get("AdmRulSearch") or d.get("LawSearch") or {}      # 행정규칙은 루트가 AdmRulSearch
                 items = ls.get("admrul") or ls.get("law") or []
                 if isinstance(items, dict): items = [items]
                 return [_normalize_admrul(i) for i in items]
@@ -1193,8 +1212,8 @@ CANDIDATE_ADMRUL = [
 # 키워드로 해당 법령 전체 조문을 불러와 매칭 조문 반환하는 공통 헬퍼
 def _law_name_rel(name: str, query: str) -> int:
     """법령명과 질의어의 관계: 0=동일(본법), 1=같은 계열(시행령/규칙 등), 2=부분포함, 3=무관."""
-    n = re.sub(r"\s+", "", name or "")
-    q = re.sub(r"\s+", "", query or "")
+    n = _law_key(name)
+    q = _law_key(query)
     if not n or not q:
         return 3
     if n == q:
@@ -1439,6 +1458,88 @@ def _search_law_name(query: str):
             "law_name": {"name": name, "doc_type": doc_type}}
 
 
+# 이름이 바뀌었거나 조금 다르게 적힌 법령·행정규칙 — 이름이 비슷한 것을 찾는다
+_NAME_SIMILAR_MIN = 0.7            # 두 글자 조각(bigram) 겹침 비율 하한
+_NAME_SIMILAR_MAX = 5
+_NAME_GENERIC = {"관한", "대한", "따른", "위한", "관리", "처분", "보상", "업무", "운영", "처리", "규정", "규칙", "지침", "기준",
+                 "고시", "훈령", "예규", "세칙", "요령", "운영요령", "운영규정", "법률", "시행령", "시행규칙", "사업", "지원"}
+
+
+def _name_similarity(a: str, b: str) -> float:
+    """이름 두 개가 얼마나 같은지(0~1) — 두 글자 조각의 Dice 계수."""
+    x, y = ({k[i:i + 2] for i in range(len(k) - 1)} for k in (_law_key(a), _law_key(b)))
+    return 2 * len(x & y) / (len(x) + len(y)) if x and y else 0.0
+
+
+def _search_law_similar(query: str):
+    """법령·행정규칙 이름처럼 보이는데 같은 이름이 없으면 비슷한 이름을 찾는다. 해당 없으면 None.
+
+    이름이 개정된 행정규칙(「공무원 직무발명의 …」 → 「국가공무원 등 직무발명의 …」)을 옛 이름으로 찾으면
+    문장 검색으로 넘어가, 이름을 인용만 한 다른 법령의 조문이 결과로 나오던 문제를 막는다.
+    조회가 실패해 확정할 수 없으면 {"laws": [], "degraded": True} 를 돌려준다."""
+    q = (query or "").strip()
+    if not _LAWISH_RE.search(q) or not (_is_sentence_query(q) or len(_law_key(q)) >= 12):
+        return None
+    # 이름의 특징이 되는 낱말(긴 것부터 둘) — 법제처 이름 검색은 검색어가 이름에 들어 있어야 찾는다
+    words = [w for w in dict.fromkeys(_sent_tokens(q)) if len(w) >= 3 and w not in _NAME_GENERIC]
+    words = sorted(words, key=len, reverse=True)[:2]
+    if not words:
+        return None
+
+    def _find(job):
+        target, word = job
+        try:
+            root = _law_get_xml("lawSearch.do", {"target": target, "query": word, "display": "100"}, timeout=(4, 10))
+        except Exception as e:
+            print(f"[law-similar] {target} 조회 실패({log_safe(word)}): {_safe_err(e)}")
+            return [], True
+        out = []
+        for it in root.iter():
+            if it is root or not _mst_of(it):
+                continue
+            nm = next((v for v in ((it.findtext(t) or "").strip() for t in _NAME_TAGS) if v), "")
+            sim = _name_similarity(q, nm)
+            if sim >= _NAME_SIMILAR_MIN:
+                out.append((sim, nm, target))
+        return out, False
+
+    best, failed = {}, False
+    jobs = [(t, w) for t in ("admrul", "law") for w in words]
+    with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for rows, err in ex.map(_find, jobs):
+            failed = failed or err
+            for sim, nm, target in rows:
+                k = (target, _law_key(nm))
+                if k not in best or best[k][0] < sim:
+                    best[k] = (sim, nm, target)
+    picked = sorted(best.values(), key=lambda x: (-x[0], len(x[1])))[:_NAME_SIMILAR_MAX]
+
+    def _entry(row):
+        _, nm, target = row
+        info = _lookup_law(nm, target)                 # 현행본 고르기는 이름 조회와 같은 규칙으로
+        if info.get("rank") != 0 or not info.get("mst"):
+            return None
+        arts = []
+        try:
+            _, articles = _law_articles_cached(info["name"], target, info=info)
+            arts = [_art_brief(a) for a in (articles or []) if a.get("type") == "article"][:3]
+        except Exception as e:
+            print(f"[law-similar] 조문 미리보기 실패: {_redact(str(e))}")
+        return {**_law_entry(info["name"], target, info, arts), "_doc_type": target}
+
+    laws = []
+    if picked:
+        with _cf.ThreadPoolExecutor(max_workers=_NAME_SIMILAR_MAX) as ex:
+            for e in ex.map(_entry, picked):
+                if e:
+                    laws.append(e)
+                else:
+                    failed = True
+    if not laws and not failed:
+        return None
+    return {"success": True, "mode": "law_similar", "count": len(laws), "laws": laws, "degraded": failed}
+
+
 _SCOPED_MAX_TOKS = 8
 _SCOPED_MAX_TRIES = 4
 
@@ -1654,6 +1755,11 @@ def search_by_article_keyword():
             if scoped.get("laws"):
                 return jsonify(scoped)
             stage0_incomplete = bool(scoped.get("degraded") or scoped.get("truncated"))
+        similar = _search_law_similar(query)     # 이름이 바뀌었거나 조금 다른 법령·행정규칙
+        if similar is not None:
+            if similar.get("laws"):
+                return jsonify(similar)
+            stage0_incomplete = True
         if _is_sentence_query(query):
             # 옛 클라이언트의 scope=priority 는 호환용으로 유지한다.
             if (request.args.get("scope") or "").strip() == "priority":
