@@ -3054,6 +3054,29 @@ body.dark .ha-agent{background:#1b2027;box-shadow:inset 0 0 0 1px rgba(255,255,2
 .ha-recent li button{display:flex;justify-content:space-between;align-items:baseline;gap:12px;width:100%;padding:14px 0;border:0;background:transparent;text-align:left;cursor:pointer;font:500 15px/1.4 var(--font-body);color:var(--color-ink);}
 .ha-recent li button:hover .har-n{text-decoration:underline;text-underline-offset:3px;}
 .har-d{flex-shrink:0;font-size:13px;font-weight:400;color:var(--color-hint);font-variant-numeric:tabular-nums;}
+.ha-more{display:block;width:100%;padding:14px 0;border:0;border-top:1px solid var(--color-rule-soft,var(--color-rule));background:transparent;font:500 14px/1.4 var(--font-body);color:var(--color-muted);cursor:pointer;}
+.ha-more:hover{color:var(--color-ink);text-decoration:underline;text-underline-offset:3px;}
+/* 개정 내규 모아보기 — ‘최근 개정된 내규’의 더보기 */
+.rsec{display:none;margin-top:24px;padding:24px;border-radius:22px;background:var(--color-sheet);box-shadow:inset 0 0 0 1px var(--color-rule);scroll-margin-top:84px;}
+.ha-more[hidden]{display:none;}
+body[data-app="internal"]:not(.is-searching):not(.mode-agent) .rsec:not([hidden]){display:block;}
+.rsec-h{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.rsec-h h2{margin:0;font-size:18px;font-weight:700;color:var(--color-ink);outline:none;}
+.rsec-h h2 span{margin-left:8px;font-size:13px;font-weight:400;color:var(--color-hint);}
+.rsec-x{flex-shrink:0;min-height:36px;padding:0 12px;border:1px solid var(--color-rule);border-radius:999px;background:transparent;font:500 13px/1 var(--font-body);color:var(--color-muted);cursor:pointer;}
+.rsec-x:hover{color:var(--color-ink);border-color:var(--color-ink-2);}
+.rsec-p{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 4px;}
+.rsec-p button{min-height:36px;padding:0 14px;border:1px solid var(--color-rule);border-radius:999px;background:transparent;font:500 13px/1 var(--font-body);color:var(--color-muted);cursor:pointer;}
+.rsec-p button[aria-pressed="true"]{background:var(--gl);border-color:var(--g);color:var(--gd);font-weight:600;}
+.rsec-m{margin:20px 0 4px;font-size:13px;font-weight:600;color:var(--color-muted);}
+.rsec ul{list-style:none;margin:0;padding:0;}
+.rsec li{border-top:1px solid var(--color-rule-soft,var(--color-rule));}
+.rsec li button{display:flex;align-items:baseline;gap:12px;width:100%;padding:12px 0;border:0;background:transparent;text-align:left;cursor:pointer;font:500 15px/1.4 var(--font-body);color:var(--color-ink);}
+.rsec li button:hover .rsec-n{text-decoration:underline;text-underline-offset:3px;}
+.rsec-n{flex:1;min-width:0;word-break:keep-all;overflow-wrap:anywhere;}
+.rsec-c,.rsec-d{flex-shrink:0;font-size:13px;font-weight:400;color:var(--color-hint);font-variant-numeric:tabular-nums;}
+.rsec-e{margin:16px 0 0;font-size:14px;color:var(--color-muted);}
+@media (max-width:640px){ .rsec{padding:18px;border-radius:20px;} .rsec-c{display:none;} }
 .ha-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
 .ha-tile{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px;border:0;border-radius:24px;background:var(--color-sheet);box-shadow:inset 0 0 0 1px var(--color-rule);
   color:var(--color-ink);text-align:left;cursor:pointer;font-family:var(--font-body);transition:box-shadow .16s var(--ease-soft),transform .16s var(--ease-soft);}
@@ -3070,6 +3093,7 @@ body.dark .ha-agent{background:#1b2027;box-shadow:inset 0 0 0 1px rgba(255,255,2
   body[data-app="internal"]:not(.is-searching):not(.mode-agent) #hero{grid-column:1;grid-row:1;}
   body[data-app="internal"]:not(.is-searching):not(.mode-agent) #searchRow{grid-column:1;grid-row:2;}
   body[data-app="internal"]:not(.is-searching):not(.mode-agent) #homeAside{grid-column:2;grid-row:1/span 3;display:flex;flex-direction:column;gap:16px;padding-top:56px;}
+  body[data-app="internal"]:not(.is-searching):not(.mode-agent) #revSection{grid-row:4;}
   :root body[data-app="internal"]:not(.is-searching):not(.mode-agent) .search-intro.hero{max-width:none;margin:0;padding:80px 0 0;text-align:left;}
   :root body[data-app="internal"]:not(.is-searching):not(.mode-agent) .hero .search-eyebrow{padding:6px 12px;border-radius:999px;background:color-mix(in oklab,var(--color-accent) 9%,var(--color-sheet));margin-bottom:20px;font-size:12px;}
   :root body[data-app="internal"]:not(.is-searching):not(.mode-agent) .hero h1{font-size:clamp(44px,4.4vw,60px);line-height:1.15;margin:0 0 16px;}
@@ -3668,6 +3692,7 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
       <div class="ha-recent">
         <div class="ha-h"><h2>최근 개정된 내규</h2><span id="haRecentCnt"></span></div>
         <ul id="haRecentList"></ul>
+        <button type="button" class="ha-more" id="haRecentMore" onclick="_revSecOpen()" aria-controls="revSection" hidden>더보기</button>
       </div>
     </div>
     <div class="ha-tiles">
@@ -3675,6 +3700,8 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
       <button type="button" class="ha-tile policy-hide" onclick="openRevWatch()"><span class="ha-tic" data-icon="bell"></span><b>개정알림</b><span>관심 규정·법령이 바뀌면 알려 줍니다</span></button>
     </div>
   </aside>
+  <!-- 첫 화면 아래: 개정 내규 모아보기(‘최근 개정된 내규’의 더보기를 누르면 열린다) -->
+  <section class="rsec" id="revSection" aria-labelledby="revSecT" hidden></section>
   <!-- 검색 결과(안 B) 왼쪽 메뉴: 분류 · 즐겨찾기 -->
   <aside class="res-rail" id="resRail" aria-label="결과 분류">
     <div class="rr-sec"><p class="rr-h">분류</p><div class="rr-list" id="rrCats"></div></div>
@@ -4030,8 +4057,8 @@ function _revParseYm(rev){
   const m=String(rev||'').match(/(20\d{2})\s*년도?\s*(\d{1,2})?\s*월?/);
   if(!m) return 0; const y=+m[1], mo=m[2]?Math.min(12,Math.max(1,+m[2])):1; return y*12+(mo-1);
 }
-function _recentRevItems(items){
-  const now=new Date(); const nowYm=now.getFullYear()*12+now.getMonth(); const th=nowYm-_RECENT_REV_MONTHS;
+function _recentRevItems(items, months){   // months: 최근 몇 개월(생략하면 기본, 0이면 개정일이 있는 것 전부)
+  const now=new Date(); const nowYm=now.getFullYear()*12+now.getMonth(); const th=months===0?1:nowYm-(months||_RECENT_REV_MONTHS);
   return (items||[]).map(it=>({it, ym:_revParseYm(it.revision)}))
     .filter(x=>x.ym>=th && x.ym<=nowYm+1).sort((a,b)=>b.ym-a.ym);
 }
@@ -4056,6 +4083,40 @@ function _recentRevAll(btn){
 }
 function _recentRevOpen(name){ wsOpen(name,'internal'); }
 function _recentRevDismiss(maxYm){ try{ localStorage.setItem(_RECENT_REV_KEY,String(maxYm)); }catch(e){} const b=document.getElementById('recentRevBox'); if(b) b.remove(); }
+// ── 개정 내규 모아보기 — 첫 화면 ‘최근 개정된 내규’의 더보기. 개정 연·월로 묶어 기간별로 보여 준다 ──
+const _REV_PERIODS=[[6,'최근 6개월'],[12,'최근 1년'],[36,'최근 3년'],[0,'전체']];
+let _revSecMonths=_RECENT_REV_MONTHS;
+function _revSecHtml(items, months){
+  const rec=_recentRevItems(items, months).sort((a,b)=>b.ym-a.ym || _revSortKey(b.it.revision)-_revSortKey(a.it.revision) || String(a.it.title).localeCompare(String(b.it.title),'ko'));
+  const pills=_REV_PERIODS.map(([m,l])=>`<button type="button" data-m="${m}" aria-pressed="${m===months}" onclick="_revSecPeriod(${m})">${l}</button>`).join('');
+  const groups=new Map();
+  rec.forEach(x=>{ // 달이 적히지 않은 개정(‘2024년 개정’)은 1월로 단정하지 않고 연도로만 묶는다
+    const mo=Math.floor(_revSortKey(x.it.revision)/100)%100, y=Math.floor(x.ym/12), k=mo?`${y}년 ${mo}월`:`${y}년(월 미상)`;
+    if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(x); });
+  const row=x=>{ const rv=String(x.it.revision||''), kind=/제정/.test(rv)&&!/개정/.test(rv)?'제정':'개정', d=_revYmdLabel(rv);
+    return `<li><button type="button" onclick="_recentRevOpen('${argAttr(x.it.title)}')" title="${escAttr(x.it.title)} 전문 열기"><span class="rsec-n">${escHtml(x.it.title)}</span>`+
+      `<span class="rsec-c">${escHtml(x.it.category||'')}</span><span class="rsec-d">${escHtml(d)} ${kind}</span></button></li>`; };
+  const none=(items||[]).filter(it=>!_revParseYm(it.revision)).length;
+  return `<div class="rsec-h"><h2 id="revSecT" tabindex="-1">개정 내규 모아보기<span>${rec.length}건</span></h2><button type="button" class="rsec-x" onclick="_revSecClose()">닫기</button></div>`+
+    `<div class="rsec-p" role="group" aria-label="개정 기간">${pills}</div>`+
+    (rec.length?[...groups].map(([k,v])=>`<h3 class="rsec-m">${k} · ${v.length}건</h3><ul>${v.map(row).join('')}</ul>`).join(''):'<p class="rsec-e">이 기간에 개정된 내규가 없습니다.</p>')+
+    (months===0&&none?`<p class="rsec-e">개정일을 알 수 없는 내규 ${none}건은 뺐습니다.</p>`:'');
+}
+let _revSecItems=[];
+function _revSecDraw(){ const s=document.getElementById('revSection'); s.innerHTML=_revSecHtml(_revSecItems, _revSecMonths); return s; }
+async function _revSecOpen(){
+  try{ const d=_intDashItems?{items:_intDashItems}:await _intListGet(); if(!d || d.error) throw new Error('list'); _revSecItems=d.items||[]; }
+  catch(e){ _toast('내규 목록을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; }
+  _revSecMonths=_RECENT_REV_MONTHS;
+  const s=_revSecDraw(); s.hidden=false;
+  document.getElementById('revSecT').focus({preventScroll:true});
+  s.scrollIntoView({behavior:_reduceMotion()?'auto':'smooth', block:'start'});
+}
+function _revSecPeriod(m){ _revSecMonths=m; const b=_revSecDraw().querySelector(`.rsec-p [data-m="${m}"]`); if(b) b.focus({preventScroll:true}); }
+function _revSecClose(quiet){
+  const s=document.getElementById('revSection'); if(s){ s.hidden=true; s.innerHTML=''; }
+  const b=document.getElementById('haRecentMore'); if(b && !quiet){ b.focus({preventScroll:true}); b.scrollIntoView({behavior:_reduceMotion()?'auto':'smooth', block:'center'}); }
+}
 // ── 내규 전체 목록 대시보드(검색 전 랜딩) ──────────────────────────────────
 let _intDashItems=null, _intDashStatus=null;
 // 개정 문자열("2026년도 8월 28일 개정")을 비교 가능한 수로(연·월·일, 없는 자리는 0)
@@ -8383,6 +8444,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261222a', d:'2026-12-22', t:'첫 화면 ‘최근 개정된 내규’에 더보기를 추가했습니다. 개정된 내규만 달별로 모아 보고 기간(6개월·1년·3년·전체)을 바꿀 수 있습니다'},
   {id:'u20261216b', d:'2026-12-16', t:'올린 파일 형식의 호환성(높음·보통·낮음)을 알려 줍니다. 스캔 PDF·구버전 HWP처럼 읽기 어려운 형식은 이유와 조치 방법을 업로드 결과와 내규 목록에서 안내합니다'},
   {id:'u20261216a', d:'2026-12-16', t:'내규 에이전트 › 인용 관계: 법령과 내규를 잇는 관계망 그림을 추가했습니다. 법령을 고르면 그 법령을 인용·준용하는 내규가, 내규를 고르면 기대는 법령이 보입니다'},
   {id:'u20261211a', d:'2026-12-11', t:'이전 판과 비교: 부칙 속 개정 지시문과 같은 번호 조문을 바뀐 것으로 잘못 잡던 문제를 고쳤습니다'},
@@ -12699,6 +12761,7 @@ function goHomeMain(){
   try{ setAppMode('internal',{noSearch:true, instant:_appMode==='internal'}); }finally{ setTimeout(()=>{ _histRestoring=false; },0); }
   const inp=document.getElementById('q'); if(inp) inp.value='';
   if(typeof clearResults==='function') clearResults();
+  _revSecClose(true);
   try{ const url=_appModeUrl('internal'); if(_locPath()+location.search!==url) history.pushState({q:'', mode:'internal', app:'internal', ws:0}, '', url); }catch(e){}
   window.scrollTo({top:0});
 }
@@ -13426,6 +13489,7 @@ _hydrateIcons(document.getElementById('agentView'));
     $('haRecentCnt').textContent=`최근 ${_RECENT_REV_MONTHS}개월 ${rec.length}건`;
     $('haRecentList').innerHTML=rec.slice(0,3).map(x=>`<li><button type="button" onclick="_recentRevOpen('${argAttr(x.it.title)}')" title="${escAttr(x.it.title)} 전문 열기">`+
       `<span class="har-n">${escHtml(x.it.title)}</span><span class="har-d">${escHtml(revShort(x.it,x.ym))}</span></button></li>`).join('');
+    $('haRecentMore').hidden=false;
     box.hidden=false;
   }
   // ── 에이전트에게 넘기기: 에이전트 화면을 열고, 준비되면 요청을 채워(필요하면) 바로 실행한다 ──
