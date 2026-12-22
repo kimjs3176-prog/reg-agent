@@ -31,3 +31,23 @@ def test_long_reg_sends_matching_part(monkeypatch):
     body = _run(monkeypatch, {"인사규정": long}, ["징계", "종류"])[0]["content"]
     assert len(body) <= 20000 and "제150조(징계의 종류) 정답" in body and body.startswith("제")
     assert S._terms_excerpt("가" * 30000, -1) == "가" * 20000
+
+
+def test_anchor_prefers_rare_word(monkeypatch):
+    monkeypatch.setattr(S, "_onto_concept", lambda t: None)
+    assert S._ask_anchors(["재택근무", "신청"], {"재택근무": 1, "신청": 90}, 1000) == {"재택근무"}
+    assert S._ask_anchors(["신청"], {"신청": 90}, 1000) == set()
+    assert S._ask_anchors(["없는말"], {}, 1000) == set()
+
+
+def test_split_words_read_as_concept(monkeypatch):
+    monkeypatch.setattr(S, "_int_terms", lambda q: q.split())
+    monkeypatch.setattr(S, "_onto_concept", lambda t: {"label": "특별휴가"} if t == "경조사휴가" else None)
+    monkeypatch.setattr(S, "_int_term_group", lambda t: ["경조사휴가", "특별휴가"] if t == "경조사휴가" else [t])
+    assert "특별휴가" in S._ask_terms("경조사 휴가")
+
+
+def test_preview_skips_deleted_items():
+    t = "인사규정 제32조(징계의 종류) ① 견책으로 한다. ② <삭제> (2016.10.31.) ③ <삭제> ④ 경징계란 감봉. 2. 삭제 <2020.1.1.> 3. 삭제할 자료"
+    p = S._ask_cand({"reg": "인사규정", "art": "32", "art_title": "징계의 종류", "text": t, "src": "k"})["preview"]
+    assert "②" not in p and "③" not in p and "④ 경징계란" in p and "2." not in p and "3. 삭제할 자료" in p

@@ -6593,6 +6593,10 @@ def _ask_terms(q: str) -> list:
             if len(x) >= 2 and x not in _ASK_STOP and x not in _ASK_FILLER and x not in base:
                 base.append(x)
     out = set(base)
+    # 띄어 쓴 두 낱말이 붙여 쓰면 용어 사전 개념일 때('경조사 휴가' → 경조휴가·특별휴가) 그 같은 뜻의 말도 찾는다
+    for a, b in zip(base, base[1:]):
+        if _onto_concept(a + b):
+            out.update(v for v in _int_term_group(a + b) if len(v) >= 2)
     # 묻는 동사를 규정 용어로: 돈을 '받나요'→지급·수령(허가를 받는 것과 구분), '내나요·내야'→제출
     money = any(re.search(r"(금|비|수당|급여|보수|상여|포인트|여비|연봉)$", t) for t in base)
     if money and re.search(r"받(나|으|을|아|는|기|게)", q):
@@ -6611,6 +6615,20 @@ def _ask_terms(q: str) -> list:
     return sorted(out)
 
 
+_ASK_OFF_ANCHOR = 0.3                              # 핵심어가 없는 조문의 점수 배수
+
+
+def _ask_anchors(terms: list, dfs: dict, n_all: int) -> set:
+    """핵심어: 질문 낱말 중 가장 드문 말('숙박비'·'육아휴직')과 같은 뜻의 말. 이 말이 없는 조문은 흔한 말
+    ('지급'·'신청'·'절차')만 맞은 것이라 크게 낮춘다 — '육아휴직 신청 절차'에 아무 '이의신청 절차' 조문이
+    올라오던 문제. 웹 답변(_ask_related)과 MCP 검색이 함께 쓴다. 기준으로 삼을 드문 말이 없으면 빈 집합."""
+    anchor = min((t for t in terms if dfs.get(t)), key=lambda t: dfs[t], default="")
+    if not anchor or dfs[anchor] > n_all * 0.03:     # 가장 드문 말도 흔하면(3% 넘게) 기준으로 쓰지 않는다
+        return set()
+    c = _onto_concept(anchor)                        # 용어 사전의 같은 뜻 낱말도 핵심어로 인정(퇴직급여 ↔ 퇴직금)
+    return {anchor} | ({c["label"], *c.get("synonyms", [])} if c else set())
+
+
 def _ask_related(q: str, n: int = 8) -> list:
     """질문 → 관련 조문 [{reg, art, art_title, text, src}] (드문 낱말 가중 키워드 + 의미 검색)."""
     import math
@@ -6625,16 +6643,7 @@ def _ask_related(q: str, n: int = 8) -> list:
             _ASK_DF[t] = df
         dfs[t] = df
         idf[t] = math.log((n_all + 1) / (df + 1)) if df else 0.0
-    # 핵심어: 질문 낱말 중 가장 드문 말('숙박비'·'육아휴직'). 이 말이 없는 조문은 흔한 말('지급'·'신청'·'절차')만
-    # 맞은 것이라 크게 낮춘다 — '육아휴직 신청 절차'에 아무 '이의신청 절차' 조문이 올라오던 문제
-    anchor = min((t for t in terms if dfs.get(t)), key=lambda t: dfs[t], default="")
-    if anchor and dfs[anchor] > n_all * 0.03:
-        anchor = ""                                  # 가장 드문 말도 흔하면(3% 넘게) 기준으로 쓰지 않는다
-    anchors = {anchor} if anchor else set()
-    if anchor:                                       # 용어 사전의 같은 뜻 낱말도 핵심어로 인정(퇴직급여 ↔ 퇴직금)
-        c = _onto_concept(anchor)
-        if c:
-            anchors |= {c["label"], *c.get("synonyms", [])}
+    anchors = _ask_anchors(terms, dfs, n_all)
     scored = []
     for title, no, at, text in chunks:
         head = title + " " + at
@@ -6650,7 +6659,7 @@ def _ask_related(q: str, n: int = 8) -> list:
         if sc:
             sc *= (1 + 0.5 * (hit - 1))                       # 여러 낱말이 함께 맞을수록 위로
             if anchors and not any(a in text or a in head for a in anchors):
-                sc *= 0.3
+                sc *= _ASK_OFF_ANCHOR
             scored.append((sc, title, no, at, text))
     scored.sort(key=lambda x: -x[0])
     kw, seen = [], set()
@@ -6674,6 +6683,8 @@ def _ask_related(q: str, n: int = 8) -> list:
 
 def _ask_cand(x: dict) -> dict:
     body = re.sub(r"^\S+(?:\s\S+)*?\s제\d+조(?:의\d+)?(?:\([^)]*\))?\s*", "", x["text"], count=1)
+    # 삭제된 항·호('② <삭제> (2016.10.31.)')는 미리보기에서 뺀다 — 두 줄이 삭제 표시로만 차지 않게
+    body = re.sub(r"(?:[①-⑳㉑-㉟]|\b\d{1,2}\.)\s*[<〈＜(\[]?\s*삭\s*제\s*(?:[>〉＞)\]]|(?=[<〈＜(\[]))\s*(?:[<〈＜(\[][\d.\s,]+[>〉＞)\]])?\s*", "", body)
     out = {"reg": x["reg"], "art": x["art"], "art_title": x["art_title"], "preview": body[:200], "src": x["src"]}
     nums = list(dict.fromkeys(re.sub(r"\s+", "", n) for n in re.findall(r"별표\s*(\d+(?:\s*의\s*\d+)?)", x["text"])))[:3]
     if nums:
