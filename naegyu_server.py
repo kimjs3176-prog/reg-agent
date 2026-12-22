@@ -2932,8 +2932,12 @@ def _form_name_hits(query: str, limit: int = 6) -> list:
     q = re.sub(r"\s+", " ", str(query or "")).strip()
     if not q or len(q) > 40 or not any(_FORM_SUFFIX.search(t) for t in q.split(" ")):
         return []
-    return [{k: it[k] for k in ("reg", "kind", "no", "ref", "label", "title", "basis", "category")}
-            for it in _match_forms(q, kinds=("별지",), all_in_name=True)[:limit]]
+    got = _match_forms(q, kinds=("별지",), all_in_name=True)
+    if not got:                                    # '휴직신청서' → '휴직'과 '신청서'가 이름에 함께 든 서식('… 육아휴직 신청서')
+        m = re.match(r"^([가-힣A-Za-z0-9]{2,})(신청서|신고서|확인서|동의서|보고서|서약서|계획서|요청서|통보서|통지서|명세서|의뢰서)$", _norm_key(q))
+        got = [it for it in _reg_forms_index() if it["kind"] == "별지" and m.group(1) in _norm_key(it["title"])
+               and m.group(2) in _norm_key(it["title"])] if m else []
+    return [{k: it[k] for k in ("reg", "kind", "no", "ref", "label", "title", "basis", "category")} for it in got[:limit]]
 
 
 @app.route("/api/internal/forms")

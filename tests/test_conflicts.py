@@ -9,7 +9,7 @@ def _reg(slug, title, arts, appendix=""):
 
 def _use(monkeypatch, regs):
     monkeypatch.setattr(ra, "all_regs", lambda: regs)
-    ra._CF.clear(); ra._CF.update(key=None, v=None)
+    ra._CF.clear(); ra._CF.update(key=None, v=None, ikey=None, idx=None)
     monkeypatch.setattr(ra, "dup_regs", lambda: {})
     monkeypatch.setattr(ra, "citation_graph", lambda: {"nodes": [{"slug": r["slug"]} for r in regs], "edges": [], "broken": [], "stats": {}})
 

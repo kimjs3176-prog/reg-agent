@@ -24,3 +24,9 @@ test('비고에 든 시행일은 여러 이력으로 보지 않는다(요약에�
   assert.equal(multi('개정 2011. 1. 1. 규정 제2호'),false);
   assert.equal(multi('개정 1992. 2. 28. 규정 제149호 1993. 4. 1. 규정 제158호'),true);
 });
+test('번호 없이 제정·개정 날짜만 나열된 표도 이력으로 묶는다',()=>{
+  const rows=parse('제정 2009. 8.24. 개정 2017.10.24. 개정 2022. 7.20. 개정 2010.12.28.');
+  assert.equal(rows.length,4);
+  assert.ok(rows.every(r=>r.kind!=='미표기'));
+  assert.match(html,/filter\(r=>r\.no\)\.length>=2 \|\| parsed\.every\(r=>r\.kind!=='미표기'\)/);
+});
