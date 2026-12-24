@@ -769,7 +769,7 @@ check("function openMcpGuide(" in _html and 'id="tbMcp"' in _html and 'id="smMcp
 check("window.raHostOpenReg=function(title)" in _html and "wsOpen(String(title),'internal')" in _html and "noSearch:true, instant:true" in _html,
       "에이전트 화면의 내규 이름(절차 안내의 내규심의 특례) → 내규 조회 작업공간 창으로 열기(raHostOpenReg)")
 check(".gnav-pop .sm-group{display:flex;flex-direction:column;gap:0;height:auto;align-items:stretch;width:100%;}" in _html
-      and ":root body .gnav-pop{z-index:80;}" in _html and ":root body .gnav-pop{top:94px;" in _html
+      and ":root body .gnav-pop{z-index:80;}" in _html and ":root body .gnav-pop{top:62px;" in _html and ":root{--nav-h:56px;}" in _html
       and ":root body .mcp-url code{word-break:break-all;overflow-wrap:anywhere;}" in _html,
       "화면: 도구 메뉴 묶음 정렬·휴대폰에서 단추 줄을 덮지 않음·MCP 주소 칸 줄바꿈")
 check(re.search(r'<button[^>]*id="mcpBtn"[^>]*onclick="openMcpGuide\(\)"', _html) and "MCP 안내" in _html,
