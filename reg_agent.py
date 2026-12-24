@@ -6673,6 +6673,7 @@ def advise_sources(q: str, slug: str = "", cap: int = 10, syn=None) -> dict:
     conf = [t for t in terms if gl[t]["conflict"] and not slug]
     return {"tokens": toks, "unmatched": miss, "semantic": res.get("semantic", False), "sources": out,
             "laws": list(laws.values())[:6], "scoped": bool(slug), "core": [g["w"] for g in groups if not g["generic"]],
+            "alts": [list(dict.fromkeys([g["w"], *g["alts"]])) for g in groups if not g["generic"]],
             "gap": gap, "mapped": {g["w"]: g["syn"] for g in groups if g["syn"]}, "terms": terms, "term_conflicts": conf, "fixed": fixed,
             "delegations": match_delegations(q, toks) if not slug or "전결" in regs.get(slug, {}).get("title", "") else []}
 
@@ -6690,7 +6691,11 @@ def _adv_rule_answer(q: str, S: dict) -> dict:
     lst = ", ".join(f"「{x['reg']}」 {art_label(x['no'])}" + (f"({x['title']})" if x["title"] else "") for x in mains)
     basis = [{"src": x["id"], "point": " / ".join(x["keys"]) or (x["body"][:160] + "…"), "verified": True} for x in mains]   # 조문에서 그대로 뽑은 문장
     extra = [x for x in src if x["role"] not in ("main", "appx")]
-    basis += [{"src": x["id"], "point": " / ".join(x["keys"]) or f"{x['appx']} {x['title']}", "verified": True} for x in ap[:2]]
+    amt = _adv_amounts(S)
+    vals = {v["src"]: " / ".join(f"{c['col']} — " + ", ".join(f"{a} {b}".strip() for a, b in c["rows"]) for c in v["cols"])
+            + (f" (단위: {v['unit']})" if v["unit"] else "") for v in amt}       # 복사·저장한 회신에도 값이 남게 근거에 적는다
+    ap = [x for x in ap if x["id"] in vals] or ap
+    basis += [{"src": x["id"], "point": vals.get(x["id"]) or " / ".join(x["keys"]) or f"{x['appx']} {x['title']}", "verified": True} for x in ap[:2]]
     gap, core = S.get("gap") or [], S.get("core") or []
     weak = bool(miss) or bool(gap) or not any(x["keys"] for x in mains)
     if weak:                                                      # 질의의 핵심 낱말이 어느 조문에도 없으면 단정하지 않는다
@@ -6701,6 +6706,8 @@ def _adv_rule_answer(q: str, S: dict) -> dict:
         else:
             why = "질의 낱말이 직접 나오는 조문은 찾지 못했습니다. "
         ans = why + f"가까운 조문은 {lst}입니다. 해당 여부를 소관 부서에 확인하세요."
+        if amt:
+            ans += f" 별표의 값은 {', '.join('「' + v['reg'] + '」 ' + v['appx'] for v in amt)}에서 옮겼습니다."
     else:
         ans = f"질의와 관련된 조문은 {lst}입니다. 아래 근거 조문의 해당 문장을 확인하세요."
         if ap:
@@ -6712,7 +6719,97 @@ def _adv_rule_answer(q: str, S: dict) -> dict:
     dl = S.get("delegations") or []
     if dl:
         cav.append(f"결재(전결)권자는 「{dl[0]['reg']}」 별표 기준으로 " + "; ".join(_dlg_line(x) for x in dl[:4]) + "입니다.")
-    return {"conclusion": "확인 필요" if weak else "해당 규정", "answer": ans, "basis": basis, "conditions": [], "caveats": cav, "followups": []}
+    return {"conclusion": "확인 필요" if weak else "해당 규정", "answer": ans, "basis": basis, "conditions": [], "caveats": cav, "followups": [], "amounts": amt}
+
+
+_AMT_LABEL = re.compile(r"구\s*분|등\s*급|직\s*급|직\s*위|지\s*역|대\s*상|항\s*목|구\s*역|종\s*류")   # 표에서 행 이름이 되는 열의 머리
+
+
+def _appx_grid(lines: list, layout: list):
+    """별표 본문 줄 + 표 모양(appendix_layouts) → 표마다 (행별 칸 [{r, c, rs, cs, lines}], 앞의 글 줄). 줄 수가 안 맞으면 빈 목록."""
+    out, i, pre = [], 0, []
+    for sg in layout:
+        if "lines" in sg:
+            pre, i = lines[i:i + sg["lines"]], i + sg["lines"]
+            continue
+        cols, _ = table_grid(sg["table"])
+        if cols is None:
+            return []
+        cells = []
+        for r, row in enumerate(sg["table"]):
+            if sg.get("row"):
+                parts = [x.strip() for x in lines[i].split("|")] if i < len(lines) else []
+                i += 1
+                if len(parts) != len(row):
+                    return []
+            for k, c in enumerate(row):
+                if sg.get("row"):
+                    ls = [parts[k]] if parts[k] else []
+                else:
+                    ls, i = lines[i:i + c["n"]], i + c["n"]
+                cells.append({"r": r, "c": cols[r][k], "rs": c["rs"], "cs": c["cs"], "lines": [x.strip() for x in ls]})
+        out.append((cells, pre))
+    return out if i <= len(lines) else []
+
+
+def appx_amounts(slug: str, appendix: str, appx: str, words: list) -> dict:
+    """별표의 표에서 질의 낱말이 머리에 있는 열(“숙박비”)의 값을 행 이름과 함께 원문 그대로 뽑는다.
+    → {unit, cols: [{col, rows: [[행 이름, 값]]}]} · 표 모양을 모르거나 맞는 열이 없으면 {}."""
+    b = next((x for x in split_appendix(appendix) if x["id"] == appx), None)
+    lay = appendix_layouts(slug).get(appx) if b else None
+    ws = [w for w in (re.sub(r"\s+", "", x) for x in words) if len(w) >= 2]
+    if not lay or not ws:
+        return {}
+    sq = lambda ls: re.sub(r"\s+", "", "".join(ls))
+    nm = lambda ls: re.sub(r"(?<![가-힣\d])([가-힣]) (?=[가-힣](?![가-힣]))", r"\1", " ".join(ls))   # 표 머리의 벌려 쓴 글자(“일 비”·“결 혼”)는 붙인다
+    for cells, pre in _appx_grid([x for x in b["body"].split("\n") if _norm_line(x)], lay):
+        heads = [c for c in cells if c["r"] == 0]
+        top = max([c["r"] + c["rs"] for c in heads] or [0])
+        heads = [c for c in cells if c["r"] < top]                    # 머리가 두 줄로 병합된 표도
+        hit = [c for c in heads if c["cs"] == 1 and any(w in sq(c["lines"]) for w in ws)]
+        labels = [c["c"] for c in heads if c["cs"] == 1 and c not in hit and _AMT_LABEL.search("".join(c["lines"]))]
+        if not hit or not labels or min(labels) != 0:
+            continue
+        body = [c for c in cells if c["r"] >= top]
+        at = lambda r, col: next((c for c in body if c["c"] <= col < c["c"] + c["cs"] and c["r"] <= r < c["r"] + c["rs"]), None)
+        cols = []
+        for h in hit:
+            rows, seen = [], set()
+            for r in range(top, max([c["r"] for c in body] or [-1]) + 1):
+                v = at(r, h["c"])
+                if not v or not v["lines"] or id(v) in seen or v["cs"] > 1:
+                    continue
+                seen.add(id(v))
+                lb = [x for x in (at(r, k) for k in labels) if x and x["lines"]]
+                n = len(v["lines"])
+                each = [x for x in lb if len(x["lines"]) == n and n > 1]
+                if each and all(re.search(r"\d", x) for x in v["lines"]):   # 한 칸에 “가·나·다·라”와 값 넷을 적은 표 — 줄끼리 짝짓는다
+                    rows += [[" ".join(x["lines"][k] if x in each else nm(x["lines"]) for x in lb), v["lines"][k]] for k in range(n)]
+                else:
+                    rows.append([" ".join(nm(x["lines"]) for x in lb), " ".join(v["lines"])])
+            if any(re.search(r"\d", x[1]) for x in rows):
+                cols.append({"col": nm(h["lines"]), "rows": rows})
+        if cols:
+            u = re.search(r"\(\s*단위\s*[:：]?\s*(.+)\)\s*$", "\n".join(pre), re.M)
+            return {"unit": u.group(1).strip() if u else "", "cols": cols}
+    return {}
+
+
+def _adv_amounts(S: dict) -> list:
+    """규칙 기반 회신에 붙일 별표 값. 질의의 다른 핵심 낱말(“서울”)이 값에 나오는 별표가 있으면 그 별표만."""
+    out = []
+    regs = {r["slug"]: r for r in all_regs()}
+    alts = S.get("alts") or []
+    for x in S["sources"]:
+        if x["role"] != "appx" or x["slug"] not in regs:
+            continue
+        v = appx_amounts(x["slug"], regs[x["slug"]].get("appendix") or "", x["appx"], [a for g in alts for a in g])
+        if v:
+            txt = re.sub(r"\s+", "", x["title"] + "".join(a + b for c in v["cols"] for a, b in c["rows"]))
+            out.append((sum(1 for g in alts if any(re.sub(r"\s+", "", a) in txt for a in g)),
+                        {"src": x["id"], "reg": x["reg"], "slug": x["slug"], "appx": x["appx"], "title": x["title"], **v}))
+    best = max([n for n, _ in out] or [0])
+    return [v for n, v in out if n == best][:2]
 
 
 _ADV_CITE_GROUP = re.compile(r"\[\s*([0-9]+(?:\s*[,~\-–]\s*[0-9]+)+)\s*\]")
@@ -7402,7 +7499,8 @@ def ra_terms():
         rows.append(_gloss_row(e, extra))
     rows.sort(key=lambda x: (not x["conflict"], -len(x["regs"]), x["term"]))
     allv = list(g.values())
-    return jsonify({"success": True, "total": len(allv), "count": len(rows), "items": rows[:400],
+    off = _clamp_int(b.get("offset"), 0, 100000, 0)            # “더 보기” — 400개씩 이어 받는다
+    return jsonify({"success": True, "total": len(allv), "count": len(rows), "offset": off, "items": rows[off:off + 400],
                     "stats": {"terms": len(allv), "conflict": sum(1 for e in allv if e["conflict"]),
                               "multi": sum(1 for e in allv if len(e["regs"]) > 1),
                               "synonyms": len(_SYN) + len(extra)}})

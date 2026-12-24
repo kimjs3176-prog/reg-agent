@@ -44,3 +44,8 @@ test('에이전트 메뉴 주소: ?tab= 은 /agent 에서만 읽는다', () => {
   assert.equal(f('/', '?tab=amend'), '');
   assert.equal(f('/agent', '?tab=<b>'), '');
 });
+test('에이전트: 지시 칸이 처음 안내보다 앞에 오고, 안내는 접힌 한 줄이다', () => {
+  const v = fn(js, 'raAgentView');
+  assert.ok(v.indexOf('id="raAgIn"') < v.indexOf('raIntroView()'));
+  assert.match(fn(js, 'raIntroView'), /<details class="ra-det ra-fold ra-intro">/);
+});

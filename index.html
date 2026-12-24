@@ -2821,6 +2821,7 @@ body.dark{--color-paper:#0b0d11;}
 :root body .gnav .tb-cnt:empty{display:none;}
 :root body .gnav .apibadge{margin:0 4px;}
 /* 도구 메뉴 */
+@media (min-width:641px){ :root body .gnav-pop .gp-m{display:none;} }   /* 휴대폰 더보기에만 */
 .gnav-more{position:relative;}
 .gnav-more[open]>summary{background:color-mix(in oklab,var(--color-ink) 7%,transparent);color:var(--color-ink);}
 :root body .gnav-pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;display:flex;flex-direction:column;gap:6px;padding:8px;margin:0;
@@ -2923,7 +2924,7 @@ body.is-searching .scope-tools{justify-content:flex-start;}
 /* ── 내규 에이전트 ── */
 body.mode-agent{--stage-max:1320px;}
 body.mode-agent .main-content>:not(#hero):not(#agentView),
-body.mode-agent #workspace,body.mode-agent .ws-float,body.mode-agent .mobile-nav{display:none!important;}
+body.mode-agent #workspace,body.mode-agent .ws-float{display:none!important;}
 :root body.mode-agent .search-intro.hero{padding:48px 0 40px;}
 :root body.mode-agent .hero h1{font-size:clamp(30px,3.6vw,42px);margin-bottom:12px;}
 .agent-view[hidden]{display:none!important;}
@@ -2965,7 +2966,7 @@ body.dark .agent-shell,body.dark .ra-portal{
 
 /* 에이전트 '다음 할 일' 막대: 휴대폰은 body 의 overflow-x:hidden 때문에 sticky 가 화면에 붙지 않아 화면 아래에 고정한다 */
 @media (max-width:640px){
-  body.mode-agent .agent-main .ra-next-wrap{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));margin:0;}
+  body.mode-agent .agent-main .ra-next-wrap{position:fixed;left:12px;right:12px;bottom:calc(68px + env(safe-area-inset-bottom,0px));margin:0;}   /* 하단 탭(60px) 위 */
   body.mode-agent .agent-main{padding-bottom:200px;}
 }
 /* 결과 열이 내용 폭에 밀려 화면 밖으로 나가지 않게(휴대폰 8px 넘침) */
@@ -3004,8 +3005,13 @@ body.dark .agent-shell,body.dark .ra-portal{
 }
 @media (min-width:641px) and (max-width:960px){ :root body .gnav-pop{left:auto;right:12px;width:340px;} }   /* 태블릿: 화면 가득 늘이지 않고 오른쪽에 */
 @media (max-width:640px){
-  /* 휴대폰은 단추 줄이 둘째 줄(약 49~85px) — 도구 메뉴가 그 줄(도구·다크 모드 단추)을 덮지 않게 아래에서 열고, 낮은 화면에서는 안에서 굴린다 */
-  :root body .gnav-pop{top:94px;max-height:calc(100dvh - 94px - 84px);overflow:auto;}
+  /* 휴대폰 상단바는 한 줄(로고·기관·목록·더보기) — 기능 셋과 즐겨찾기는 하단 탭, 새 소식·MCP·화면 밝기는 더보기 안에 */
+  :root{--nav-h:56px;}
+  .gnav-in{flex-wrap:nowrap;gap:8px;padding:10px 12px;}
+  .org-pick{min-width:0;flex-shrink:1;margin-left:0;}
+  .mode-switch,:root body .gnav-util>:is(.upd-badge,.mcp-btn,.dark-btn),:root body .gnav .tb-tools{display:none;}
+  body.boot .gnav-util{min-width:0;}
+  :root body .gnav-pop{top:62px;max-height:calc(100dvh - 62px - 76px);overflow:auto;}
   :root body .main{padding:0 16px 104px;}
   :root body .search-intro.hero{padding:44px 0 28px;}
   :root body .hero .search-eyebrow{margin-bottom:12px;}
@@ -3151,7 +3157,7 @@ body[data-app="internal"]:not(.is-searching):not(.mode-agent) .rsec:not([hidden]
 .art-amend:hover,.art-amend:focus-visible{color:var(--color-ink);box-shadow:inset 0 0 0 1px var(--color-ink-2);}
 .reg-art-h:has(.art-amend) .art-go{margin-left:8px;}
 @media (hover:hover) and (min-width:1100px){
-  .reg-art:not(:hover):not(:focus-within):not(.amend-sel) .art-amend{opacity:0;}
+  .reg-art:not(:hover):not(:focus-within):not(.amend-sel) .art-amend{background:transparent;color:var(--color-muted);}   /* 숨기지 않고 옅게 — 마우스를 올리기 전에도 있는 줄 알게 */
 }
 :root body .reg-art.amend-sel{background:color-mix(in oklab,var(--color-accent) 7%,var(--color-sheet));box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--color-accent) 24%,var(--color-rule));border-radius:14px;}
 .reg-art.amend-sel .art-amend{background:var(--color-accent);color:#fff;box-shadow:none;}
@@ -3470,15 +3476,18 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
 <!-- (법령 관계도 기능은 제거됨) -->
 
 <!-- 모바일 하단 네비게이션 (body 직속) -->
-<nav class="mobile-nav" id="mobileNav">
-  <button class="mnav-btn" onclick="document.getElementById('q').focus();window.scrollTo(0,0)">
-    <span class="mnav-icon" data-icon="search"></span>검색
+<nav class="mobile-nav" id="mobileNav" aria-label="기능">
+  <button class="mnav-btn active" data-mode="internal" aria-current="page" onclick="mnavGo('internal')">
+    <span class="mnav-icon" data-icon="search"></span>내규 조회
+  </button>
+  <button class="mnav-btn policy-hide" data-mode="agent" onclick="mnavGo('agent')">
+    <span class="mnav-icon" data-icon="ai"></span>에이전트
+  </button>
+  <button class="mnav-btn" data-mode="law" onclick="mnavGo('law')">
+    <span class="mnav-icon" data-icon="law"></span>법령 조회
   </button>
   <button class="mnav-btn" onclick="toggleFavTab()">
     <span class="mnav-icon" data-icon="fav"></span>즐겨찾기
-  </button>
-  <button class="mnav-btn" onclick="toggleDark()">
-    <span class="mnav-icon" id="mnavDarkIcon" data-icon="moon"></span>화면
   </button>
 </nav>
 
@@ -3634,6 +3643,8 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
           <div class="sm-group" role="group" aria-label="열람">
             <button class="sm-item" id="smForms" role="menuitem" onclick="openForms()"><span class="sm-ic" data-icon="forms"></span><span class="gp-t"><b>서식</b><small>별표·별지 서식 찾아 열기</small></span></button>
             <button class="sm-item" id="smMcp" role="menuitem" onclick="openMcpGuide()"><span class="sm-ic" data-icon="link"></span><span class="gp-t"><b>Claude·ChatGPT에서 쓰기</b><small>쓰던 AI에 내규똑똑 연결</small></span></button>
+            <button class="sm-item gp-m" id="smUpd" role="menuitem" onclick="openUpdates()"><span class="sm-ic" data-icon="bell"></span><span class="gp-t"><b>새 소식</b><small>주요 업데이트 내역</small></span><span class="sm-badge" id="smUpdN" hidden></span></button>
+            <button class="sm-item gp-m" id="smDark" role="menuitem" onclick="toggleDark()"><span class="sm-ic" id="mnavDarkIcon" data-icon="moon"></span><span class="gp-t"><b>화면 밝기</b><small>밝은 화면·어두운 화면 바꾸기</small></span></button>
             <button class="tb-tool" id="tbMcp" hidden onclick="openMcpGuide()"></button>
           </div>
           <button class="gp-k tb-sub-k" role="menuitem" onclick="openCmdk()">빠른 실행 <kbd>Ctrl K</kbd></button>
@@ -8710,7 +8721,7 @@ function _updBadge(){
   const n=document.getElementById('updBadgeN'), b=document.getElementById('updBadge');
   if(!b || !_UPDATES.length) return;
   const k=_updUnseen().length;
-  if(n){ n.hidden=!k; n.textContent=k>9?'9+':String(k); }
+  [n, document.getElementById('smUpdN')].forEach(x=>{ if(x){ x.hidden=!k; x.textContent=k>9?'9+':String(k); } });
   b.setAttribute('aria-label', '주요 업데이트 내역 보기'+(k?` — 새 소식 ${k}개`:''));
 }
 function openUpdates(){
@@ -13641,6 +13652,7 @@ function _msSet(m){
   document.querySelectorAll('#modeSwitch .ms-tab').forEach(b=>{
     const on=b.dataset.mode===m; b.classList.toggle('on',on); b.setAttribute('aria-selected',on?'true':'false'); b.tabIndex=on?0:-1;
   });
+  document.querySelectorAll('#mobileNav [data-mode]').forEach(b=>{ const on=b.dataset.mode===m; b.classList.toggle('active',on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   _msThumb();
 }
 // 토글·머리글·문서 제목만 바꾼다(검색 범위는 그대로) — setMode 가 다른 곳(빠른 실행 등)에서 불려도 맞춘다
@@ -13699,6 +13711,13 @@ function setAppMode(m, opts){
     stage.classList.remove('stage-out'); void stage.offsetWidth; stage.classList.add('stage-in');
     _modeFadeT=setTimeout(()=>stage.classList.remove('stage-in'), 420);
   }, 180);
+}
+// 휴대폰 하단 탭: 다른 기능이면 옮기고, 지금 기능을 다시 누르면 맨 위 검색 칸(에이전트는 지시 칸)으로
+function mnavGo(m){
+  if(_appMode!==m || _raLookup){ setAppMode(m,{push:true}); return; }   // 자문·용어 사전을 보던 중이면 검색으로
+  const ws=document.getElementById('workspace'); if(ws && ws.style.display!=='none' && ws.offsetParent && typeof wsBackToList==='function') wsBackToList();
+  window.scrollTo(0,0);
+  const el=document.getElementById(m==='agent'?'raAgIn':'q'); if(el) el.focus({preventScroll:m!=='agent'});
 }
 // 탭 목록 키보드: ←/→ 로 옮기고 Home/End
 document.getElementById('modeSwitch').addEventListener('keydown', e=>{
