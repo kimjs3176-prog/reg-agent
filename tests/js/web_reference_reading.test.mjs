@@ -112,7 +112,7 @@ test('가지번호를 작업공간·양쪽 전문에서 보존하고 다른 조�
   h.ctx._scrollToRefArt(x,'3');
   h.ctx.setLeft([base,branch]);
   h.ctx.jumpToArt(x);
-  assert.deepEqual(h.scrolled,['row2','row2']);
+  assert.deepEqual(h.scrolled,['row2','row2','fpa1']);   // 왼쪽 전문도 그 조문(제16조의2)으로 굴린다
   assert.deepEqual(h.highlighted,[['refbody1','3']]);
   assert.equal(h.init('fpbody1').style.display,'block');
   assert.notEqual(h.init('fpbody0').style.display,'block');
