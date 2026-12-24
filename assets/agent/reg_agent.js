@@ -535,7 +535,7 @@ function raRestore(){
       const cur=(RA_ORG||{}).org_name||'', other=d.org&&cur&&String(d.org)!==cur;   // 다른 기관에서 만든 백업 — 내규 이름·조문이 이 기관과 다르다
       if(!confirm((other?`이 백업은 「${String(d.org)}」에서 만든 작업입니다. 지금 기관(${cur})의 내규와 맞지 않을 수 있습니다.\n`:'')+
         `${d.saved?String(d.saved).slice(0,10)+'에 ':''}백업한 작업으로 지금 작업 내용을 바꿀까요?`)) return;
-      if(ok(st.agent)){ st.agent.steps=[]; st.agent.done=null; }   // 실행 기록은 HTML·동작 코드라 파일에서 받지 않는다
+      if(ok(st.agent)){ st.agent.steps=[]; st.agent.done=null; st.agent.chg=[]; }   // 실행 기록은 HTML·동작 코드라 파일에서 받지 않는다
       try{ localStorage.setItem(RA_KEY, JSON.stringify(_raNormalize(st))); }catch(e){ _toast('브라우저 저장 공간이 부족합니다.'); return; }
       location.reload(); };
     rd.readAsText(f); };
@@ -2436,7 +2436,7 @@ function raChangesView(){
   const nt=k=>A.changes.filter(c=>c.type===k).length;
   const sc=raAmendScale();
   return raStack([{n:nt('modify'),l:'개정',tone:'acc'},{n:nt('insert'),l:'신설',tone:'ok'},{n:nt('delete'),l:'삭제',tone:'bad'}],'수정안 구성')+
-    `<div class="ra-scale"><span class="ra-scale-m">${raIc('amend')}개정 규모 <b>${sc.n}</b>/${sc.total}개 조 <i class="ra-scale-b"><i style="width:${Math.min(100,Math.round(sc.ratio*100))}%"></i></i> ${Math.round(sc.ratio*100)}%</span>`+
+    `<div class="ra-scale"><span class="ra-scale-m">${raIc('amend')}개정 규모 ${sc.nx?`별표·서식 <b>${sc.nx}</b>건${RA_VR}`:''}조문 <b>${sc.n}</b>/${sc.total}개${sc.n||!sc.nx?` <i class="ra-scale-b"><i style="width:${Math.min(100,Math.round(sc.ratio*100))}%"></i></i> ${Math.round(sc.ratio*100)}%`:''}</span>`+
     `<span class="ra-seg sm"><button class="${A.lawStyle!=='art'?'on':''}" onclick="raSet('amend.lawStyle','fine');raRerender('amend')">바뀐 부분만</button><button class="${A.lawStyle==='art'?'on':''}" onclick="raSet('amend.lawStyle','art');raRerender('amend')">조 단위</button></span>${raTip('개정문 문형. “바뀐 부분만”은 “제5조제2항 중 “A”를 “B”로 한다.”처럼 바뀐 곳만 짚고, 고친 곳이 많은 조는 조 전체를 씁니다.')}`+
     `<label class="ra-chk"><input type="checkbox" ${A.fullRev?'checked':''} onchange="raSet('amend.fullRev',this.checked);raRerender('amend')"> 전부개정으로 쓰기</label>`+
     (sc.full&&!A.fullRev?`<span class="ra-chip warn">${raIc('info')}고친 조가 절반 이상입니다. 전부개정을 검토하세요</span>`:'')+
@@ -3279,8 +3279,8 @@ function raRepealCard(){ const A=RA.amend;
     raRepealRefs()+`<div class="ra-row"><button class="svc-btn ghost" onclick="raRepealOn(false)">폐지하지 않고 개정으로 돌아가기</button></div>`; }
 function raAmendScale(){
   const A=RA.amend; const total=_raArts?_raArts.articles.filter(a=>!a.deleted).length:0;
-  const n=raEffChanges().length; const ratio=total?n/total:0;
-  return {total, n, ratio, full:total>=4&&ratio>=2/3};            // 「내규관리규칙」 제6조: 3분의 2 이상이면 전부개정
+  const n=raEffChanges().length, nx=raEffAppx().length; const ratio=total?n/total:0;
+  return {total, n, nx, ratio, full:total>=4&&ratio>=2/3};            // 「내규관리규칙」 제6조: 3분의 2 이상이면 전부개정
 }
 // 개정문 미리보기(수정안 카드 아래 한 줄)
 function raSenPreview(c){
@@ -4169,6 +4169,12 @@ function raTourEnd(){ _raTourI=-1; const ov=document.getElementById('raTour'); i
 function raTourKey(e){ if(e.key==='Escape') raTourEnd(); else if(e.key==='ArrowRight') raTourGo(1); else if(e.key==='ArrowLeft') raTourGo(-1); }
 function raAgentEx(t){ RA.agent.req=t; _raSave(); const el=document.getElementById('raAgIn'); if(el){ el.value=t; el.focus(); } }
 const RA_AG_ST={run:['진행 중','run'],ok:['완료','ok'],warn:['확인 필요','warn'],err:['중단','err'],skip:['건너뜀','skip']};
+// 결론 줄에 올릴 ‘바뀐 내용’: 규칙으로 고쳤으면 고친 자리와 값(25,000 → 30,000), AI 수정안이면 바뀐 조·별표
+function raAgChg(vr){
+  if(vr&&vr.n&&raArr(vr.notes).length) return vr.notes.map(String);
+  const t=x=>({insert:'신설',delete:'삭제'})[x.type]||'개정';
+  return raEffChanges().map(c=>`${raLbl(c.no)}${c.title?`(${c.title})`:''} ${t(c)}`).concat(raEffAppx().map(x=>`${x.id} ${t(x)}`));
+}
 function raAgentOut(){
   const G=RA.agent; if(!G.steps.length) return '';
   const P=G.plan;
@@ -4181,8 +4187,14 @@ function raAgentOut(){
   const done=G.done?`<div class="ra-ag-done"><div><b>${_e(G.done.title)}</b><div class="ra-hint">${_e(G.done.sub)}</div></div><div class="ra-row" style="margin:0">`+
     raActs(G.done.acts).map(([l,f,yes])=>`<button class="svc-btn${yes?' yes':''}" onclick="${f}">${_e(l)}</button>`).join('')+`</div></div>`:'';
   const nst=k=>G.steps.filter(x=>x.st===k).length;
+  const li=(a,f)=>a.slice(0,6).map(f).join('')+(a.length>6?`<li>외 ${a.length-6}건</li>`:'');
+  const chg=G.done?raArr(G.chg):[], todo=G.done?G.steps.filter(x=>x.st==='warn'):[];
+  const brief=(chg.length?`<div class="ra-ag-brief"><h3>바뀐 내용</h3><ul>${li(chg,x=>`<li><b>${_e(x)}</b></li>`)}</ul></div>`:'')+
+    (todo.length?`<div class="ra-ag-brief warn"><h3>확인할 일 ${todo.length}가지</h3><ul>${todo.map(x=>`<li><b>${_e(x.t)}</b>${x.d?`<div>${x.d}</div>`:''}</li>`).join('')}</ul></div>`:'');
   const sum=raStack([{n:nst('ok'),l:'완료',tone:'ok'},{n:nst('warn'),l:'확인 필요',tone:'warn'},{n:nst('err'),l:'중단',tone:'bad'},{n:nst('run')+nst('skip'),l:G.running?'진행 중':'건너뜀',tone:'n'}],'단계 상태');
-  return raSec(0,'에이전트 작업 내역',_e(G.req),head+done+sum+steps,'raAgSec');      // 결론(결과·다음 할 일)을 맨 위에, 단계 기록은 그 아래
+  // 잘 끝났으면 단계 기록은 접어 둔다. 실행 중이거나 멈춘 단계가 있으면 펼쳐 보인다
+  const log=!G.done||nst('err')?sum+steps:`<details class="ra-det ra-fold ra-ag-log"${G.log?' open':''}><summary onclick="RA.agent.log=!this.parentElement.open;_raSave()"><h3>작업 단계 ${G.steps.length}개</h3><span class="ra-sub">완료 ${nst('ok')}${RA_VR}확인 필요 ${nst('warn')}${RA_VR}건너뜀 ${nst('skip')}</span></summary><div class="ra-fold-b">${sum+steps}</div></details>`;
+  return raSec(0,'에이전트 작업 내역',_e(G.req),head+done+brief+log,'raAgSec');      // 결론(결과·다음 할 일)을 맨 위에, 단계 기록은 그 아래
 }
 function raAgentDraw(){ const o=document.getElementById('raAgOut'); if(o) o.innerHTML=raAgentOut(); }
 // 내규명 끝말 → 종류(제정 화면의 종류 목록과 같은 이름)
@@ -4201,7 +4213,7 @@ async function raAgentRun(){
   const G=RA.agent; const el=document.getElementById('raAgIn'); if(el) G.req=el.value.trim();
   if(!G.req||G.req.length<4){ _toast('무엇을 하고 싶은지 한 문장으로 적어 주세요.'); return; }
   if(G.running) return;
-  Object.assign(G,{steps:[],plan:null,done:null,running:true}); _raSave(); raRerender('agent');
+  Object.assign(G,{steps:[],plan:null,done:null,chg:[],log:false,running:true}); _raSave(); raRerender('agent');
   const step=t=>{ const s={t,st:'run',d:''}; G.steps.push(s); raAgentDraw(); return s; };
   const fin=(s,d,st)=>{ s.st=st||'ok'; s.d=d||''; raAgentDraw(); };
   const stop=(s,msg)=>{ fin(s,_e(msg),'err'); throw 'stop'; };
@@ -4263,12 +4275,12 @@ async function raAgCheck(mode, step, fin){
     let iss=li.issues; if(mode==='amend'){ const nos=new Set(RA.amend.changes.map(c=>c.no)); iss=iss.filter(i=>!i.no||nos.has(i.no)); }
     RA[mode].lint=li.issues;
     const c=l=>iss.filter(i=>i.level===l).length;
-    fin(s,`오류 ${c('error')}${RA_VR}주의 ${c('warn')}${RA_VR}표기 제안 ${c('info')}`+(iss.length?'<br>'+iss.slice(0,3).map(i=>_e(i.msg)).join('<br>'):''), c('error')?'warn':'ok');
+    fin(s,`오류 ${c('error')}${RA_VR}주의 ${c('warn')}${RA_VR}표기 제안 ${c('info')}`+(iss.length?'<br>'+iss.slice(0,3).map(i=>_e(i.msg)).join('<br>'):''), c('error')||c('warn')?'warn':'ok');
   } else fin(s,_e(li.error||'점검 실패'),'warn');
   s=step('심의 사전검토');
   const rv=await raPost('/api/regagent/review',{...raReviewPayload(mode),ans:RA.proc.ans||{},ai:raHasAi(),...raAi()});
   if(rv.success){ RA[mode].review=rv; const n=k=>rv.rows.filter(r=>r.status===k).length;
-    fin(s,`적합 ${n('ok')}${RA_VR}확인 필요 ${n('check')}${RA_VR}보완 필요 ${n('warn')}`+(rv.overall?'<br>'+_e(rv.overall):''), n('warn')?'warn':'ok'); }
+    fin(s,`적합 ${n('ok')}${RA_VR}확인 필요 ${n('check')}${RA_VR}보완 필요 ${n('warn')}`+(n('check')+n('warn')?'<br>살펴볼 기준: '+rv.rows.filter(r=>r.status!=='ok').map(r=>_e(r.t)).join(', '):'')+(rv.overall?'<br>'+_e(rv.overall):''), n('warn')||n('check')?'warn':'ok'); }
   else fin(s,_e(rv.error||'검토 실패'),'warn');
 }
 async function raAgAmend(P, step, fin, stop){
@@ -4366,7 +4378,7 @@ async function raAgAmend(P, step, fin, stop){
   s=step('절차 판단'); fin(s,raAgProc(P.reg.category));
   s=step('검토 보고서 초안'); fin(s,'추진 배경·목적'+RA_VR+'현황 및 문제점'+RA_VR+'자료조사 결과'+RA_VR+'주요 내용(신구 대비)'+RA_VR+'검토 의견'+RA_VR+'향후 추진 일정');
   s=step('문서 세트 준비'); fin(s,'검토 보고서'+RA_VR+'개정문'+RA_VR+'개정 이유서'+RA_VR+'신구조문대비표'+RA_VR+'대국민 사전예고문'+RA_VR+'직원 의견수렴 공고'+RA_VR+'사전검토 의견서');
-  A.docTab='report';
+  A.docTab='report'; RA.agent.chg=raAgChg(vr);
   RA.agent.done={title:`「${A.title}」 자료조사·개정안·검토 보고서가 준비됐습니다`+(P.reg_missing||P.reg_alias||P.reg_vague?' — 대상 확인 필요':vr&&vr.warn?' — 바뀐 범위 확인 필요':vr&&raArr(vr.miss).length?' — 일부는 반영하지 못했습니다':''),sub:raTargetNote(P,A.title)+(vr&&vr.warn||'')+(vr&&raArr(vr.miss).length?`${vr.miss.map(x=>`“${x}”`).join(', ')} 부분은 반영하지 못했으니 따로 요청하거나 직접 고치세요. `:'')+(vr&&vr.n?`${vr.rep?(vr.scoped?'적은 조에서 지시한 낱말을 바꾸고':'지시한 낱말을 내규 안 모든 곳에서 바꾸고'):vr.q?'지시한 수치를 반영하고':vr.del?`지시대로 ${vr.del} 삭제하고`:vr.xdel?'지시대로 별표를 삭제하고':A.changes.some(c=>c.type==='delete')?'지시대로 조를 삭제하고':'지시한 내용을 반영하고'} 점검까지 마쳤습니다. 결과 화면에서 바뀐 곳(색 표시)을 확인하고 한글(hwpx)로 저장하세요.`:'결과 화면에서 문장을 다듬고 한글(hwpx)로 저장하세요.'),
     acts:[['검토 보고서 열기',"raTab('amend');setTimeout(()=>raGoDoc('amend','report'),80)",1],['개정 결과 열기',"RA.amend.step=1;raTab('amend')"]]};
 }
