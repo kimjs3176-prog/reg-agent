@@ -113,6 +113,7 @@ html{scroll-padding-top:calc(var(--sticky-top,0px) + 8px);scroll-padding-bottom:
 :where(a,button,input,select,textarea,summary,[tabindex],[role="button"],[role="tab"],[contenteditable]):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px;transition:none;}
 ::selection{background:color-mix(in oklab,var(--color-accent) 22%,transparent);color:var(--color-ink);}
 *{box-sizing:border-box;margin:0;padding:0;}
+button,input,select,textarea{font-family:inherit;}   /* 브라우저 기본(Arial)이 아니라 본문 글꼴로 */
 body{font-family:var(--font);background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;letter-spacing:-.006em;}
 /* 접근성: 모션 최소화 요청 시 전환·애니메이션·호버 이동 제거 */
 @media (prefers-reduced-motion: reduce){
@@ -932,6 +933,13 @@ body.ws-zoomed{overflow:hidden;}
 .ws-artflash{animation:wsArtFlash 1.2s ease;border-radius:3px;}
 @keyframes wsArtFlash{0%,20%{background:var(--mark-bg);color:var(--mark-fg);}100%{background:transparent;}}
 mark.ws-hl{background:var(--mark-bg);color:var(--mark-fg);border-radius:2px;padding:0 1px;}
+/* 문서 안 찾기 줄: 찾은 낱말 · 3/26 · 이전/다음 — 창 머리는 좁은 화면에서 이미 꽉 차 따로 한 줄을 둔다 */
+.ws-find{display:flex;align-items:center;gap:8px;padding:5px 12px;border-bottom:1px solid var(--color-rule);font-size:12px;color:var(--mu);flex-shrink:0;}
+.ws-find[hidden]{display:none;}
+.ws-find-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ws-find-n{margin-left:auto;color:var(--tx);font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.ws-find button{height:28px;padding:0 10px;border:1px solid var(--bd);border-radius:var(--radius-ctl);background:var(--sf);color:var(--tx);font-size:12px;cursor:pointer;flex-shrink:0;}
+.ws-find button:hover{background:var(--bg);}
 mark.ws-hl.ws-hl-cur{outline:2px solid var(--g);outline-offset:1px;}   /* 부칙 조각으로 옮겨 간 강조 */
 .ws-float{position:fixed;right:18px;bottom:18px;z-index:400;background:var(--g);color:var(--color-on-solid);border:none;
   border-radius:999px;padding:11px 18px;font-size:13px;font-weight:600;cursor:pointer;
@@ -6986,6 +6994,7 @@ function _renderAnnexResult(d, q){
   _intClearRelLaw();
 }
 
+let _lastInternalTerms=null;   // 그 검색어를 서버가 나눈 낱말 {q,terms,expand} — 전문 안 찾기도 같은 낱말로
 let _lastInternalQ='';   // 최근 내규 검색어 — 전문 열 때 하이라이트에 사용
 async function doSearchInternal(q, _mySeq){
   if(_mySeq==null) _mySeq = _searchSeq;   // 직접 호출 대비
@@ -7177,6 +7186,7 @@ function _cardArts(d, it, q, name, content){
   return arts;
 }
 function renderInternalResults(d, q){
+  _lastInternalTerms=d?{q:String(q||'').trim(), terms:d.terms, expand:d.expand_terms}:null;
   if(d && (d.annex_ref||d.annex_missing||d.form_ref||d.form_missing||d.annex_list||d.form_list)) return _renderAnnexResult(d, q);
   // 띄어 쓴 검색어('복지 포인트')를 서버가 붙여 쓴 말('복지포인트')로도 찾았으면 그 말로 조문을 고르고 정렬한다
   if(d && typeof d.compact==='string' && d.compact.length>=2) q=d.compact;
@@ -10920,6 +10930,8 @@ async function wsOpen(name, docType, url, org, type, q){
   const key=_wsKey(name,docType);
   const exist=_wsPanes.find(p=>_wsKey(p.name,p.docType)===key);
   if(exist){
+    const nq=docType==='internal'&&q?String(q).trim():'';
+    if(nq && nq!==exist.filter){ exist.filter=nq; const f=document.querySelector('#wspane_'+exist.id+' .ws-pane-filter'); if(f) f.value=nq; try{ _wsFind(exist,'best'); }catch(e){} }   // 새 검색어로 다시 열면 그 말을 찾는다
     if(exist.minimized){ wsRestore(exist.id); return; }   // 최소화돼 있으면 다시 펼침
     const el=document.getElementById('wspane_'+exist.id);
     if(el){ _wsReveal(el); _wsFlash(el); }
@@ -10985,7 +10997,7 @@ async function _wsLoadPane(pane){
   wsUpdateCnt();
   if(docType==='internal' && !pane.error){
     loadRegNames().then(()=>{ try{ const el=document.getElementById('wsbody_'+id); if(el){ _collapseSpacedNames(el); markInternalRefs(el);
-      if(pane.filter && pane.filter.trim()) _wsHighlight(el, pane.filter.trim()); } }catch(e){} });   // 참조 링크 후 검색어 하이라이트
+      _wsFind(pane, 'best'); } }catch(e){} });   // 참조 링크 후 검색어 하이라이트
   }
 }
 // 로드 실패한 창을 다시 시도(같은 자리에서 재요청)
@@ -11035,7 +11047,7 @@ function wsPaneHtml(p, cls, pos){
       <span class="ws-badge ws-badge-${isInt?'int':'law'}">${isInt?'내규':'법령'}</span>
       <span class="ws-pane-title" title="${escAttr(p.name)}">${escHtml(p.name)}</span>
       <input class="ws-pane-filter" placeholder="조문·키워드" value="${escAttr(p.filter||'')}"
-             oninput="wsFilter(${p.id},this.value)" aria-label="이 문서 안에서 찾기">
+             oninput="wsFilter(${p.id},this.value)"${isInt?` onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();wsFindGo(${p.id},event.shiftKey?-1:1);}"`:''} aria-label="이 문서 안에서 찾기">
       ${moveBtns}${maxBtn}
       <button class="ws-icon ws-lbl wswatch${_revIsWatched(isInt?'internal':'law',p.name)?' on':''}" id="wswatch_${p.id}" title="개정 알림 — 이 문서가 개정되면 알려 줍니다(누르면 켜기/끄기)" aria-pressed="${_revIsWatched(isInt?'internal':'law',p.name)}" onclick="_wsWatchToggle(${p.id})">${_icon('bell')}<span class="ws-ic-l">알림</span></button>
       ${isInt?`<button class="ws-icon ws-lbl" title="조문 목차 — 장·조문으로 바로 이동" onclick="_wsToc(${p.id})">${_icon('toc')}<span class="ws-ic-l">목차</span></button>`:''}
@@ -11047,6 +11059,7 @@ function wsPaneHtml(p, cls, pos){
              :`<button class="ws-icon ws-lbl" title="전체화면 — 조문 찾기·개정이력·비교·인쇄" onclick="wsExpand(${p.id})">${_icon('maxim')}<span class="ws-ic-l">전체</span></button>`}
       <button class="ws-icon" title="이 창 닫기" aria-label="닫기" onclick="wsClose(${p.id})">✕</button>
     </header>
+    ${isInt?`<div class="ws-find" id="wsfind_${p.id}" hidden></div>`:''}
     <div class="ws-pane-body" id="wsbody_${p.id}">${wsBodyHtml(p)}</div>
     ${grip}
   </section>`;
@@ -11124,6 +11137,7 @@ function _wsPostRender(){
       try{ if(_regNames){ _collapseSpacedNames(b); markInternalRefs(b); } }catch(e){}
     }
     try{ _wsInjectArtFav(b, p); }catch(e){}   // 조문 단위 즐겨찾기 별표(내규·법령)
+    if(p.docType==='internal'){ try{ _wsFind(p, 'keep'); }catch(e){} }   // 다시 그리며 사라진 강조를 되살린다(스크롤은 그대로)
   });
 }
 // 스택의 문서를 다시 펼침(가장 최근 창으로 승격 → 보이는 영역 진입)
@@ -11440,21 +11454,83 @@ function wsFilter(id,val){
   if(p.docType==='law'){
     b.innerHTML=wsBodyHtml(p);
   } else {
-    try{ _wsHighlight(b, (val||'').trim()); }catch(e){}
+    try{ _wsFind(p, 'first'); }catch(e){}
   }
 }
+// 문서 안에서 찾을 말: 적은 말이 통째로 있으면 그대로, 없으면 검색처럼 낱말로 나눈다('여비 일비' → 여비 · 일비).
+// sv={q,terms,expand}: 그 검색어를 서버가 나눈 낱말. 규정 이름은 다른 낱말이 있으면 뺀다('여비규정 제15조' → 제15조)
+function _wsFindTerms(filter, text, name, sv){
+  const f=String(filter||'').trim(); if(!f) return [];
+  const low=String(text||'').toLowerCase(), has=w=>low.includes(w.toLowerCase());
+  if(has(f)) return [f];
+  const uniq=a=>[...new Set(a.map(w=>String(w||'').trim()).filter(w=>w.length>1))];
+  const pick=ws=>{ const a=uniq(ws).map(w=>{ if(has(w)) return w; const t=w.replace(/(?:으로|은|는|이|가|을|를|의|에|도|로)$/,''); return t.length>1&&has(t)?t:''; }).filter(Boolean);
+    const b=a.filter(w=>_rnorm(w)!==_rnorm(name)); return [...new Set(b.length?b:a)]; };
+  if(sv && sv.q===f){ let r=pick(sv.terms||[]); if(!r.length) r=pick(sv.expand||[]); if(r.length) return r; }
+  const r=pick(f.split(/[\s,·]+/));
+  return r.length?r:[f];
+}
+// 찾는 말이 가장 잘 맞는 조: 서로 다른 낱말 수(제목에 있으면 더 높게), 같으면 앞 조문
+function _wsBestMark(box){
+  const by=[]; let r=null, best=null, top=0;          // 항·호는 조 머리(.rf-art)의 형제라, 다음 조 머리가 나올 때까지를 한 조로 센다
+  box.querySelectorAll('.rf-art,mark.ws-hl').forEach(m=>{
+    if(m.classList.contains('rf-art')){ by.push(r={first:null, all:new Set(), t:new Set()}); return; }
+    if(!r) return; if(!r.first) r.first=m;
+    const w=m.textContent.toLowerCase(); r.all.add(w); if(m.closest('.rf-art-no')) r.t.add(w); });
+  by.forEach(r=>{ const v=r.all.size*2+r.t.size*3; if(v>top){ top=v; best=r.first; } });
+  return best;
+}
+// how: 'best' 전문을 연 때 — 가장 맞는 조로 · 'first' 찾기 칸에 적을 때 — 첫 자리로 · 'keep' 다시 그린 때 — 옮기지 않는다
+function _wsFind(p, how){
+  const b=document.getElementById('wsbody_'+p.id); if(!b) return;
+  const f=(p.filter||'').trim(), sv=typeof _lastInternalTerms!=='undefined'?_lastInternalTerms:null;
+  const doc=b.querySelector('.ws-doc')||b;
+  p.findTerms=_wsFindTerms(f, f?doc.textContent:'', p.name, sv);
+  const n=_wsHighlight(doc, p.findTerms), marks=[...doc.querySelectorAll('mark.ws-hl')];
+  if(how==='keep') p.findAt=Math.min(p.findAt||0, Math.max(0,n-1));
+  else{ const m=how==='best'?_wsBestMark(doc):null; p.findAt=m?marks.indexOf(m):0; }
+  _wsFindShow(p, marks, how!=='keep');
+}
+function _wsFindShow(p, marks, go){
+  marks.forEach((m,i)=>m.classList.toggle('ws-hl-cur', i===p.findAt));
+  if(go && marks[p.findAt]) for(let d=marks[p.findAt].closest('details:not([open])'); d; d=d.parentElement&&d.parentElement.closest('details:not([open])')) d.open=true;   // 접힌 연혁·별표 속이면 펼친다
+  if(go && marks[p.findAt]) _scrollInBox(marks[p.findAt],'center');   // 창 본문만 굴린다(페이지까지 굴려 창 머리가 상단바 밑에 숨던 문제)
+  const bar=document.getElementById('wsfind_'+p.id); if(!bar) return;
+  const ws=p.findTerms||[]; bar.hidden=!ws.length; if(!ws.length){ bar.innerHTML=''; return; }
+  const label=ws.map(w=>`“${escHtml(w)}”`).join(' · '), n=marks.length, num=n?`${p.findAt+1}/${n}`:'없음';
+  // 이전/다음을 누를 때마다 다시 만들면 초점이 사라진다 — 틀은 두고 숫자만 바꾼다
+  if(bar.dataset.k!==label){ bar.dataset.k=label;
+    bar.innerHTML=`<span class="ws-find-w" title="문서 안에서 찾은 말">${label}</span><span class="ws-find-n" role="status"></span>`+
+      `<button type="button" onclick="wsFindGo(${p.id},-1)" aria-label="이전 찾은 곳">이전</button><button type="button" onclick="wsFindGo(${p.id},1)" aria-label="다음 찾은 곳">다음</button>`; }
+  bar.querySelector('.ws-find-n').textContent=num;
+  bar.querySelectorAll('button').forEach(x=>{ x.hidden=n<2; });
+}
+// 조문으로 바로 옮겼을 때(결과의 조문을 누름): ‘지금 곳’도 그 조의 첫 자리로 — 다음을 누르면 거기서 이어진다
+function _wsFindFrom(p, el){
+  const b=document.getElementById('wsbody_'+(p&&p.id)); if(!b||!el||!(p.findTerms||[]).length) return;
+  const marks=[...b.querySelectorAll('mark.ws-hl')], i=marks.findIndex(m=>el.contains(m)||(el.compareDocumentPosition(m)&4));
+  if(i>=0){ p.findAt=i; _wsFindShow(p, marks, false); }
+}
+function wsFindGo(id, d){
+  const p=_wsPanes.find(x=>x.id===id), b=document.getElementById('wsbody_'+id); if(!p||!b) return;
+  const marks=[...b.querySelectorAll('mark.ws-hl')]; if(!marks.length) return;
+  p.findAt=((p.findAt||0)+d+marks.length)%marks.length;
+  _wsFindShow(p, marks, true);
+}
 // 텍스트 노드만 순회하며 매칭을 <mark>로 감싼다(HTML 구조 손상 없이 안전).
-function _wsHighlight(container, term){
+function _wsHighlight(container, terms){
   container.querySelectorAll('mark.ws-hl').forEach(m=>{
     const t=document.createTextNode(m.textContent||''); const par=m.parentNode;
     if(par){ par.replaceChild(t,m); }
   });
   try{ container.normalize(); }catch(e){}
-  if(!term) return 0;
-  const low=term.toLowerCase(); let count=0, first=null;
+  const ws=[].concat(terms||[]).filter(Boolean).sort((a,b)=>b.length-a.length);   // 긴 낱말 먼저('여비규정' 이 '여비' 보다)
+  if(!ws.length) return 0;
+  const re=new RegExp(ws.map(escRegex).join('|'),'gi'); let count=0;
   const walker=document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(n){
-      if(!n.nodeValue || !n.nodeValue.toLowerCase().includes(low)) return NodeFilter.FILTER_REJECT;
+      re.lastIndex=0;
+      if(!n.nodeValue || !re.test(n.nodeValue)) return NodeFilter.FILTER_REJECT;
       const par=n.parentNode;
       if(par && par.nodeName && /^(SCRIPT|STYLE)$/.test(par.nodeName)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
@@ -11462,17 +11538,15 @@ function _wsHighlight(container, term){
   });
   const targets=[]; while(walker.nextNode()) targets.push(walker.currentNode);
   targets.forEach(node=>{
-    const txt=node.nodeValue, l=txt.toLowerCase();
-    const frag=document.createDocumentFragment(); let idx=0, pos;
-    while((pos=l.indexOf(low,idx))>=0){
-      if(pos>idx) frag.appendChild(document.createTextNode(txt.slice(idx,pos)));
-      const m=document.createElement('mark'); m.className='ws-hl'; m.textContent=txt.slice(pos,pos+term.length);
-      frag.appendChild(m); if(!first) first=m; idx=pos+term.length; count++;
+    const txt=node.nodeValue, frag=document.createDocumentFragment(); let idx=0;
+    for(const m of txt.matchAll(re)){
+      if(m.index>idx) frag.appendChild(document.createTextNode(txt.slice(idx,m.index)));
+      const k=document.createElement('mark'); k.className='ws-hl'; k.textContent=m[0];
+      frag.appendChild(k); idx=m.index+m[0].length; count++;
     }
     if(idx<txt.length) frag.appendChild(document.createTextNode(txt.slice(idx)));
     if(node.parentNode) node.parentNode.replaceChild(frag,node);
   });
-  if(first) _scrollInBox(first,'center');   // 창 본문만 굴린다(페이지까지 굴려 창 머리가 상단바 밑에 숨던 문제)
   return count;
 }
 function wsClose(id){
@@ -11726,6 +11800,7 @@ function _wsScrollToArtInternal(paneEl, artFull){
   if(el){
     // 조문 머리를 창 본문 위끝으로(창 본문만 굴림) — ⤢ 전체화면도 이 조문부터 이어 본다
     _scrollInBox(target ? (el.closest('.rf-art')||el) : el, target?'start':'center');
+    try{ _wsFindFrom(_paneFromEl(paneEl), el.closest('.rf-art')||el); }catch(e){}
     el.classList.add('ws-artflash'); setTimeout(()=>el.classList.remove('ws-artflash'),1200);
     return true;
   }
@@ -13033,7 +13108,10 @@ window.addEventListener('popstate', ev=>{
     const tool=st.tool||new URLSearchParams(location.search).get('tool')||'';
     if(app!=='agent' && tool && typeof openLookupTool==='function'){ openLookupTool(tool); return; }
     if(_raLookup && app!=='agent'){ setAppMode('internal',{instant:true,noSearch:true}); }
-    if(app==='agent'){ if(typeof setAppMode==='function') setAppMode('agent'); return; }
+    if(app==='agent'){
+      if(typeof setAppMode==='function') setAppMode('agent',{instant:true});
+      if(_agentState===2 && typeof RA!=='undefined' && RA){ const t=_agentUrlTab()||'agent'; if(RA.tab!==t){ openRegAgent(t); try{ _raSave(); }catch(e){} window.scrollTo({top:0}); } }
+      return; }
     const m=st.mode||new URLSearchParams(location.search).get('mode')||(app==='law'?'law':'internal');
     if(typeof setAppMode==='function' && (_appMode==='agent' || _appMode!==m)) setAppMode(m, {noSearch:true});
     else if(m!==mode && typeof setMode==='function') setMode(m);
@@ -13470,9 +13548,20 @@ window.raHostNav=function(N){
 //  · 에이전트 안에서 조회 도구 화면을 부르면(예: 자문 ‘회신 열기’) 내규 조회로 옮겨 연다
 //  · 조회 도구 안에서 작업 화면(개정 등)을 부르면 에이전트로 옮긴다. ‘내규 목록’(regs)은 지금 쪽에서 연다
 //  · 기능을 바꿔 들어올 때(_raEntering)는 옮기지 않고 그쪽 첫 화면으로 맞춘다
+// 에이전트 메뉴도 주소에 남긴다(/agent?tab=amend) — 뒤로가기가 에이전트를 떠나지 않고 앞 메뉴로 간다
+let _raReplaceNext=false;      // 다른 화면에서 맡겨 들어온 직후의 첫 메뉴는 칸을 늘리지 않는다
+function _agentUrlTab(){ if(!/^\/agent\/?$/.test(_locPath())) return ''; const t=new URLSearchParams(location.search).get('tab')||''; return /^[a-z]+$/.test(t)?t:''; }
+function _agentTabSync(){
+  if(_raLookup || _appMode!=='agent' || _histRestoring || !window.history || !history.pushState) return;
+  const k=RA.tab, url='/agent'+(k==='agent'?'':'?tab='+k), rep=_raEntering||_raReplaceNext;
+  if(!_raEntering) _raReplaceNext=false;
+  if(_locPath()+location.search===url) return;
+  try{ history[rep?'replaceState':'pushState']({q:'', mode:mode||'internal', app:'agent', ws:0}, '', url); }catch(e){}
+}
 function _hostOpenRegAgent(orig){
   const f=function(tab){
-    try{ return go(tab); }
+    if(_raEntering && !(typeof RA_ORG!=='undefined' && RA_ORG)) _raReplaceNext=true;   // 기관 설정을 받은 뒤 다시 그릴 때도 들어온 첫 메뉴다
+    try{ const r=go(tab); if(typeof RA!=='undefined' && RA && typeof RA_ORG!=='undefined' && RA_ORG) _agentTabSync(); return r; }
     finally{ if(typeof RA!=='undefined' && RA) document.body.classList.toggle('ra-sub', !['agent','advise'].includes(RA.tab)); }   // 첫 화면이 아니면 큰 문구를 접는다
   };
   const go=function(tab){
@@ -13655,7 +13744,7 @@ if(document.fonts&&document.fonts.ready) document.fonts.ready.then(_msThumb);
 var _agentState=0;   // 0 아직 · 1 불러오는 중 · 2 준비됨 · -1 실패
 function _agentBoot(){
   if(_agentState===2){                       // 이미 불러왔으면 지금 쓰는 쪽(에이전트·조회 도구) 메뉴로 다시 그린다
-    if(_raPanelSet!==(_raLookup?'lookup':'agent')){ _raEntering=true; try{ openRegAgent(_raLookup?_raLookupTab:undefined); }catch(e){ console.error(e); } finally{ _raEntering=false; } }
+    if(_raPanelSet!==(_raLookup?'lookup':'agent')){ _raEntering=true; try{ openRegAgent(_raLookup?_raLookupTab:(_agentUrlTab()||undefined)); }catch(e){ console.error(e); } finally{ _raEntering=false; } }
     return; }
   if(_agentState===1) return;
   _agentState=1;
@@ -13669,7 +13758,7 @@ function _agentBoot(){
   sc.onload=()=>{
     _agentState=2;
     try{ if(typeof openRegAgent==='function' && !openRegAgent._host) openRegAgent=_hostOpenRegAgent(openRegAgent); }catch(e){ console.error(e); }
-    _raEntering=true; try{ openRegAgent(_raLookup?_raLookupTab:undefined); }catch(e){ console.error(e); } finally{ _raEntering=false; }
+    _raEntering=true; try{ openRegAgent(_raLookup?_raLookupTab:(_agentUrlTab()||undefined)); }catch(e){ console.error(e); } finally{ _raEntering=false; }
     try{ _hydrateIcons(document.getElementById('agentView')); }catch(e){}
     fetch('/agent/api/ping').then(r=>r.json()).then(d=>{ _srvOk=!!d.ok; }).catch(()=>{ _srvOk=false; })
       .finally(()=>{ if(typeof raOrgCard==='function') raOrgCard(); });
@@ -13785,6 +13874,7 @@ document.body.classList.remove('boot','boot-hide');
     setAppMode('agent',{push:true});
     try{ await agentReady(); }catch(e){ _toast('내규 에이전트를 열지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; }
     RA.agent.req=text; try{ _raSave(); }catch(e){}
+    _raReplaceNext=true;
     raTab('agent');
     await new Promise(r=>setTimeout(r,60));
     const el=$('raAgIn'); if(el){ el.value=text; if(!run) el.focus(); }
@@ -13857,6 +13947,7 @@ document.body.classList.remove('boot','boot-hide');
     if(!cur) return; const c=cur; _apClose(false);
     setAppMode('agent',{push:true});
     try{ await agentReady(); }catch(e){ _toast('내규 에이전트를 열지 못했습니다.'); return; }
+    _raReplaceNext=true;
     let r=null; try{ const regs=await raCatalog(); const nk=s=>String(s||'').replace(/[\s·_]/g,''); r=regs.find(x=>nk(x.title)===nk(c.reg)); }catch(e){}
     if(!r){ raTab('amend'); _toast(`「${c.reg}」을 에이전트 내규 목록에서 찾지 못했습니다. 개정 화면에서 골라 주세요.`); return; }
     if(RA.amend.slug!==r.slug){
