@@ -1208,7 +1208,7 @@ body.dark .rf-table tr:nth-child(even) td{background:color-mix(in oklab,var(--co
 .rf-hist > summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;min-height:40px;box-sizing:border-box;}
 .rf-hist > summary::-webkit-details-marker{display:none;}
 .rf-hist:not([open]) > summary{border-bottom:none;}
-.rf-hist-more{margin-left:auto;font-size:12px;font-weight:600;color:var(--g);}
+.rf-hist-more{margin-left:auto;font-size:12px;font-weight:600;color:var(--gp);}
 /* 좁은 창: '연혁' 배지가 세로로(연/혁), '펼치기 ▾'가 두 줄로 꺾이던 것 — 배지·단추는 한 줄 고정, 가운데 글만 줄어들게 */
 .rf-hist > summary .rf-apx-tag,.rf-hist-more{white-space:nowrap;flex-shrink:0;}
 .rf-hist > summary .rf-apx-meta{min-width:0;flex:1 1 auto;}
@@ -2902,6 +2902,8 @@ body.dark .hero .search-eyebrow{color:var(--color-accent);}
 :root body .scope-tools .stool{height:34px;padding:0 14px;border:1px solid var(--color-rule);border-radius:999px;background:transparent;color:var(--color-ink-2);font-size:13px;font-weight:500;box-shadow:none;}
 :root body .scope-tools .stool:hover{border-color:var(--color-ink-2);color:var(--color-ink);background:transparent;}
 :root body .scope-tools .stool-ic{color:var(--color-muted);}
+.no-upload a[href="/upload"]{display:none!important;}
+body[data-app="law"] .scope-tools .lookup-tool{display:none;}   /* 내규 자문·용어 사전·조직·권한은 내규 조회의 도구 — 법령 조회에는 두지 않는다 */
 
 /* 첫 화면(검색 전)에는 히어로와 검색 단만 */
 body:not(.is-searching) #rrevSlot,
@@ -3724,7 +3726,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
     <!-- 내규 카테고리 바로가기 (내규·통합 모드일 때 표시) -->
     <div id="internalExamples">
       <div class="qlabel int-ex-label"><span class="ql-ic ql-fav" data-icon="fav"></span>즐겨찾기한 내규
-        <a class="int-upload" href="/upload" title="개정·신규 내규 문서를 업로드합니다"><span class="ql-ic" data-icon="upload"></span>내규 업로드</a>
+        <a class="int-upload" href="/upload" title="새로 만들거나 고친 내규 파일을 등록합니다"><span class="ql-ic" data-icon="upload"></span>내규 등록</a>
       </div>
       <div class="chips" id="internalChips"></div>
     </div>
@@ -3820,7 +3822,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
     </select>
     <select id="typeSel" onchange="applyFilter()"><option value="">유형 전체</option></select>
     <span class="rcount" id="rcount"></span>
-    <button class="export-btn" onclick="exportCSV()" title="검색 결과를 CSV로 저장" aria-label="CSV 내려받기">CSV 저장</button>
+    <button class="export-btn" onclick="exportCSV()" title="검색 결과를 엑셀에서 여는 파일(CSV)로 저장">엑셀로 저장</button>
     <button class="export-btn" onclick="openCmpPanel()" title="두 법령 나란히 비교">법령 비교</button>
   </div>
 
@@ -4116,7 +4118,7 @@ function renderWelcome(){
   if(!res) return;
   // 내규 모드: 검색 전 랜딩에 전체 내규 목록을 구분별 대시보드로 표시
   if(mode==='internal'){ renderInternalDashboard(); return; }
-  const hint = mode==='law'      ? '법령 키워드를 검색하면 법령 단위 결과와 매칭 조문을 보여드립니다 (관련 내규는 선택해서 함께 조회)'
+  const hint = mode==='law'      ? '법령 키워드를 검색하면 법령별로 찾은 조문을 보여드립니다 (관련 내규는 선택해서 함께 조회)'
             :                     '검색어를 입력해 주세요';
   res.innerHTML=`
     <div class="empty" style="padding:44px 20px;">
@@ -4441,7 +4443,7 @@ async function doSearchLaw(q, _mySeq){
       renderEmpty(`"${escHtml(q)}"을(를) 포함한 조문이 있는 법령을 찾지 못했습니다`);
     } else {
       if(!cached && !_lawSearchIncomplete(d)) _cacheSet(`article:${q}`, d);
-      const status = _lawSearchStatus(d, q) || `법령 ${d.laws.length}건 · "${escHtml(q)}" 매칭 조문 표시`;
+      const status = _lawSearchStatus(d, q) || `법령 ${d.laws.length}건 · "${escHtml(q)}" 찾은 조문 표시`;
       const notice = _lawSearchNotice(d);
       setStatus(notice ? `${status} · ${notice}` : status);
       renderRegCards(d.laws, _lawSearchKw(d, q), 'law');
@@ -4594,14 +4596,14 @@ function _regRestHtml(view, from, kind){
     const cnt=it.matched_count!=null?it.matched_count:arts.length;
     // 첫 조각이 부칙·별표·서식에서 찾은 곳이면 그 이름표를 앞에(본문 조문처럼 보이지 않게)
     const a0=arts[0]; const first=a0?(a0._add?['부칙',a0._addNo,a0['조문제목']]:a0._form?[a0._form.label,a0['조문제목']]:[artNoLabel(a0), a0['조문제목']||'']).filter(Boolean).join(' '):'';
-    return `<button class="reg-row" data-doc-type="${escHtml(type)}" data-idx="${i}" onclick="_regExpand(${i})" title="눌러서 매칭 조문 보기">`+
+    return `<button class="reg-row" data-doc-type="${escHtml(type)}" data-idx="${i}" onclick="_regExpand(${i})" title="눌러서 찾은 조문 보기">`+
       `<span class="ltype${kind==='internal'?' ltype-int':''}">${escHtml(type)}</span>`+
       `<span class="reg-row-n">${escHtml(name)}</span>`+
       (first?`<span class="reg-row-a">${escHtml(first)}</span>`:'')+
       `<span class="reg-row-c">${cnt?`조문 ${cnt}`:((kind!=='internal'||it._exact||it._nameHit)?'명칭':'전문 확인')}</span><span class="reg-row-go" aria-hidden="true">›</span></button>`;
   }).join('');
   return `<div class="reg-rest" id="regRest"><div class="reg-rest-h"><b>다른 관련 규정 ${view.length-from}개</b>`+
-    `<span class="reg-rest-sub">이름을 누르면 매칭 조문이 펼쳐집니다</span>`+
+    `<span class="reg-rest-sub">이름을 누르면 찾은 조문이 펼쳐집니다</span>`+
     `<button class="reg-rest-all" onclick="_regExpandAll()">모두 카드로 보기</button></div><div class="reg-rows">${rows}</div></div>`;
 }
 function _regExpand(i){
@@ -4639,7 +4641,7 @@ function buildRegToolbar(kind, count){
     `<label class="reg-tb-sortlbl"><span class="sr-only">정렬</span><select class="reg-tb-sort" aria-label="정렬" onchange="setRegSort(this.value)">`+
       opts.map(([v,l])=>`<option value="${v}"${_regSort===v?' selected':''}>${escHtml(l)}</option>`).join('')+
     `</select></label>`+
-    `<button class="reg-tb-csv" onclick="exportCSV()" title="현재 결과를 CSV로 저장" aria-label="CSV로 저장">CSV</button>`;
+    `<button class="reg-tb-csv" onclick="exportCSV()" title="현재 결과를 엑셀에서 여는 파일(CSV)로 저장">엑셀로 저장</button>`;
   bar.style.display='flex';
 }
 // ── 결과 필터(카드 뷰): 법령 유형 / 내규 분류별 ──
@@ -4843,7 +4845,7 @@ function buildRegSummary(view, kw, kind){
   return `<div class="res-summary">${qHtml}`+
     `<div class="rs-metrics">`+
       `<div class="rs-metric"><span class="rs-num">${n}<small>개</small></span><span class="rs-lab">${unit}</span></div>`+
-      `<div class="rs-metric"><span class="rs-num">${arts}<small>건</small></span><span class="rs-lab">매칭 조문</span></div>`+
+      `<div class="rs-metric"><span class="rs-num">${arts}<small>건</small></span><span class="rs-lab">찾은 조문</span></div>`+
     `</div>${distHtml}${topHtml}</div>`;
 }
 
@@ -4965,14 +4967,14 @@ function buildRegCards(items, kw, kind){
         <div class="reg-art-h">${tag?`<span class="art-no art-no-tag">${escHtml(tag)}</span>`:(no?`<span class="art-no">${escHtml(no)}</span>`:'')}<span class="reg-art-t">${highlightKwsSafe(escHtml(title||no||'조문'),_kwList(kw))}</span>${a._sem?'<span class="art-sem-badge" title="키워드가 달라도 의미가 비슷한 조문">의미</span>':''}${a._match?`<span class="art-sem-badge art-match-badge" title="검색한 문장과 이 조문의 일치도(띄어쓰기·문장부호 무시)">${a._match==='exact'?'문장 일치':'유사 '+escHtml(a._match)}</span>`:''}<button type="button" class="art-go" aria-label="${escHtml((tag||no||title||'조문'))} ${escHtml(go)}">${go}</button></div>
         ${content?`<div class="reg-art-b">${artBodyFrom(a,content,{lawName:name,abbrevMap,kws:_kwList(kw),stripHead:tag?!!a._addNo:!!(no||title)})}</div>`:''}
       </div>`;
-    }).join('') : `<div class="reg-none">키워드 매칭 미리보기가 없습니다. 전문에서 확인하세요.</div>`;
+    }).join('') : `<div class="reg-none">검색어가 든 조문 미리보기가 없습니다. 전문에서 확인하세요.</div>`;
     const leadNote = arts.length && arts.every(a=>a._lead) ? `<p class="reg-lead-note">규정 이름이 검색어와 맞아 앞 조문을 보여 줍니다</p>` : '';
     // 본문 조문에 없으면 어디에서 찾았는지(별표·서식·부칙) 또는 앞 조문 미리보기라고 알린다
     const where=[...new Set(arts.map(a=>a._form?({별지:'서식',별표:'별표'}[a._form.kind]||'별표·서식'):(a._add?'부칙':'')).filter(Boolean))];
-    const badgeTxt = cnt>0 ? `${cnt}개 조문 매칭`
+    const badgeTxt = cnt>0 ? `찾은 조문 ${cnt}개`
       : where.length ? `${where.join('·')}에만 있음`
       : arts.some(a=>a._lead) ? '앞 조문 미리보기'
-      : `${cnt}개 조문 매칭`;
+      : `찾은 조문 ${cnt}개`;
     const moreNote = (cnt > arts.length)
       ? `<div class="reg-more">맞는 조문 ${cnt}개 중 ${arts.length}개를 보여 줍니다. 나머지는 전문에서 확인하세요.</div>` : '';
     const enc=_encArg(name);
@@ -4996,7 +4998,7 @@ function buildRegCards(items, kw, kind){
         const _cn=lbl.match(/(\d+)\s*조?(?:\s*의\s*(\d+))?/), num=_cn?_cn[1]+(_cn[2]?'의'+_cn[2]:''):'';   // 가지 조문은 조문 조각처럼 '32의2'로(제32조로 가지 않게)
         return `<button class="reg-artidx-chip" onclick="previewArticle(this,'${num}')" title="${escHtml(lbl)} 미리보기">${escHtml(lbl)}</button>`;
       }).filter(Boolean).join('');
-      if(chips) artIdx=`<details class="article-index"><summary>매칭 조문 바로가기</summary><div class="reg-artidx">${chips}</div></details>`;
+      if(chips) artIdx=`<details class="article-index"><summary>찾은 조문 바로가기</summary><div class="reg-artidx">${chips}</div></details>`;
     }
     return `<div class="card reg-card${it._exact?' reg-exact':''}" data-doc-name="${escHtml(name)}" data-doc-kind="${kind}"
       data-doc-url="${escHtml(url||'')}" data-doc-org="${escHtml(org||'')}" data-doc-type="${escHtml(type||'')}">
@@ -5015,7 +5017,7 @@ function buildRegCards(items, kw, kind){
       ${revMeta}
       ${artIdx}
       ${arts.length>_REG_ART_TOP+1
-        ? `<div class="reg-arts clip">${leadNote}${artsHtml}<button class="reg-arts-more" onclick="_regArtsMore(this)">매칭 조문 ${arts.length-_REG_ART_TOP}개 더 보기</button>${moreNote}</div>`
+        ? `<div class="reg-arts clip">${leadNote}${artsHtml}<button class="reg-arts-more" onclick="_regArtsMore(this)">찾은 조문 ${arts.length-_REG_ART_TOP}개 더 보기</button>${moreNote}</div>`
         : `<div class="reg-arts">${leadNote}${artsHtml}${moreNote}</div>`}
     </div>`;
   }).join('');
@@ -7826,7 +7828,7 @@ function _cmdkBuild(){
   act('서식 (별표·별지)','도구',openForms);
   act('즐겨찾기','도구',openFavModal);
   act('북마크·메모한 조문','도구',openBmHub);
-  act('내규 업로드','도구',()=>{ location.href='/upload'; });
+  if((window.__ORG__||{}).upload!==false) act('내규 등록','도구',()=>{ location.href='/upload'; });
   act('다크모드 전환','설정',toggleDark);
   // 즐겨찾기 항목
   try{ getFavs().forEach((f,i)=>{ const b=_favBucket(f.type); const kind=_FAV_TYPE_LABEL[b]||'즐겨찾기';
@@ -7836,7 +7838,7 @@ function _cmdkBuild(){
   // 저장된 검색
   try{ getSaved().forEach(s=>A.push({label:s.label||s.q,hint:'저장된 검색',run:()=>{ if(mode!=='internal'&&mode!=='law') setMode('internal'); quick(s.q); }})); }catch(e){}
   if(_POLICY){   // 규정조회 전용: 서무비서·개정알림·업로드 항목 제외
-    const deny=/^(서무비서|AI기술분석서비스|농해수위인사이트|유니코팜|개정 모니터링|내규 업로드)/;
+    const deny=/^(서무비서|AI기술분석서비스|농해수위인사이트|유니코팜|개정 모니터링|내규 등록)/;
     for(let i=A.length-1;i>=0;i--) if(deny.test(A[i].label)) A.splice(i,1);
   }
   _cmdkAll=A;
@@ -8538,7 +8540,7 @@ async function renderFavList(){
     <input id="favNewFolderInp" class="fav-newfolder" type="text" placeholder="새 폴더 이름" maxlength="30"
       onkeydown="if(event.key==='Enter'){event.preventDefault();_favNewFolder();}">
     <button class="abtn primary" onclick="_favNewFolder()">＋ 폴더 추가</button>
-    ${favs.length?`<button class="abtn" onclick="_favExportCSV()" title="전체 즐겨찾기를 CSV로 저장(보고·인수인계용)">⬇ CSV</button>`:''}
+    ${favs.length?`<button class="abtn" onclick="_favExportCSV()" title="전체 즐겨찾기를 엑셀에서 여는 파일(CSV)로 저장(보고·인수인계용)">엑셀로 저장</button>`:''}
     <button class="abtn" onclick="closeFavModal();openBmHub()" title="내규·법령 전문에서 북마크·메모한 조문 모아보기">북마크 조문</button>
   </div>`;
   if(!favs.length && !folders.length){
@@ -10413,7 +10415,7 @@ function _exportRegCSV(){
   }
   let header, rows;
   if(kind==='internal'){
-    header=['규정명','구분','소관','최근개정','개정일','매칭조문수'];
+    header=['규정명','구분','소관','최근개정','개정일','찾은조문수'];
     rows=items.map(it=>{
       const name=it.name||it['법령명한글']||'';
       const org=it.org||'사내 규정';
@@ -10423,7 +10425,7 @@ function _exportRegCSV(){
     });
     _downloadCSV(header, rows, '내규검색결과');
   } else {
-    header=['법령명','소관부처','공포일','유형','매칭조문수','법제처 링크'];
+    header=['법령명','소관부처','공포일','유형','찾은조문수','법제처 링크'];
     rows=items.map(it=>{
       const name=it['법령명한글']||it.name||'';
       const type=it['법령구분명']||'법률';

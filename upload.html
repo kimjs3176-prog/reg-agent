@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>개정 내규 업로드 · {{ORG_BRAND}} 내규&국가법령 종합 검색</title>
+<title>내규 등록 · {{ORG_BRAND}} 내규&국가법령 종합 검색</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- 글꼴 CSS 는 화면 그리기를 막지 않게(먼저 시스템 글꼴로 그리고, 받으면 바꿔 그림) -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
@@ -26,7 +26,7 @@
   --color-cat-1:#af3e30;--color-cat-2:#30752a;--color-cat-3:#326893;--color-cat-4:#666c59;--color-cat-5:#bd871c;--color-cat-6:#7d4778;
   --font-body:'Pretendard Variable',Pretendard,'Malgun Gothic','Apple SD Gothic Neo',sans-serif;
   --font-display:var(--font-body);
-  --radius-card:4px;--radius-ctl:4px;--radius-pill:999px;
+  --radius-card:16px;--radius-ctl:10px;--radius-pill:999px;
   --dur-micro:90ms;--dur-short:160ms;--ease-out:cubic-bezier(.16,1,.3,1);
   --t-state:background-color var(--dur-short) var(--ease-out),border-color var(--dur-short) var(--ease-out),color var(--dur-short) var(--ease-out),box-shadow var(--dur-short) var(--ease-out),opacity var(--dur-short) var(--ease-out),transform var(--dur-micro) var(--ease-out);
 }
@@ -103,7 +103,7 @@ a{color:var(--g);}
 /* status banner */
 .banner{display:flex;gap:9px;align-items:flex-start;padding:11px 14px;border-radius:var(--rs);
   font-size:12.5px;line-height:1.55;margin-bottom:14px;}
-.banner.ok{background:var(--gl);color:var(--gd);border:1px solid var(--color-ok-line);}
+.banner.ok{background:var(--gl);color:var(--color-accent-ink);border:1px solid var(--color-accent-line);}
 .banner.warn{background:var(--warn-bg);color:var(--warn-tx);border:1px solid var(--warn-bd);}
 .banner.err{background:var(--err-bg);color:var(--err-tx);border:1px solid var(--err-bd);}
 .banner b{font-weight:700;}
@@ -112,7 +112,6 @@ a{color:var(--g);}
   border-radius:var(--radius-ctl);padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:var(--font);}
 .banner code{background:color-mix(in oklab,var(--color-shade) 6%,transparent);padding:1px 5px;border-radius:4px;font-size:11.5px;}
 body.dark .banner code{background:color-mix(in oklab,var(--color-ink) 8%,transparent);}
-body.dark .banner.ok{border-color:var(--color-ok-line);}
 
 /* ---- DASHBOARD ---- */
 .stats-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:14px;}
@@ -319,24 +318,33 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
 }
 
 /* Hallmark: 주 동작은 KRDS 파랑 알약, 면은 시트+헤어라인 */
-.hd-t{font-family:var(--font-display);font-weight:600;}
-.hd-logo{background:var(--color-accent);color:var(--color-on-solid);border-radius:var(--radius-card);}
+/* 머리·주 단추는 내규똑똑 화면과 같은 모양(먹색 표식·먹색 단추) */
+.hd-brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--color-ink);border-radius:8px;}
+.hd-logo{width:28px;height:28px;background:var(--color-ink);color:var(--color-sheet);border-radius:8px;}
+.hd-word{font-size:17px;font-weight:700;letter-spacing:-.03em;}
+.hd-org{font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--color-hint);}
+h1.hd-t{margin:12px 0 4px;font-size:24px;font-weight:700;letter-spacing:-.02em;}
+p.hd-s{margin:0 0 18px;font-size:14px;}
+.btn,.btn.primary,.btn.danger{border-radius:999px;}
+.btn.primary{background:var(--color-ink);border-color:var(--color-ink);color:var(--color-sheet);}
+.btn.primary:hover{background:color-mix(in oklab,var(--color-ink) 86%,var(--color-accent));}
+.adm{margin-top:6px;font-size:12px;}
+.adm summary{cursor:pointer;width:fit-content;}
+.adm>div{margin-top:4px;}
 </style>
 </head>
 <body>
 <div class="wrap">
 
   <div class="hd">
-    <div class="hd-logo">K</div>
-    <div>
-      <div class="hd-t">개정 내규 업로드</div>
-      <div class="hd-s">개정된 사규(내규)를 올리면 내규 조회 및 전문 화면에 최신본으로 반영됩니다</div>
-    </div>
+    <a class="hd-brand" href="/" aria-label="내규똑똑 첫 화면"><span class="hd-logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h9l3 3v14H6z"/><path d="M9.5 10h5M9.5 13.5h5M9.5 17h3"/></svg></span><span class="hd-word">내규똑똑</span><span class="hd-org">{{ORG_BRAND}}</span></a>
     <div class="hd-actions">
       <a class="tbtn" href="/">검색으로</a>
       <button class="tbtn" id="darkBtn" onclick="toggleDark()" aria-label="화면 밝기 전환">어둡게</button>
     </div>
   </div>
+  <h1 class="hd-t">내규 등록</h1>
+  <p class="hd-s">새로 만들거나 고친 내규 파일을 올리면 조회·전문 화면에 최신본으로 반영됩니다.</p>
 
   <div id="statusBanner"></div>
 
@@ -346,15 +354,15 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
     <div class="f">
       <label for="bToken">업로드 토큰 <span class="req">*</span></label>
       <input id="bToken" type="password" placeholder="관리자에게 받은 토큰" autocomplete="off">
-      <div class="hint">업로드와 되돌리기에 필요합니다. 이 화면을 닫으면 지워집니다(저장하지 않음).</div>
+      <div class="hint">등록과 되돌리기에 필요합니다. 이 화면을 닫으면 지워집니다(저장하지 않음).</div>
     </div>
   </div>
 
   <!-- Tab navigation -->
   <div class="tabs" role="tablist">
-    <button class="tab active" role="tab" data-tab="dashboard" onclick="switchTab('dashboard')">대시보드</button>
-    <button class="tab" role="tab" data-tab="upload" onclick="switchTab('upload')">일괄 업로드</button>
-    <button class="tab" role="tab" data-tab="manage" onclick="switchTab('manage')">업로드 관리</button>
+    <button class="tab active" role="tab" data-tab="dashboard" onclick="switchTab('dashboard')">등록 현황</button>
+    <button class="tab" role="tab" data-tab="upload" onclick="switchTab('upload')">파일 올리기</button>
+    <button class="tab" role="tab" data-tab="manage" onclick="switchTab('manage')">등록 관리</button>
   </div>
 
   <!-- ============ TAB 1: DASHBOARD ============ -->
@@ -362,7 +370,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
 
     <div class="stats-row">
       <div class="stat-card">
-        <div class="stat-label">총 업로드 건수</div>
+        <div class="stat-label">등록 이력이 있는 내규</div>
         <div class="stat-val" id="dshTotal">-</div>
         <div class="stat-sub" id="dshTotalSub">불러오는 중...</div>
       </div>
@@ -371,27 +379,27 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
         <div class="cat-pills" id="dshCats"><span class="stat-sub">불러오는 중...</span></div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">최근 업로드</div>
+        <div class="stat-label">최근 등록</div>
         <div id="dshLatest" style="font-size:13px;font-weight:600;margin-top:4px;">-</div>
         <div class="stat-sub" id="dshLatestSub"></div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-t">최근 업로드 타임라인</div>
+      <div class="card-t">최근 등록 이력</div>
       <div class="timeline" id="dshTimeline"><div class="empty">불러오는 중...</div></div>
     </div>
 
     <div class="quick-actions">
       <button class="qa-btn" onclick="switchTab('upload')">
         <div class="qa-icon"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></div>
-        <div class="qa-label">새 규정 업로드</div>
-        <div class="qa-desc">개정된 내규 파일을 일괄 업로드합니다</div>
+        <div class="qa-label">파일 올리기</div>
+        <div class="qa-desc">여러 내규 파일을 한 번에 등록합니다</div>
       </button>
       <button class="qa-btn" onclick="switchTab('manage')">
         <div class="qa-icon"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
-        <div class="qa-label">규정 관리</div>
-        <div class="qa-desc">업로드된 규정 검색, 필터, 되돌리기</div>
+        <div class="qa-label">등록 관리</div>
+        <div class="qa-desc">등록한 내규를 찾고 되돌립니다</div>
       </button>
     </div>
   </div>
@@ -423,13 +431,13 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
     <!-- Shared fields -->
     <div class="card" id="sharedFieldsCard" style="display:none;">
       <div class="card-t">공통 정보</div>
-      <p class="card-d">아래 정보는 대기열의 모든 파일에 공통으로 적용됩니다. 개별 파일의 규정명, 개정 구분, 구분은 각 행에서 편집 가능합니다.</p>
+      <p class="card-d">아래 정보는 등록할 파일 모두에 공통으로 적용됩니다. 개별 파일의 규정명, 개정 구분, 구분은 각 행에서 편집 가능합니다.</p>
 
       <div class="shared-fields">
         <div class="f">
           <label for="bUploader">올린 사람 <span class="req">*</span></label>
           <input id="bUploader" placeholder="예: 홍길동" autocomplete="name" maxlength="40">
-          <div class="hint">업로드 이력과 커밋 기록에 남습니다.</div>
+          <div class="hint">등록 이력에 남습니다.</div>
         </div>
         <div class="f">
           <label for="bDepartment">담당 부서</label>
@@ -440,7 +448,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
 
     <!-- Queue -->
     <div class="card" id="queueCard" style="display:none;">
-      <div class="card-t">업로드 대기열 <span class="badge" id="queueCount">0건</span></div>
+      <div class="card-t">등록할 파일 <span class="badge" id="queueCount">0건</span></div>
       <p class="card-d">파일명이 <code>규정명(개정구분).hwpx</code> 형식이면 규정명과 개정 구분을 자동으로 채웁니다.</p>
 
       <div class="queue-wrap">
@@ -470,7 +478,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
       <div class="batch-summary" id="batchSummary"></div>
 
       <div class="actions">
-        <button class="btn primary" id="batchUploadBtn" onclick="doBatchUpload()">전체 업로드</button>
+        <button class="btn primary" id="batchUploadBtn" onclick="doBatchUpload()">모두 등록</button>
         <button class="btn" id="qRemoveSelBtn" onclick="removeSelectedQueue()">선택 삭제</button>
         <button class="btn" id="qClearBtn" onclick="clearQueue()">초기화</button>
       </div>
@@ -481,7 +489,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
   <div class="tab-panel" id="panel-manage">
 
     <div class="card">
-      <div class="card-t">업로드한 개정 내규
+      <div class="card-t">등록한 내규
         <span class="badge" id="mgmtCount">0건</span>
         <button class="tbtn" style="margin-left:auto;" onclick="loadStatus()">새로고침</button>
       </div>
@@ -493,7 +501,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
         </select>
         <input type="text" class="filter-search" id="mgmtSearch" placeholder="규정명 검색..." oninput="renderManagement()">
         <select id="mgmtSort" onchange="renderManagement()">
-          <option value="date-desc">최신 업로드 순</option>
+          <option value="date-desc">최근 등록 순</option>
           <option value="date-asc">오래된 순</option>
           <option value="name-asc">이름 가나다순</option>
           <option value="name-desc">이름 역순</option>
@@ -504,12 +512,12 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
         <table class="mgmt-table">
           <thead>
             <tr>
-              <th style="width:30px;"><input type="checkbox" class="q-check" id="mgmtCheckAll" aria-label="업로드 목록 전체 선택" onchange="toggleMgmtAll(this.checked)"></th>
+              <th style="width:30px;"><input type="checkbox" class="q-check" id="mgmtCheckAll" aria-label="등록 목록 전체 선택" onchange="toggleMgmtAll(this.checked)"></th>
               <th>구분</th>
               <th>규정명</th>
               <th>개정 구분</th>
               <th>올린 사람</th>
-              <th>업로드 일시</th>
+              <th>등록 일시</th>
               <th>작업</th>
             </tr>
           </thead>
@@ -532,7 +540,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
     <div class="dialog" id="confirmDialog" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" tabindex="-1"></div>
   </div>
 
-  <div class="foot">{{ORG_BRAND}} 내규&amp;국가법령 종합 검색 서비스 &middot; 개정 내규 업로드</div>
+  <div class="foot">{{ORG_BRAND}} 내규&amp;국가법령 종합 검색 서비스 &middot; 내규 등록</div>
 </div>
 
 <script>
@@ -621,15 +629,11 @@ function parseFilename(fname){
   return {title:m?m[1].trim():stem.trim(), revision:m?m[2].trim():''};
 }
 
+/* 개발·운영 담당자만 볼 내용은 접어 둔다 */
+function admNote(h){return '<details class="adm"><summary>관리자용 안내</summary><div>'+h+'</div></details>';}
+
 /* ── status loading ── */
 async function loadStatus(recheck){
-  var _o=window.__ORG__||{};
-  if(_o.require_pick && _o.mode!=='org'){         /* 기관을 골라 알리오 공시 내규를 보는 배포 — 등록 내규가 없어 업로드를 쓰지 않는다 */
-    $('statusBanner').innerHTML='<div class="banner warn"><div>'
-      +'<b>이 서버는 기관을 골라 알리오 공시 내규를 보는 배포</b>라 내규 업로드를 쓰지 않습니다. '
-      +'<a href="/">첫 화면</a>에서 기관을 고르세요.</div></div>';
-    return;
-  }
   try{
     // 토큰을 넣었으면 함께 보낸다 — 서버는 토큰이 맞는 요청에만 올린 사람 이름을 보여 준다(그 밖에는 '관리자')
     var tk=(($('bToken')||{}).value||'').trim();
@@ -649,27 +653,25 @@ async function loadStatus(recheck){
     var b=$('statusBanner');
     if(d.github && d.github_ok===false){
       b.innerHTML='<div class="banner err"><div>'
-        +'<b>GitHub 저장소에 연결할 수 없어 지금은 등록할 수 없습니다.</b><br>'
-        +esc(d.github_error||'원인을 확인할 수 없습니다.')+'<br>'
-        +'<span class="muted">저장소 <code>'+esc(d.github_repo)+'</code> \xB7 브랜치 '
-        +'<code>'+esc(d.github_branch||'main')+'</code></span><br>'
+        +'<b>저장할 곳에 연결되지 않아 지금은 등록할 수 없습니다.</b> 서비스 관리자에게 알려 주세요.'
+        +admNote(esc(d.github_error||'원인을 확인할 수 없습니다.')+'<br>저장소 <code>'+esc(d.github_repo)+'</code> \xB7 브랜치 '
+        +'<code>'+esc(d.github_branch||'main')+'</code>')
         +'<button type="button" class="lnk" onclick="loadStatus(1)">다시 확인</button>'
         +'</div></div>';
     }else if(d.github){
       b.innerHTML='<div class="banner ok"><div>'
-        +'업로드하면 <b>자동으로 저장 및 배포</b>됩니다(<code>'+esc(d.github_repo)+'</code>에 커밋). '
-        +'현재 등록된 내규 <b>'+d.total+'건</b>. '
-        +'반영까지 <b>1~2분</b> 정도 걸립니다.</div></div>';
+        +'등록하면 <b>1~2분 뒤</b> 조회 화면에 반영됩니다. 현재 등록된 내규 <b>'+d.total+'건</b>.'
+        +admNote('올린 파일은 저장소 <code>'+esc(d.github_repo)+'</code>에 자동으로 커밋됩니다.')+'</div></div>';
     }else if(d.writable){
       b.innerHTML='<div class="banner ok"><div>'
-        +'업로드하면 <b>즉시 반영</b>됩니다. 현재 등록된 내규 <b>'+d.total+'건</b>. '
-        +'배포본(Vercel)에도 반영하려면 <code>regulations/</code>와 '
-        +'<code>regulations_manifest.json</code> 변경분을 커밋 및 푸시하세요.</div></div>';
+        +'등록하면 이 서버에 <b>바로 반영</b>됩니다. 현재 등록된 내규 <b>'+d.total+'건</b>.'
+        +admNote('배포본(Vercel)에도 반영하려면 <code>regulations/</code>와 '
+        +'<code>regulations_manifest.json</code> 변경분을 커밋·푸시하세요.')+'</div></div>';
     }else{
       b.innerHTML='<div class="banner warn"><div>'
-        +'<b>읽기 전용 환경</b>입니다(서버리스 배포). 등록하기를 누르면 저장 대신 '
-        +'<b>변환 결과 ZIP</b>이 내려옵니다. ZIP을 리포지토리에 풀고 커밋하면 반영됩니다. '
-        +'바로 저장하려면 로컬에서 <code>python run_local.py</code>로 실행하세요.</div></div>';
+        +'<b>이 서버에는 바로 저장할 수 없습니다.</b> “모두 등록”을 누르면 변환한 파일(ZIP)이 내려받아집니다. '
+        +'그 파일을 서비스 관리자에게 전달하면 반영됩니다.'
+        +admNote('ZIP을 저장소에 풀고 커밋하면 반영됩니다. 바로 저장하려면 로컬에서 <code>python run_local.py</code>로 실행하세요.')+'</div></div>';
     }
 
     /* fetch names for datalist */
@@ -722,7 +724,7 @@ function renderDashboard(){
   for(var c in catMap){
     catHtml+='<span class="cat-pill">'+esc(c)+' '+catMap[c]+'</span>';
   }
-  $('dshCats').innerHTML=catHtml||'<span class="stat-sub">아직 업로드 없음</span>';
+  $('dshCats').innerHTML=catHtml||'<span class="stat-sub">아직 등록 없음</span>';
 
   /* latest */
   if(up.length>0){
@@ -731,14 +733,14 @@ function renderDashboard(){
     $('dshLatestSub').textContent=(latest.uploaded_at||'')+(latest.uploader?' \xB7 '+latest.uploader:'');
   }else{
     $('dshLatest').textContent='-';
-    $('dshLatestSub').textContent='아직 업로드 없음';
+    $('dshLatestSub').textContent='아직 등록 없음';
   }
 
   /* timeline (last 5) */
   var tl=$('dshTimeline');
   var recent=up.slice(0,5);
   if(!recent.length){
-    tl.innerHTML='<div class="empty">아직 업로드한 개정 내규가 없습니다.</div>'; return;
+    tl.innerHTML='<div class="empty">아직 등록한 내규가 없습니다.</div>'; return;
   }
   tl.innerHTML=recent.map(function(u){
     return '<div class="tl-item">'
@@ -829,7 +831,7 @@ function renderQueue(){
   body.innerHTML=_queue.map(function(q,i){
     var existing=isExisting(q.title);
     var statusCls=q.status;
-    var statusLabel={pending:'대기',uploading:'업로드 중...',done:'완료',error:'실패'}[q.status]||q.status;
+    var statusLabel={pending:'대기',uploading:'등록 중…',done:'완료',error:'실패'}[q.status]||q.status;
     return '<tr data-qi="'+i+'">'
       +'<td data-label=""><input type="checkbox" class="q-check" aria-label="'+esc(q.file.name)+' 선택" '+(q.checked?'checked':'')+(_uploading?' disabled':'')+' onchange="toggleQueueItem('+i+',this.checked)"></td>'
       +'<td data-label="파일"><div class="q-fname" title="'+esc(q.file.name)+'">'+esc(q.file.name)+'</div>'
@@ -897,7 +899,7 @@ function clearQueue(){
 async function doBatchUpload(){
   if(_uploading) return;
   var pending=_queue.filter(function(q){return q.status==='pending'||q.status==='error';});   /* 실패한 파일은 다시 올린다 */
-  if(!pending.length){alert('업로드할 파일이 없습니다.'); return;}
+  if(!pending.length){alert('등록할 파일이 없습니다.'); return;}
   var uploader=$('bUploader').value.trim();
   if(!uploader){alert('올린 사람을 입력해주세요.'); return;}
   if(tokenMissing()){
@@ -914,7 +916,7 @@ async function doBatchUpload(){
   _uploading=true;
   _queueLock(true);
   $('batchUploadBtn').disabled=true;
-  $('batchUploadBtn').innerHTML='<span class="spin"></span>업로드 중...';
+  $('batchUploadBtn').innerHTML='<span class="spin"></span>등록 중…';
   $('uploadProgress').classList.add('show');
   $('batchSummary').className='batch-summary';
 
@@ -954,14 +956,14 @@ async function doBatchUpload(){
         q.result='ZIP 다운로드 완료';
         successes++;
       }else{
-        var data=await res.json().catch(function(){ return {error:'업로드하지 못했습니다 ('+res.status+'). 파일이 너무 크거나 서버가 응답하지 않았습니다.'}; });
+        var data=await res.json().catch(function(){ return {error:'등록하지 못했습니다 ('+res.status+'). 파일이 너무 크거나 서버가 응답하지 않았습니다.'}; });
         if(!res.ok||data.error){
           q.status='error';
-          q.result=data.error||('업로드 실패 ('+res.status+')');
+          q.result=data.error||('등록 실패 ('+res.status+')');
           failures++;
         }else{
           q.status='done';
-          q.result=data.committed?'커밋 완료':'등록 완료';
+          q.result='등록 완료';
           q.compat=data.compat||null;
           successes++;
         }
@@ -982,8 +984,8 @@ async function doBatchUpload(){
   var sm=$('batchSummary');
   if(failures===0){
     sm.className='batch-summary show ok';
-    sm.innerHTML='<h4>전체 '+successes+'건 업로드 완료</h4>'
-      +'<p style="margin:0;font-size:12.5px;">배포 반영까지 1~2분 걸립니다.</p>'+cpSummary();
+    sm.innerHTML='<h4>전체 '+successes+'건 등록 완료</h4>'
+      +'<p style="margin:0;font-size:12.5px;">조회 화면에 반영되기까지 1~2분 걸립니다.</p>'+cpSummary();
   }else{
     sm.className='batch-summary show mixed';
     sm.innerHTML='<h4>\u26A0\uFE0F '+successes+'건 성공, '+failures+'건 실패</h4>'
@@ -994,7 +996,7 @@ async function doBatchUpload(){
     _uploading=false;
     _queueLock(false);
     $('batchUploadBtn').disabled=false;
-    $('batchUploadBtn').textContent='전체 업로드';
+    $('batchUploadBtn').textContent='모두 등록';
     renderQueue();
   }
   loadStatus();
@@ -1020,7 +1022,7 @@ function renderManagement(){
   var body=$('mgmtBody');
   if(!list.length){
     body.innerHTML='<tr><td colspan="7" class="empty">'
-      +(search||catFilter?'조건에 맞는 규정이 없습니다.':'아직 업로드한 개정 내규가 없습니다.')+'</td></tr>';
+      +(search||catFilter?'조건에 맞는 규정이 없습니다.':'아직 등록한 내규가 없습니다.')+'</td></tr>';
     updateBottomBar();
     return;
   }
@@ -1037,7 +1039,7 @@ function renderManagement(){
       +'</td>'
       +'<td data-label="개정 구분"><span class="mgmt-rev">'+esc(u.revision||'-')+'</span></td>'
       +'<td data-label="올린 사람"><span class="mgmt-rev">'+esc(u.uploader||'-')+'</span></td>'
-      +'<td data-label="업로드 일시"><span class="mgmt-date">'+esc(u.uploaded_at||'-')+'</span></td>'
+      +'<td data-label="등록 일시"><span class="mgmt-date">'+esc(u.uploaded_at||'-')+'</span></td>'
       +'<td data-label="작업"><div class="mgmt-acts">'
       +'<a href="'+esc(u.html||'#')+'" target="_blank">전문보기</a>'
       +'<a href="/?q='+encodeURIComponent(u.title)+'">검색</a>'
@@ -1071,7 +1073,7 @@ function updateBottomBar(){
 /* ── single revert ── */
 async function removeUpload(slugEnc,title){
   if(_status&&_status.token_required&&!$('bToken').value){showMgmtResult(false,'\u274C 되돌리려면 토큰이 필요합니다.'+TOKEN_HINT); tokenMissing(); return;}
-  if(!confirm('"'+title+'" 업로드를 되돌립니다.\n\n이전 개정본이 있으면 그 버전으로 복원하고,\n신규 등록이었다면 등록을 해제하고 파일을 삭제합니다.\n\n계속할까요?')) return;
+  if(!confirm('"'+title+'" 등록을 되돌립니다.\n\n이전 개정본이 있으면 그 버전으로 복원하고,\n신규 등록이었다면 등록을 해제하고 파일을 삭제합니다.\n\n계속할까요?')) return;
   var fd=new FormData();
   fd.append('slug',decodeURIComponent(slugEnc));
   var tok=$('bToken').value;
@@ -1087,9 +1089,8 @@ async function removeUpload(slugEnc,title){
       html+='<p style="margin:0;">등록을 해제하고 저장된 파일을 삭제했습니다.</p>';
     }
     if(d.committed){
-      html+='<p style="margin:8px 0 0;">리포지토리에 커밋했습니다 \u2014 '
-        +'<a href="'+esc(d.commit_url||'#')+'" target="_blank"><code>'+esc(d.commit_sha||'')+'</code></a>. '
-        +'배포 반영까지 <b>1~2분</b> 걸립니다.</p>';
+      html+='<p style="margin:8px 0 0;">조회 화면에 반영되기까지 <b>1~2분</b> 걸립니다. '
+        +'<a href="'+esc(d.commit_url||'#')+'" target="_blank">변경 기록</a></p>';
     }
     if(d.warning){
       html+='<p style="margin:8px 0 0;color:var(--warn-tx);">\u26A0\uFE0F '+esc(d.warning)+'</p>';
@@ -1184,7 +1185,7 @@ async function doBatchRevert(){
 
   if(failures===0){
     showMgmtResult(true,'<h4>'+successes+'건 되돌리기 완료</h4>'
-      +'<p style="margin:0;font-size:12.5px;">배포 반영까지 1~2분 걸립니다.</p>');
+      +'<p style="margin:0;font-size:12.5px;">조회 화면에 반영되기까지 1~2분 걸립니다.</p>');
   }else{
     var failList=results.filter(function(r){return !r.ok;}).map(function(r){return esc(r.msg);}).join(', ');
     showMgmtResult(false,'<h4>\u26A0\uFE0F '+successes+'건 성공, '+failures+'건 실패</h4>'

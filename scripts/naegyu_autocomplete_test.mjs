@@ -229,7 +229,7 @@ console.log("7) 검색 카드 조문 조각 — 부칙 개정문·머리글·서
   check(J(syn.list.map(a => a.조문번호)) === '["33","35"]' && syn.total === 2, `같은 말까지 넣으면 본문의 시간외근무 조문(제33조·제35조)을 고름(${syn.list.map(a => a.조문번호)})`);
   const h5 = card([{ name: NAME, matched_articles: ot.list, matched_count: ot.total }], "초과근무");
   check(h5.includes('art-no art-no-tag">부칙</span>') && h5.includes("_addendaGo(this,'2021. 12. 28.','제5조')") && !h5.includes("previewArticle(this,'10')")
-    && head(h5).includes("2021. 12. 28. · 제5조 다른 내규의 개정") && h5.includes(">부칙에만 있음<") && !h5.includes("0개 조문 매칭"),
+    && head(h5).includes("2021. 12. 28. · 제5조 다른 내규의 개정") && h5.includes(">부칙에만 있음<") && !h5.includes("찾은 조문 0개"),
     `카드: '부칙' 이름표·본문 조문 번호 없이 그 부칙(<2021. 12. 28.> 제5조)의 검색어 위치로·배지 '부칙에만 있음' (${head(h5)})`);
   const h32 = card([{ name: NAME, matched_articles: [{ 조문번호: "32", 조문제목: "", 조문내용: "제32조 삭제 <2023. 07. 04.>" }], matched_count: 1 }], "삭제");
   check((head(h32).match(/제32조/g) || []).length === 1 && head(h32).includes("삭제"), `제목 없는 조문은 번호를 두 번 쓰지 않고 첫 글자를 보여 줌(${head(h32)})`);
