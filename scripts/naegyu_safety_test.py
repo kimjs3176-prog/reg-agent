@@ -1793,8 +1793,8 @@ function extract(name) {
   for (; i < html.length; i++) { if (html[i] === "{") depth++; else if (html[i] === "}" && --depth === 0) return html.slice(start, i + 1); }
 }
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
-  + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}; var _apxSeq=0;", ctx);
+vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_splitBullets", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
+  + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}, _intLawAbbrevMap={}, _intDocName=''; var _apxSeq=0;", ctx);
 const regs = JSON.parse(readFileSync(data, "utf8"));
 const N = x => String(x || "").replace(/[\s〈〉<>＜＞()（）]/g, "");
 const PAIR = { "[": "]", "〔": "〕", "［": "］", "【": "】", "❲": "❳", "(": ")", "（": "）" };

@@ -719,8 +719,8 @@ console.log("14) 전문 창 별표·별지 — 〔별표 N〕 참조 링크·표
   // 화면 함수 그대로(법령 참조·용어 풀이는 이 시험과 무관해 그대로 돌려준다)
   const c14 = {};
   vm.createContext(c14);
-  vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n") +
-    "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}; var _apxSeq=0;", c14);
+  vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_splitBullets", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n") +
+    "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}, _intLawAbbrevMap={}, _intDocName=''; var _apxSeq=0;", c14);
   const r = code => vm.runInContext(code, c14);
   const J = v => JSON.stringify(v);
   const link = (h, m) => r(`_apxLinkHtml(${J(h)}, ${J(m)})`);
@@ -915,8 +915,8 @@ console.log("17) 전문 창 첫머리 — 되풀이한 제목 한 번, 긴 연�
 {
   const c17 = {};
   vm.createContext(c17);
-  vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
-    + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}; var _apxSeq=0;", c17);
+  vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_splitBullets", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
+    + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}, _intLawAbbrevMap={}, _intDocName=''; var _apxSeq=0;", c17);
   const hist = ["제정", "2009. 09. 11.", "내규", "제009호", "개정", "2012. 02. 28.", "내규", "제103호", "개정", "2015. 01. 30.", "내규", "제243호",
                 "개정", "2018. 01. 25.", "내규", "제380호", "개정", "2023. 05. 15.", "내규", "제2-29호"];
   const doc = ["인사규정 인사규정", "인사규정", ...hist, "제1장 총 칙", "제1조(목적) 이 규정은 직원의 인사에 관한 기준을 정한다."].join("\n");
