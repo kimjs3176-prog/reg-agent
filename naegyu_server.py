@@ -25,7 +25,7 @@ def _xml_fromstring(s):
     return _DEFUSED["fromstring"](s)
 import urllib3
 from urllib.parse import quote
-from flask import Flask, request, jsonify, Response
+from flask import Flask, request, jsonify, redirect, Response
 from privacy import mask_pii, log_safe  # 개인정보를 다루지 않기(외부 AI·로그)
 from flask_cors import CORS
 import requests as req_lib
@@ -1032,6 +1032,11 @@ def _org_page_render(path: str, revision: tuple, vals: tuple, boot: str):
     return body, sha256(body).hexdigest()[:20]
 
 
+def _reg_upload_off() -> bool:
+    """내규 등록(파일 올리기)을 쓰지 않는 화면인가 — 범용 배포와 ALIO 기관을 고른 화면은 공시된 내규를 불러와 쓴다."""
+    return bool(_naegyu_orgs.require_pick()) or _page_org()["mode"] == "org"
+
+
 def _org_page(fname: str):
     """기관 설정으로 렌더한 본문과 ETag를 재사용한다."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fname)
@@ -1044,8 +1049,11 @@ def _org_page(fname: str):
     pub = {k: org[k] for k in ("name", "short", "brand", "home", "secretary_url", "law_keywords")}
     pub = {k: ([_org_val(x) for x in v] if isinstance(v, list) else _org_val(v)) for k, v in pub.items()}
     pub.update({"id": _org_val(org.get("id", "")), "mode": org.get("mode", "bundled"),
-                "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key())})
+                "require_pick": bool(_naegyu_orgs.require_pick()), "pc_store": bool(_naegyu_orgs.seal_key()),
+                "upload": not _reg_upload_off()})
     boot = "<script>window.__ORG__=" + json.dumps(pub, ensure_ascii=False).replace("</", "<\\/") + ";</script>"
+    if not pub["upload"]:
+        boot += "<script>document.documentElement.classList.add('no-upload');</script>"   # 내규 등록으로 가는 단추를 모두 숨긴다
     try:
         # 배포 파일은 고정. 로컬에서는 템플릿을 고쳐도 서버 재시작 없이 읽는다.
         if os.environ.get("VERCEL"):
@@ -4398,7 +4406,12 @@ def serve_asset_file(subpath):
 @app.route("/upload")
 @app.route("/upload.html")
 def upload_page():
-    """개정 내규 업로드 페이지."""
+    """내규 등록 화면. 공시 내규를 쓰는 화면(범용·고른 기관)에는 없으므로 첫 화면으로 보낸다."""
+    if _reg_upload_off():
+        r = redirect("/", 302)
+        r.headers["Cache-Control"] = "no-store"          # 기관을 바꾸면 달라진다
+        r.headers["Vary"] = "Cookie"
+        return r
     return _org_page("upload.html")
 
 

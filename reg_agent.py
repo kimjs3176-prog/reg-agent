@@ -4617,7 +4617,7 @@ def _health_base(r: dict, lint=None, mism=None, dups=None) -> dict:
     for o in (dup_regs() if dups is None else dups).get(r["slug"], []):                  # 화면 고른 상태가 순번으로 저장되므로 기존 문제 뒤에 붙인다
         iss.append({"level": "warn", "code": "dupreg", "no": "", "term": "", "other": o["slug"],
                     "msg": f"「{o['title']}」({o['revision'] or '개정 정보 없음'})과 조문 {round(o['ratio'] * 100)}%가 같습니다. "
-                           f"파일명 오타 등으로 같은 {ORG['reg_word']}가 두 번 등록됐는지 확인하고, 맞으면 한쪽을 내규 등록 화면에서 정리하세요."})
+                           f"파일명 오타 등으로 같은 {ORG['reg_word']}가 두 번 등록됐는지 확인하고, 맞으면 한쪽을 정리하세요."})
     cnt = {}
     for i in iss:
         cnt[i["code"]] = cnt.get(i["code"], 0) + 1
@@ -4639,7 +4639,7 @@ def _health_base(r: dict, lint=None, mism=None, dups=None) -> dict:
         # 원문에서 조문을 하나도 읽지 못했다 — 점검할 수 없는 내규를 “100점 A”로 보이지 않게 점수를 비우고 따로 알린다
         mode = "noparse"
         iss.append({"level": "warn", "code": "noparse", "no": "", "term": "",
-                    "msg": f"원문에서 “제1조(목적)” 형식의 조문을 읽지 못해 점검하지 못했습니다. 원문 파일(표·그림만 있는 문서, 스캔 PDF 등)을 확인하고 내규 등록 화면에서 다시 올리세요."})
+                    "msg": f"원문에서 “제1조(목적)” 형식의 조문을 읽지 못해 점검하지 못했습니다. 원문 파일(표·그림만 있는 문서, 스캔 PDF 등)을 확인하세요."})
         cnt["noparse"] = 1
     by_no = {a["no"]: a for a in r["articles"]}
     detail = []

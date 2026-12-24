@@ -4007,11 +4007,11 @@ function raLedgerView(){
     `<td>${x.total?`${x.edited}/${x.total}`:'—'}</td><td>${x.cites?`${x.cites_ok}/${x.cites}`:'—'}</td><td>${x.reviewed?`확인 ${_e(x.who||'')}`:'<span class="ra-chip warn">미확인</span>'}</td><td>${x.stored?'저장됨':x.pending?'<span class="ra-chip warn" title="기관 대장에 아직 못 보냈습니다. 다음에 자동으로 다시 보냅니다.">대기</span>':'—'}</td></tr>`).join('');
   const table=items.length?`<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>일시</th><th>산출물</th><th>대상</th><th>AI</th><th>AI 작성분 수정/전체</th><th>인용 원문 일치</th><th>검토</th><th>기관 대장</th></tr></thead><tbody>${rows}</tbody></table></div>`
     :`<div class="ra-empty sm">${raIc('doc')}아직 저장한 산출물이 없습니다. 자문 회신·제정·개정 문서를 한글(hwpx)로 저장하면 여기에 쌓입니다.</div>`;
-  const acts=items.length?`<div class="ra-row"><button class="svc-btn" onclick="raLedgerCsv()">${raIc('doc')}CSV로 받기</button><button class="svc-btn ghost" onclick="raLedgerClear()">이 브라우저 대장 비우기</button></div>`:'';
+  const acts=items.length?`<div class="ra-row"><button class="svc-btn" onclick="raLedgerCsv()">${raIc('doc')}엑셀로 저장</button><button class="svc-btn ghost" onclick="raLedgerClear()">이 브라우저 대장 비우기</button></div>`:'';
   const S=L.srv;
   if(!S) setTimeout(raLedgerSrv,0);
   if(items.some(x=>x.pending)) setTimeout(()=>raLedgerFlush(true),0);
-  const srv=!S?raSpin('기관 대장을 불러오는 중…'):S.disabled?`<div class="ra-note">${raIc('info')}<span>기관 전체 실적 대장은 꺼져 있습니다(기본). 이 브라우저 대장만 남고 서버로는 아무것도 보내지 않습니다. 기관 실적을 모으려면 이 서비스 관리자에게 “실적 대장 켜기(LEDGER_ENABLED)”를 요청하세요.</span></div>`:!S.available?`<div class="ra-note">${raIc('info')}<span>기관 전체 대장이 설정되지 않았습니다. 서버에 쓰기 권한이 있거나(로컬·VM) 내규 등록 자동 커밋(GITHUB_TOKEN·GITHUB_REPO)이 켜져 있으면 모든 사용자의 실적이 월별로 모입니다. 지금은 이 브라우저 대장만 남습니다.</span></div>`
+  const srv=!S?raSpin('기관 대장을 불러오는 중…'):S.disabled?`<div class="ra-note">${raIc('info')}<span>기관 전체 실적 대장은 꺼져 있습니다(기본). 이 브라우저 대장만 남고 서버로는 아무것도 보내지 않습니다. 기관 실적을 모으려면 이 서비스 관리자에게 “실적 대장 켜기(LEDGER_ENABLED)”를 요청하세요.</span></div>`:!S.available?`<div class="ra-note">${raIc('info')}<span>기관 전체 대장이 설정되지 않았습니다. 지금은 이 브라우저 대장만 남습니다. 모든 사용자의 실적을 월별로 모으려면 이 서비스 관리자에게 “서버 저장 설정(GITHUB_TOKEN·GITHUB_REPO)”을 요청하세요.</span></div>`
     :raArr(S.months).length?`<div class="ra-tbl-w"><table class="ra-tbl"><thead><tr><th>월</th><th>산출물</th><th>종류</th><th>AI 활용</th><th>검토 확인</th><th>AI 작성분 수정</th><th>인용 원문 일치</th></tr></thead><tbody>`+
       S.months.map(m=>`<tr><td>${_e(m.month)}</td><td>${m.count}</td><td>${Object.entries(m.kinds||{}).map(([k,n])=>`${_e(RA_LEDGER_K[k]||k)} ${n}`).join(''+RA_VR+'')}</td><td>${m.ai}</td><td>${raPct(m.reviewed,m.count)}</td><td>${raPct(m.edited,m.total)}</td><td>${raPct(m.cites_ok,m.cites)}</td></tr>`).join('')+`</tbody></table></div>`
     :`<div class="ra-empty sm">기관 대장에 아직 기록이 없습니다.</div>`;
@@ -4783,7 +4783,7 @@ function raHistView(slug, no){
   if(!d){ if(d!==0){ _raHist[k]=0; raGet('/api/regagent/history?slug='+encodeURIComponent(slug)+'&no='+encodeURIComponent(no)).then(x=>{ _raHist[k]=x&&x.success?x:{error:(x&&x.error)||'연혁을 불러오지 못했습니다'}; const el=document.getElementById('raHist'); if(el&&RA.regs.hist===k) el.innerHTML=raHistView(slug,no); }); } return raSpin('이전 판을 찾는 중…'); }
   if(d.error) return raErr(d.error);
   const rows=raArr(d.rows);
-  if(rows.length<2) return `<div class="ra-hint">이 ${_e(RA_ORG.reg_word)}의 이전 판이 없습니다. 내규 등록 화면으로 개정본을 올리면 판마다 쌓여 조문별로 비교할 수 있습니다.</div>`;
+  if(rows.length<2) return `<div class="ra-hint">이 ${_e(RA_ORG.reg_word)}의 이전 판이 없습니다.${raOrgId()?'':' 내규 등록 화면으로 개정본을 올리면 판마다 쌓여 조문별로 비교할 수 있습니다.'}</div>`;
   const art=x=>({no, title:x.title, body:x.body});
   return `<ol class="ra-hist-l">`+rows.map((x,i)=>{ const prev=rows[i+1];
     const tag=!x.exists?'<span class="ra-chip">없음</span>':x.deleted?'<span class="ra-chip hi">삭제</span>':prev&&!prev.exists?'<span class="ra-chip warn">신설</span>':x.changed?'<span class="ra-chip warn">바뀜</span>':prev?'<span class="ra-chip">같음</span>':'<span class="ra-chip">가장 옛 판</span>';

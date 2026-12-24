@@ -1218,7 +1218,7 @@ check('onclick="window.print()">인쇄</button>' in _html and '<button class="fp
       "인쇄 버튼: 작업공간 바에 '인쇄', 전문 창 '인쇄'는 내규에서도(예전엔 법령만)")
 # critic-6: '최근 개정일순'이 글자 순이라 10~12월이 아래로
 check("_revSortKey(_extractRevInfo(it, it.matched_articles||[]).latest)" in _html and "localeCompare(rv(x))" not in _html
-      and "'최근개정','개정일','매칭조문수'" in _html,
+      and "'최근개정','개정일','찾은조문수'" in _html,
       "최근 개정일순: 날짜 수로 정렬, CSV 에 '개정일'(YYYY.MM.DD) 열(동작: test_autocomplete 11)")
 # critic-4: 정상 규정 대부분에 '오류' — 실제 내규 123개 본문으로 확인(분석기는 화면 JS 그대로 node 로 실행)
 _node = _sh40.which("node")
