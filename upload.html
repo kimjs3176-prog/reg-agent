@@ -283,7 +283,7 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
 .result h4{margin:0 0 8px;font-size:14px;}
 .result dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0 0 10px;font-size:13px;}
 .result dt{color:var(--mu);font-weight:600;}
-.result dd{margin:0;word-break:break-all;}
+.result dd{margin:0;overflow-wrap:anywhere;}
 
 .empty{text-align:center;padding:24px;color:var(--ht);font-size:13px;}
 .foot{text-align:center;font-size:12px;color:var(--ht);padding:24px 0 0;}
@@ -321,9 +321,10 @@ body.dark .result.ok{border-color:var(--color-ok-line);}
 /* 머리·주 단추는 내규똑똑 화면과 같은 모양(먹색 표식·먹색 단추) */
 .hd-brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--color-ink);border-radius:10px;}
 .hd-logo{width:28px;height:28px;background:var(--color-ink);color:var(--color-sheet);border-radius:10px;}
-.hd-word{font-size:18px;font-weight:700;letter-spacing:-.03em;}
+.hd-word{font-size:18px;font-weight:700;}
 .hd-org{font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--color-hint);}
 h1.hd-t{margin:12px 0 4px;font-size:24px;font-weight:700;letter-spacing:-.02em;}
+h1,h2,h3,h4,button,label,summary,th,p.hd-s{word-break:keep-all;overflow-wrap:break-word;}
 p.hd-s{margin:0 0 18px;font-size:14px;}
 .btn,.btn.primary,.btn.danger{border-radius:999px;}
 .btn.primary{background:var(--color-ink);border-color:var(--color-ink);color:var(--color-sheet);}

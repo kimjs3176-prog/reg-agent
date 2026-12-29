@@ -114,7 +114,9 @@ html{scroll-padding-top:calc(var(--sticky-top,0px) + 8px);scroll-padding-bottom:
 ::selection{background:color-mix(in oklab,var(--color-accent) 22%,transparent);color:var(--color-ink);}
 *{box-sizing:border-box;margin:0;padding:0;}
 button,input,select,textarea{font-family:inherit;}   /* 브라우저 기본(Arial)이 아니라 본문 글꼴로 */
-body{font-family:var(--font);background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;letter-spacing:-.006em;}
+body{font-family:var(--font);background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;letter-spacing:0;}
+/* 한글 낱말이 줄 끝에서 쪼개지지 않게(제목·단추·이름표). 긴 본문은 글자 단위로 고르게 줄을 바꾼다 */
+h1,h2,h3,h4,button,label,summary,small,th,dt,legend{word-break:keep-all;overflow-wrap:break-word;}
 /* 접근성: 모션 최소화 요청 시 전환·애니메이션·호버 이동 제거 */
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important;}
@@ -138,7 +140,7 @@ body{font-family:var(--font);background:var(--bg);color:var(--tx);-webkit-font-s
 .tree-toggle [data-icon]{display:inline-flex;font-size:20px;line-height:1;}
 /* 상단바 — Toss blur topbar */
 .topbar{background:color-mix(in oklab,var(--color-sheet) 88%,transparent);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom:1px solid var(--color-rule);padding:0 24px;display:flex;align-items:center;height:60px;gap:10px;position:sticky;top:0;z-index:200;box-shadow:0 1px 0 color-mix(in oklab,var(--color-shade) 4%,transparent);}
-.brand{font-size:18px;font-weight:600;letter-spacing:-.5px;color:var(--tx);}.brand-sub{font-size:11px;color:var(--mu);font-weight:500;}
+.brand{font-size:18px;font-weight:600;color:var(--tx);}.brand-sub{font-size:11px;color:var(--mu);font-weight:500;}
 .apibadge{font-size:11px;font-weight:600;padding:4px 12px;border-radius:var(--radius-card);background:var(--gl);color:var(--gd);}
 .tb-tools{margin-left:auto;display:flex;align-items:center;gap:1px;}
 .tb-tool{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border:none;background:transparent;border-radius:var(--radius-card);font-size:13px;font-weight:600;color:var(--mu);cursor:pointer;text-decoration:none;font-family:var(--font);transition:var(--t-state);position:relative;white-space:nowrap;}
@@ -489,7 +491,7 @@ body.dark .rec-chip{background:var(--color-paper-2);}
 .card-head:hover{background:color-mix(in oklab,var(--color-sheet) 70%,transparent);}
 .card.open .card-head{border-bottom:1px solid var(--color-rule-soft);}
 .ltype{font-size:11px;font-weight:600;color:var(--g);background:var(--gl);padding:4px 10px;border-radius:999px;white-space:nowrap;flex-shrink:0;}
-.lname{font-size:15px;font-weight:600;flex:1;min-width:0;letter-spacing:-.3px;line-height:1.4;color:var(--tx);}
+.lname{font-size:15px;font-weight:600;flex:1;min-width:0;line-height:1.4;color:var(--tx);}
 .lorg{font-size:11px;color:var(--ht);white-space:nowrap;flex-shrink:0;font-weight:500;}
 .arrow{font-size:11px;color:var(--ht);transition:transform .2s;flex-shrink:0;}
 .card.open .arrow{transform:rotate(180deg);}
@@ -659,7 +661,7 @@ body.dark mark{color:var(--color-ink);}
 /* ── 기관 특화 정보 카드 ── */
 .agency-info{margin-top:14px;padding:16px;border-radius:var(--radius-card);background:linear-gradient(135deg,var(--gl),var(--color-paper-2));border:1px solid var(--color-accent-line);}
 .agc-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;}
-.agc-name{font-size:14px;font-weight:600;color:var(--gp);letter-spacing:-.3px;}
+.agc-name{font-size:14px;font-weight:600;color:var(--gp);}
 .agc-home{margin-left:auto;font-size:12px;font-weight:600;color:var(--g);text-decoration:none;background:var(--sf);padding:4px 10px;border-radius:999px;box-shadow:0 1px 4px color-mix(in oklab,var(--color-shade) 6%,transparent);white-space:nowrap;transition:var(--t-state);}
 .agc-home:hover{background:var(--g);color:var(--color-on-solid);}
 .agc-desc{font-size:13px;color:var(--mu);line-height:1.6;margin-bottom:12px;}
@@ -755,7 +757,7 @@ body.ws-open #regToolbar{display:none!important;}
   background:var(--sf);border:1px solid var(--bd);border-radius:var(--radius-card);box-shadow:var(--shadow);}
 /* 내린 창이 없을 때(hidden)는 빈 띠도 그리지 않는다 — display:flex 가 hidden 속성을 덮어 빈 상자가 남던 것 */
 .ws-dock[hidden]{display:none;}
-.ws-dock-lab{font-size:12px;font-weight:600;color:var(--mu);letter-spacing:-.01em;flex-shrink:0;}
+.ws-dock-lab{font-size:12px;font-weight:600;color:var(--mu);flex-shrink:0;}
 .ws-dock-lab b{color:var(--g);}
 .ws-dock-card{display:inline-flex;align-items:center;gap:7px;max-width:240px;padding:6px 11px;
   background:var(--card);border:1px solid var(--bd);border-bottom:2px solid var(--g);
@@ -793,7 +795,7 @@ body.dark .ws-dock-card.int .ws-dock-badge{background:color-mix(in oklab,var(--c
 .ws-icon:hover{background:var(--bg);color:var(--tx);}
 /* 뜻이 헷갈리는 도구(알림·목차·점검·원본)는 아이콘 옆에 짧은 글자 — 아이콘만으로는 휴대폰에서 툴팁도 볼 수 없었다 */
 .ws-icon.ws-lbl{width:auto;min-width:28px;padding:0 7px;display:inline-flex;align-items:center;justify-content:center;gap:3px;}
-.ws-ic-l{font-size:12px;font-weight:600;letter-spacing:-.2px;white-space:nowrap;}
+.ws-ic-l{font-size:12px;font-weight:600;white-space:nowrap;}
 .ws-icon.ws-move{font-size:11px;width:24px;}
 .ws-icon.ws-move:disabled{opacity:.25;cursor:default;background:transparent;}
 /* 좁은 창(나란히 두세 창 등, 너비 720px 미만 — _wsNarrowSync): 한 줄에 다 들어가지 않아 제목이 0px·⤢✕ 가 잘리던 것 →
@@ -804,7 +806,7 @@ body.dark .ws-dock-card.int .ws-dock-badge{background:color-mix(in oklab,var(--c
 .ws-pane.ws-narrow .ws-pane-head .ws-icon{order:3;}
 /* 좁은 창·휴대폰: 글자를 아이콘 아래로(가로 폭은 아이콘만큼) — 도구가 한 줄에 그대로 들고 누르는 높이도 커진다 */
 .ws-pane.ws-tight .ws-icon.ws-lbl{flex-direction:column;gap:1px;padding:3px 2px;height:auto;min-height:36px;min-width:30px;}
-.ws-pane.ws-tight .ws-ic-l{font-size:11px;line-height:1;letter-spacing:-.4px;}
+.ws-pane.ws-tight .ws-ic-l{font-size:11px;line-height:1;}
 /* 배치 방향 세그먼트 컨트롤(가로/세로) */
 .ws-seg{display:inline-flex;border:1px solid var(--color-rule);border-radius:var(--radius-ctl);overflow:hidden;}
 .ws-seg-btn{font-size:12px;font-weight:600;color:var(--mu);background:transparent;border:none;
@@ -1596,7 +1598,7 @@ body.dark .scenario-caution{background:var(--color-clay-tint);border-color:var(-
 .fav-newfolder:focus{outline:none;border-color:var(--g);box-shadow:var(--shadow-focus);}
 .fav-group{margin:0 0 18px;}
 .fav-group-head{display:flex;align-items:center;gap:8px;padding:6px 2px 8px;border-bottom:1.5px solid var(--bd);margin-bottom:10px;}
-.fav-group-name{font-size:13px;font-weight:600;color:var(--fg);letter-spacing:-.01em;}
+.fav-group-name{font-size:13px;font-weight:600;color:var(--fg);}
 .fav-group-cnt{font-size:11px;font-weight:600;color:var(--g);background:var(--gl);padding:1px 8px;border-radius:999px;}
 .fav-group-del{margin-left:auto;width:24px;height:24px;border:1px solid var(--bd);border-radius:var(--radius-ctl);background:transparent;color:var(--ht);cursor:pointer;font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;transition:var(--t-state);}
 .fav-group-del:hover{border-color:var(--color-danger);color:var(--color-danger-ink);background:color-mix(in oklab,var(--color-danger) 8%,transparent);}
@@ -1933,7 +1935,7 @@ mark.hang-hl{background:var(--color-warn-tint);border-radius:4px;padding:1px 2px
 /* ── 우측 단일 조문 뷰 개선 ── */
 .single-art-view{padding:20px;}
 .single-art-law{font-size:11px;font-weight:600;color:var(--ht);margin-bottom:10px;display:flex;align-items:center;gap:6px;}
-.single-art-no{font-size:18px;font-weight:600;color:var(--g);margin-bottom:4px;letter-spacing:-.3px;}
+.single-art-no{font-size:18px;font-weight:600;color:var(--g);margin-bottom:4px;}
 .single-art-title{font-size:14px;font-weight:600;color:var(--tx);margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--bd);}
 .single-art-content{font-size:13px;line-height:2;color:var(--tx);white-space:pre-wrap;word-break:keep-all;}
 /* ── 스크롤바 개선 ── */
@@ -1951,7 +1953,7 @@ mark.hang-hl{background:var(--color-warn-tint);border-radius:4px;padding:1px 2px
    ══════════════════════════════════════════════════════════════════════════ */
 /* 상단바 */
 .topbar{height:62px;}
-.brand{font-size:18px;letter-spacing:-.6px;}
+.brand{font-size:18px;}
 .brand-sub{color:var(--mu);}
 /* 주 메뉴 */
 .side-menu{border-color:var(--bd);box-shadow:var(--elev-1);padding:9px 12px;border-radius:var(--radius-card);}
@@ -1999,7 +2001,7 @@ body.dark .art-match-badge{background:color-mix(in oklab,var(--color-ok) 18%,tra
 .ac-main{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ac-main b{color:var(--g);font-weight:600;}
 .ac-art{font-weight:600;color:var(--g);}
-.ac-sub{color:var(--mu);font-size:.92em;}
+.ac-sub{color:var(--mu);font-size:12px;}
 .ac-meta{font-size:12px;color:var(--mu);white-space:nowrap;flex-shrink:0;}
 .ac-item.on .ac-meta{color:var(--gp);}
 .ac-foot{font-size:11px;color:var(--ht);padding:8px 10px 4px;border-top:1px solid var(--bd);margin-top:4px;}
@@ -2035,7 +2037,7 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
    · 모바일 작업공간: 문서 제목이 사라지던 문제·데스크톱 전용 배치 버튼 정리
    ══════════════════════════════════════════════════════════════════════════ */
 .reg-head{flex-wrap:wrap;row-gap:8px;padding:16px 20px 12px;}
-.reg-head .lname{flex:1 1 180px;min-width:0;font-size:16px;font-weight:600;letter-spacing:-.4px;}
+.reg-head .lname{flex:1 1 180px;min-width:0;font-size:16px;font-weight:600;}
 .reg-head-actions{gap:6px;flex-wrap:wrap;justify-content:flex-end;}
 .reg-head .lorg{color:var(--mu);font-size:12px;}
 .reg-badge{font-size:12px;}
@@ -2076,7 +2078,7 @@ body.dark .ac-box{box-shadow:0 18px 40px -12px color-mix(in oklab,var(--color-sh
 }
 @media(max-width:640px){
   .ws-pane-head .ws-icon.ws-lbl{flex-direction:column;gap:1px;padding:3px 2px;height:auto;min-height:36px;min-width:30px;}
-  .ws-pane-head .ws-ic-l{font-size:11px;line-height:1;letter-spacing:-.4px;}
+  .ws-pane-head .ws-ic-l{font-size:11px;line-height:1;}
 }
 @media(max-width:640px){
   .reg-head{padding:14px 14px 10px;}
@@ -2358,7 +2360,7 @@ body{line-height:1.6;}
 .brand{font-weight:600;letter-spacing:-.4px;}
 .idb-title,.rk-t,.lr-h,.pq-h,.idb-card-h{font-weight:600;}
 .rrev-t{font-weight:600;}
-.idb-title{font-size:18px;letter-spacing:-.3px;}
+.idb-title{font-size:18px;}
 .idb-item-t{font-weight:600;color:var(--tx);}
 .idb-rev,.rrev-sub,.idb-sub{color:var(--mu);}
 .reg-art-b,.ws-art-b{line-height:1.75;}
@@ -2732,7 +2734,7 @@ body.show-quick .qt-car{transform:none;}
 :root body .main{max-width:1120px;padding:48px 40px 64px;}
 .search-intro{margin:8px 0 32px;}
 .search-eyebrow{font-size:12px;font-weight:600;color:var(--mu);letter-spacing:.04em;margin-bottom:12px;}
-.search-intro h1{font-size:30px;line-height:1.3;font-weight:600;letter-spacing:-.035em;margin-bottom:12px;word-break:keep-all;}
+.search-intro h1{font-size:30px;line-height:1.3;font-weight:600;letter-spacing:-.03em;margin-bottom:12px;word-break:keep-all;}
 .search-intro>p:last-child{font-size:15px;color:var(--mu);}
 body.is-searching .search-intro{display:none;}
 :root body .search-row.has-rank{display:block;}
@@ -2851,7 +2853,7 @@ body.dark{--color-paper:#0b0d11;}
 body.dark .ms-thumb{background:#2b313a;box-shadow:0 1px 2px rgba(0,0,0,.4);}
 body.dark .mode-switch{background:rgba(255,255,255,.07);}
 .ms-tab{position:relative;height:34px;padding:0 18px;border:0;border-radius:999px;background:transparent;color:var(--color-muted);
-  font:600 14px/1 var(--font-body);letter-spacing:-.01em;white-space:nowrap;cursor:pointer;transition:color .3s var(--ease-soft);}
+  font:600 14px/1 var(--font-body);white-space:nowrap;cursor:pointer;transition:color .3s var(--ease-soft);}
 .ms-tab:hover{color:var(--color-ink);}
 .ms-tab.on{color:var(--color-ink);}
 .mode-switch:not(.ready) .ms-tab.on{background:var(--color-sheet);}
@@ -2870,7 +2872,7 @@ body.boot-hide .main,body.boot .site-foot{visibility:hidden;}
 .hero.swap{opacity:0;}
 :root body .hero .search-eyebrow{display:inline-flex;align-items:center;gap:8px;margin:0 0 18px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--color-accent-ink);}
 body.dark .hero .search-eyebrow{color:var(--color-accent);}
-:root body .hero h1{margin:0 0 16px;font-size:clamp(34px,5.2vw,56px);line-height:1.12;font-weight:700;letter-spacing:-.045em;color:var(--color-ink);word-break:keep-all;text-wrap:balance;}
+:root body .hero h1{margin:0 0 16px;font-size:clamp(34px,5.2vw,56px);line-height:1.3;font-weight:700;letter-spacing:-.03em;color:var(--color-ink);word-break:keep-all;text-wrap:balance;}
 :root body .hero>p:last-child{max-width:34em;margin:0 auto;font-size:clamp(15px,1.5vw,17px);line-height:1.65;color:var(--color-muted);word-break:keep-all;text-wrap:balance;}
 
 /* 검색 단: 가운데 한 줄, 넉넉한 알약 입력칸. 그 밖의 첫 화면 요소(랭킹·최근 개정·목록)는 접는다 */
@@ -2977,7 +2979,7 @@ body.dark .agent-shell,body.dark .ra-portal{
 .site-foot{border-top:1px solid var(--color-rule);background:transparent;margin-top:24px;}
 .sf-in{max-width:1280px;margin:0 auto;padding:28px 28px 36px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 24px;font-size:13px;color:var(--color-hint);}
 .sf-brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
-.sf-brand b{font-size:14px;font-weight:700;letter-spacing:-.02em;color:var(--color-ink);}
+.sf-brand b{font-size:14px;font-weight:700;color:var(--color-ink);}
 :root body #footBrand{color:var(--color-ink)!important;}
 .sf-legal{margin:0;}
 .sf-privacy{margin:0 0 4px;}
@@ -3144,7 +3146,7 @@ body[data-app="internal"]:not(.is-searching):not(.mode-agent) .rsec:not([hidden]
 
 /* 히어로 = 서비스명 타이포그래피(내규 조회 첫 화면): {{ORG_BRAND}} 는 가볍게, AI내규똑똑 은 굵게 한 줄 */
 .hero .search-eyebrow[hidden]{display:none!important;}
-:root body .hero.brand h1{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .26em;margin:0 0 20px;font-size:clamp(40px,6.4vw,84px);line-height:1.04;letter-spacing:-.035em;text-wrap:nowrap;}
+:root body .hero.brand h1{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .26em;margin:0 0 20px;font-size:clamp(40px,6.4vw,84px);line-height:1.04;letter-spacing:-.03em;text-wrap:nowrap;}
 :root body .hero.brand:not(.x) h1{justify-content:center;}
 .hero.brand .hb-org{font-weight:300;color:var(--color-hint);letter-spacing:-.02em;}
 .hero.brand .hb-name{font-weight:800;color:var(--color-ink);}
@@ -3286,7 +3288,7 @@ body.mode-lookup .agent-rail-btn[href="/upload"]{display:none;}
 :root body .rulefmt :is(.rf-p,.rf-hang,.rf-num,.rf-ho,.rf-bul,.rf-dash){font-family:var(--font-law);font-size:16px;line-height:1.85;max-width:44em;}
 :root body .rulefmt :is(.rf-hang,.rf-num){margin:8px 0;}
 :root body .rulefmt :is(.rf-ho,.rf-bul,.rf-dash,.rf-p){margin:4px 0;}
-:root body .rulefmt .rf-revnote{color:var(--mu);font-size:.86em;}
+:root body .rulefmt .rf-revnote{color:var(--mu);font-size:14px;}
 @media (max-width:640px){
   :root body .rulefmt :is(.rf-art-body,.rf-p,.rf-hang,.rf-num,.rf-ho,.rf-bul,.rf-dash){font-size:16px;line-height:1.8;}
   :root body .rulefmt .rf-art{margin-top:22px;}
@@ -3322,12 +3324,16 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
 }
 [data-keyclick]:focus-visible{outline:2px solid var(--color-focus,var(--g));outline-offset:2px;}
 .ws-pane-body:focus{outline:none;}
+/* 건강검진: 구분선과 첫 줄 카드, 거르기 단추와 아래 판이 서로 붙지 않게 */
+.agent-shell .ra-kpis+.ra-chip.btn{margin-bottom:12px;}
+:root body .agent-rail .org-card{padding:14px 4px 0;}
 /* 손가락으로 누르는 화면: 보이는 크기는 두고 누르는 영역만 44px 안팎으로 넓힌다 */
 @media (max-width:640px),(pointer:coarse){
-  :where(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x){position:relative;}
-  :is(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x)::after{
+  :where(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x,.art-amend,.reg-arts-more,.art-unfold,.rf-apx-origbtn,.fp-close,.gnav-brand,.agent-shell .ra-help-btn,.ra-hseg button){position:relative;}
+  :is(.org-pick,.rf-art-tools>button,.ws-pane-head .ws-icon,.ws-bar-btn,.rec-quick-btn,.rec-save-btn,.reg-hist-toggle,.st-foot-btn,.ra-x,.ra-pill:not(a),.agent-shell .svc-btn.sm:not(a),.ra-terms-t,.wp-modal-x,.art-amend,.reg-arts-more,.art-unfold,.rf-apx-origbtn,.fp-close,.gnav-brand,.agent-shell .ra-help-btn,.ra-hseg button)::after{
     content:"";position:absolute;left:50%;top:50%;width:100%;height:44px;min-width:36px;transform:translate(-50%,-50%);}
   .rf-art-tools>button{min-width:36px;}
+  .ws-pane-filter,.agent-shell .ra-in.sm,.agent-shell .ra-chip.btn{min-height:36px;}
 }
 </style>
 </head>
@@ -3854,7 +3860,7 @@ body.mode-agent.ra-sub #agentView{padding-top:28px;}
   <div id="workspace" class="ws" style="display:none;" aria-label="문서 열람 작업공간">
     <div class="ws-bar">
       <span class="ws-bar-t"><span class="ql-ic" data-icon="panes"></span>열람 작업공간 <span class="ws-cnt" id="wsCnt">0</span></span>
-      <span class="ws-hint" id="wsHint">문서를 더 열면 이 화면에서 나란히 비교할 수 있어요</span>
+      <span class="ws-hint" id="wsHint">문서를 더 열면 이 화면에서 나란히 비교할 수 있습니다</span>
       <span style="flex:1"></span>
       <span class="ws-seg" id="wsModeSeg" role="group" aria-label="창 배치 방식">
         <button class="ws-seg-btn on" id="wsModeTile" title="타일: 창을 나란히 붙여 배치" onclick="_wsSetMode('tile')">타일</button>
@@ -6494,7 +6500,7 @@ async function loadInternalTree(force){
     _internalSource = d.source||'';
     if(_itView!=='list') return;                         // 받는 사이 체계도로 옮겼다
     filterInternalTree();
-  }catch(e){ _internalNames=null; if(_itView!=='list') return; body.innerHTML='<div class="it-empty">목록 조회에 실패했습니다.</div>'; }
+  }catch(e){ _internalNames=null; if(_itView!=='list') return; body.innerHTML='<div class="it-empty">내규 목록을 불러오지 못했습니다.<br><br>인터넷 연결을 확인하고 창을 닫았다가 다시 열어 주세요.</div>'; }
 }
 let _internalSource='';
 function _listBadgeCount(n){ const b=document.getElementById('listBadgeN'); if(!b||!n) return; b.textContent=n; b.hidden=false;
@@ -7805,7 +7811,7 @@ function loadSaved(){
   row.classList.toggle('no-saved', !list.length);   // 내규·법령 검색만(예전 공공조회 저장분은 제외)
   el.innerHTML = list.length
     ? list.map(s=>`<span class="saved-chip-wrap"><button class="rec-chip" title="${escAttr(s.q)}" onclick="quick('${argAttr(s.q)}')">${escHtml(s.label||s.q)}</button><button class="saved-del" title="삭제" onclick="delSaved('${argAttr(s.q)}')" aria-label="삭제">✕</button></span>`).join('')
-    : `<span class="saved-empty">자주 쓰는 검색을 <b>＋ 검색 저장</b>으로 모아두면 한 번에 다시 실행할 수 있어요.</span>`;
+    : `<span class="saved-empty">자주 쓰는 검색을 <b>＋ 검색 저장</b>으로 모아두면 한 번에 다시 실행할 수 있습니다.</span>`;
 }
 // ── 커맨드 팔레트 (Ctrl/⌘+K) — 모드·도구·내규·즐겨찾기·검색 빠른 실행 ──
 let _cmdkAll=[], _cmdkView=[], _cmdkSel=0, _cmdkPrevFocus=null;
@@ -8544,7 +8550,7 @@ async function renderFavList(){
     <button class="abtn" onclick="closeFavModal();openBmHub()" title="내규·법령 전문에서 북마크·메모한 조문 모아보기">북마크 조문</button>
   </div>`;
   if(!favs.length && !folders.length){
-    body.innerHTML=toolbar+'<div class="fav-empty">즐겨찾기가 없습니다.<br>내규·법령 전문과 검색 결과의 ☆ 버튼으로 담고,<br>폴더를 만들어 항목별로 분류할 수 있어요.</div>';
+    body.innerHTML=toolbar+'<div class="fav-empty">즐겨찾기가 없습니다.<br>내규·법령 전문과 검색 결과의 ☆ 버튼으로 담고,<br>폴더를 만들어 항목별로 분류할 수 있습니다.</div>';
     return;
   }
   // index 유지한 채 그룹핑
@@ -8631,7 +8637,7 @@ function _bmHubRender(){
   const body=document.getElementById('bmHubBody'); if(!body) return;
   const items=_hubScan();
   const cnt=document.getElementById('bmHubCount'); if(cnt) cnt.textContent=items.length?`(${items.length})`:'';
-  if(!items.length){ body.innerHTML=`<div class="fav-empty">북마크하거나 메모한 조문이 없습니다.<br>내규·법령 전문에서 조문의 <b>북마크</b>·<b>메모</b> 버튼으로 담아두면 여기에 모여 바로 찾을 수 있어요.</div>`; return; }
+  if(!items.length){ body.innerHTML=`<div class="fav-empty">북마크하거나 메모한 조문이 없습니다.<br>내규·법령 전문에서 조문의 <b>북마크</b>·<b>메모</b> 버튼으로 담아두면 여기에 모여 바로 찾을 수 있습니다.</div>`; return; }
   body.innerHTML=items.map((it,i)=>{
     const dtLabel=it.docType==='internal'?'내규':'법령';
     const artLabel=[it.no,it.title].filter(Boolean).join(' ');
@@ -8797,7 +8803,7 @@ function openOrgPicker(){
 }
 function _orgCopyLink(btn){
   const o=window.__ORG__||{}; if(!o.id) return;
-  _copyText(location.origin+'/'+o.id, ()=>{ if(!btn) return; btn.textContent='복사했어요'; clearTimeout(btn._t); btn._t=setTimeout(()=>{ btn.textContent='공유 링크 복사'; },1600); });
+  _copyText(location.origin+'/'+o.id, ()=>{ if(!btn) return; btn.textContent='복사했습니다'; clearTimeout(btn._t); btn._t=setTimeout(()=>{ btn.textContent='공유 링크 복사'; },1600); });
 }
 let _opTimer=null, _opSeq=0;
 function _orgSearch(q){
@@ -9251,7 +9257,7 @@ function _tblCue(w){
   const end=w.scrollLeft+w.clientWidth>=w.scrollWidth-2;
   w.classList.toggle('tbl-more', more && !end);
   const prev=w.previousElementSibling, has=prev && prev.classList.contains('rf-tbl-hint');
-  if(more && !has){ const h=document.createElement('div'); h.className='rf-tbl-hint'; h.textContent='표가 넓어요 · 옆으로 밀어서 보기 →'; w.parentNode.insertBefore(h, w); }
+  if(more && !has){ const h=document.createElement('div'); h.className='rf-tbl-hint'; h.textContent='표가 넓습니다 · 옆으로 밀어서 보기 →'; w.parentNode.insertBefore(h, w); }
   else if(!more && has) prev.remove();
 }
 (function(){
@@ -9559,7 +9565,7 @@ async function openRevWatch(){
   const body=_wpModal('revWatchModal','개정 모니터링', `<div class="assist-loading"><div class="spinner"></div><span>불러오는 중...</span></div>`, true);
   await loadRegNames().catch(()=>{});
   const o=_revWatchGet(); const keys=Object.keys(o);
-  if(!keys.length){ if(body) body.innerHTML=`<div class="fav-empty">모니터링 중인 규정·법령이 없습니다.<br>규정·법령 전문 창의 <b>개정알림</b> 버튼으로 담아두면 개정 변동을 여기서 확인할 수 있어요.</div>`; return; }
+  if(!keys.length){ if(body) body.innerHTML=`<div class="fav-empty">모니터링 중인 규정·법령이 없습니다.<br>규정·법령 전문 창의 <b>개정알림</b> 버튼으로 담아두면 개정 변동을 여기서 확인할 수 있습니다.</div>`; return; }
   const rows=await Promise.all(keys.map(async k=>{ const it=o[k]; const cur=await _revFetchCurrent(it);
     if(cur && !it.seenRev){ it.seenRev=cur; const n=_revWatchGet(); if(n[k] && !n[k].seenRev){ n[k].seenRev=cur; _revWatchSet(n); } }   // 담을 때 개정일을 못 받았으면 지금 것을 기준으로
     return {k,it,cur,changed: !!(cur&&it.seenRev&&cur!==it.seenRev)}; }));
@@ -9863,7 +9869,7 @@ function fpPrint(){
       ${memo?`<div style="margin-top:6px;padding:6px 10px;background:#fffbeb;border-radius:10px;font-size:12px;">${escHtml(memo)}</div>`:''}
     </div>`;
   }).join('');
-  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
+  win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">
     <title>${escHtml(title)}</title>
     <style>body{font-family:'Malgun Gothic',sans-serif;padding:30px 40px;max-width:800px;margin:0 auto;}
     @page{margin:2cm;} h2{page-break-after:avoid;}</style>
@@ -12624,7 +12630,7 @@ async function fpShowRelated(){
     </div>`;
   }catch(e){
     if(ld.stale()) return;
-    body.innerHTML=`<div style="padding:16px;">${backBtn}<div class="fp-empty">조회 중 오류가 발생했습니다: ${escHtml(e.message||String(e))}</div></div>`;
+    body.innerHTML=`<div style="padding:16px;">${backBtn}<div class="fp-empty">관련 조례·판례를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.<br><small>원인: ${escHtml(e.message||String(e))}</small></div></div>`;
   }finally{
     if(btn && (!ld.stale() || (currentPanelLaw&&currentPanelLaw.name===name))){ btn.textContent=btnLabel||'관련 조례·판례'; btn.disabled=false; }
   }
@@ -13739,8 +13745,8 @@ var _srvOk=null;               // 에이전트 서버 상태(reg_agent.js raOrgC
 window.RA_API_BASE='/agent';
 const _APP_MODES={
   internal:{eyebrow:'', title:'{{ORG_BRAND}} AI내규똑똑', titleHtml:'<span class="hb-org">{{ORG_BRAND}}</span> <span class="hb-name">AI내규똑똑</span>', sub:'흩어진 내규를 쉽게 찾고, 고치고, 바로 적용하세요.', doc:'AI내규똑똑 · {{ORG_BRAND}}'},
-  agent:{eyebrow:'내규 에이전트', title:'한 문장이면, 개정안까지.', sub:'고칠 내용을 한 문장으로 적으면 수정안·신구조문대비표·개정문·검토 보고서를 차례로 만듭니다. 마지막 확인은 담당자가 합니다.', doc:'내규 에이전트 · AI내규똑똑'},
-  law:{eyebrow:'법령 조회', title:'내규의 근거, 법령에서 확인하세요.', sub:'법령명·조문·키워드로 법제처 현행 법령을 찾고, 그 법령을 근거로 삼는 내규를 함께 봅니다.', doc:'법령 조회 · AI내규똑똑'},
+  agent:{eyebrow:'', title:'한 문장이면, 개정안까지.', sub:'고칠 내용을 한 문장으로 적으면 수정안·신구조문대비표·개정문·검토 보고서를 차례로 만듭니다. 마지막 확인은 담당자가 합니다.', doc:'내규 에이전트 · AI내규똑똑'},
+  law:{eyebrow:'', title:'내규의 근거, 법령에서 확인하세요.', sub:'법령명·조문·키워드로 법제처 현행 법령을 찾고, 그 법령을 근거로 삼는 내규를 함께 봅니다.', doc:'법령 조회 · AI내규똑똑'},
 };
 function _appModeFromUrl(){
   let m=''; try{ m=new URLSearchParams(location.search).get('mode')||''; }catch(e){}
