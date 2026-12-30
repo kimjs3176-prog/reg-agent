@@ -185,6 +185,7 @@ a.sm-item{text-decoration:none;}
 .org-pick:hover,.org-pick:focus-visible{border-color:var(--bd);background:var(--sf)}
 .org-pick .gnav-org{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-top:0}
 .org-pick .gnav-org:empty::before{content:"기관 고르기";letter-spacing:0}
+.op-why{margin:0 0 10px;padding:9px 12px;border:1px solid var(--color-accent-line);border-radius:10px;background:var(--color-accent-tint);color:var(--color-ink);font-size:13px;line-height:1.55;word-break:keep-all}
 .op-note{font-size:13px;color:var(--tx2,#555);margin:0 0 10px;line-height:1.6}
 .op-cur{font-size:13px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
 .op-share{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%}
@@ -2375,6 +2376,9 @@ body{line-height:1.6;}
 .upd-list{list-style:none;margin:0;padding:0}
 .upd-list li{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--hair,#eee);font-size:14px;line-height:1.55}
 .upd-list li:first-child{border-top:0}
+.upd-list li>div{min-width:0}
+.upd-list b{font-weight:600}
+.upd-list p{margin:3px 0 0;color:var(--tx2,#666);font-size:13px;line-height:1.6;word-break:keep-all}
 .upd-list time{flex:none;color:var(--tx2,#666);font-variant-numeric:tabular-nums;font-size:12px;padding-top:2px}
 .upd-list .upd-new{display:inline-block;font-style:normal;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--warm-l);border:1px solid var(--warm);color:var(--warm);font-size:11px;font-weight:700;vertical-align:1px}
 .ws-src-warn{margin:0 0 12px;padding:9px 12px;border:1px solid var(--warm);border-radius:10px;background:var(--warm-l);color:var(--tx);font-size:13px;line-height:1.55}
@@ -8096,6 +8100,8 @@ function artLinesHtml(items, transform){
   if(!items || !items.length) return '';
   const f = transform || (s=>s);
   const one=it=>{
+    const m0=!it.no&&/^([①-⑳])\s*(\S[\s\S]*)$/.exec(String(it.text||''));   // 조 제목과 한 줄로 온 첫 항 — 다른 항과 같은 자리·모양으로
+    if(m0) it={...it,no:m0[1],text:m0[2],depth:1};
     const d=Math.max(0,Math.min(4, it.depth|0));
     const no=it.no?`<span class="art-l-no">${f(escHtml(it.no))}</span>`:'';
     return `<div class="art-l art-l-d${d}">${no}<span class="art-l-tx">${f(escHtml(it.text||''))}</span></div>`;
@@ -8708,6 +8714,7 @@ function _wpModal(id, title, bodyHtml, wide){
 // ── 주요 업데이트 내역 — 상단 뱃지(가장 최근 것 한 줄 + 안 본 개수), 누르면 전체 목록 ──
 // 새 항목은 맨 앞에 넣는다. id 는 바꾸지 않는다(본 것 표시에 쓴다). 기관별 수정은 적지 않고 주요 기능만.
 const _UPDATES=[
+  {id:'u20261230a', d:'2026-12-30', t:'고친 문장을 결과 화면에서 바로 견줍니다 — 에이전트가 끝나면 고친 조문·별표의 현행과 개정안을 나란히 보여 줍니다. 기관을 고르기 전에 찾기를 누르면 고른 뒤 그 검색을 이어서 합니다.'},
   {id:'u20261223zc', d:'2026-12-23', t:'제·개정 에이전트가 엉뚱한 곳을 고치지 않게 막았습니다 — 조 번호만 적고 내규 이름이 없으면 고치기 전에 이름을 묻습니다. “징계위원회 위원장을 부원장에서 외부위원으로”는 그 위원회의 위원장을 정한 문장만, “제3항을 제2항으로”는 그 조의 번호만 바꿉니다. “연차 저축제도를 도입해줘”는 새 조 칸을 만듭니다.'},
   {id:'u20261223zb', d:'2026-12-23', t:'고칠 문장을 직접 적으면 그대로 넣습니다 — “인사규정 제5조를 다음과 같이 바꿔줘: …”, “재택근무 조항을 신설해줘: …”. “직위해제 사유에 ○○를 추가해줘”라고 하면 사유를 정한 조를 찾아 끝에 호를 만들고, “별표 2 개정해줘”는 그 별표를 바로 열어 줍니다. “배우자를 배우자 및 직계존비속으로”처럼 띄어 쓴 구절로도 바꿉니다.'},
   {id:'u20261223za', d:'2026-12-23', t:'값을 바꾸라는 짧은 지시를 더 정확하게 읽습니다 — “법인카드 한도를 50만원으로”처럼 값으로 끝나는 말도 개정 지시로 알아듣고, “월 40시간”이라고 하면 주 단위 값은 건드리지 않습니다. “신고기한을 5일로”, “회의록은 10년간 보존하도록”도 고치고, 이미 그 값이면 그렇다고 알립니다. 본문과 단서의 값이 다를 때 예외 값을 잘못 고치던 오류도 바로잡았습니다.'},
@@ -8773,11 +8780,14 @@ function _updBadge(){
   [n, document.getElementById('smUpdN')].forEach(x=>{ if(x){ x.hidden=!k; x.textContent=k>9?'9+':String(k); } });
   b.setAttribute('aria-label', '주요 업데이트 내역 보기'+(k?` — 새 소식 ${k}개`:''));
 }
+// “제목 — 설명” 으로 적은 소식은 제목을 굵게, 설명은 아래 줄에 — 훑어보고 고르게
+function _updText(t, fresh){ const k=String(t||'').indexOf(' — '), nw=fresh?'<i class="upd-new">새 소식</i>':'';
+  return k>0?`<b>${escHtml(t.slice(0,k))}</b>${nw}<p>${escHtml(t.slice(k+3))}</p>`:`<b>${escHtml(t)}</b>${nw}`; }
 function openUpdates(){
   const fresh=new Set(_updUnseen().map(u=>u.id));
   const fmt=d=>{ const [y,m,dd]=d.split('-'); return `${y}. ${+m}. ${+dd}.`; };
   _wpModal('updModal','주요 업데이트 내역',
-    `<ul class="upd-list">${_UPDATES.map(u=>`<li><time datetime="${u.d}">${fmt(u.d)}</time><span>${escHtml(u.t)}${fresh.has(u.id)?'<i class="upd-new">새 소식</i>':''}</span></li>`).join('')}</ul>`);
+    `<ul class="upd-list">${_UPDATES.map(u=>`<li><time datetime="${u.d}">${fmt(u.d)}</time><div>${_updText(u.t, fresh.has(u.id))}</div></li>`).join('')}</ul>`);
   try{ localStorage.setItem(_UPD_KEY, JSON.stringify(_UPDATES.map(u=>u.id))); }catch(e){}
   _updBadge();
 }
@@ -8788,13 +8798,18 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 // ═══════ 기관 선택(범용 내규똑똑) — ALIO 에 내부규정을 공시한 기관을 고르면 그 기관 내규로 ═══════
 // 고른 기관은 쿠키(ng_org)에 둔다 — 서버가 요청마다 그 기관 데이터로 답하고, 새 창(원문 보기)도 같은 기관이 된다.
 function _orgCookie(id){ document.cookie='ng_org='+encodeURIComponent(id||'')+'; path=/; max-age='+(id?31536000:0)+'; samesite=lax'; }
+// 기관 고르기 창이 왜 떴는지 — 없는 기관 번호로 들어왔거나, 기관 없이 찾기를 눌렀을 때
+function _orgWhy(){ const o=window.__ORG__||{}; if(o.mode==='org') return '';
+  const bad=(location.pathname.match(/^\/([A-Za-z]\d{3,6})(?:\/|$)/)||[])[1], q=(new URLSearchParams(location.search).get('q')||'').trim().slice(0,40);
+  const t=(bad?`주소의 기관 번호 ${bad.toUpperCase()}에 해당하는 기관을 찾지 못했습니다. 기관 이름으로 찾아 고르세요. `:'')+(q?`기관을 고르면 “${q}” 검색을 이어서 합니다.`:'');
+  return t?`<p class="op-why" role="status">${escHtml(t.trim())}</p>`:''; }
 function openOrgPicker(){
   const o=window.__ORG__||{};
   // 지금 기관의 공유 주소(/기관번호) — 받은 사람도 이 기관 화면이 바로 열린다
   const link=(o.mode==='org'&&o.id)?location.origin+'/'+o.id:'';
   const cur=o.mode==='org'?`<div class="op-cur op-cur-end"><span>지금: <b>${escHtml(o.name||'')}</b></span>${link?`<span class="op-share"><code class="op-link">${escHtml(link.replace(/^https?:\/\//,''))}</code><button type="button" class="op-back op-copy" onclick="_orgCopyLink(this)" aria-label="${escHtml(o.name||'')} 공유 링크 복사">공유 링크 복사</button></span>`:''}</div>`:'';
   const back=(!o.require_pick && o.mode==='org')?`<button type="button" class="op-back" onclick="_orgPick('','')">기본(이 서비스에 등록된 내규)으로 돌아가기</button>`:'';
-  _wpModal('orgPick','기관 고르기',`<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
+  _wpModal('orgPick','기관 고르기',`${_orgWhy()}<p class="op-note">ALIO(공공기관 경영정보 공개시스템)에 내부규정을 공시한 기관이면 그 기관의 현행 내규로 찾기·전문·서식·체계도를 씁니다. 처음 고르면 내규를 불러오는 데 1~2분(내규 100건에 약 1분) 걸립니다.</p>
     <input id="opQ" class="op-q" type="search" placeholder="기관 이름(예: 한국농업기술진흥원, 국민연금)" oninput="_orgSearch(this.value)" autocomplete="off" aria-label="기관 이름">
     <div id="opList" class="op-list" aria-label="기관 검색 결과"><div class="op-empty">기관 이름을 두 글자 이상 적으세요.</div></div><div id="opListLive" class="sr-only" aria-live="polite"></div>${cur}${back}
     ${_pcOn()?`<div class="op-pc"><p class="op-note">${_PC_NOTE}</p><div id="opPcList"></div></div>`:''}`);

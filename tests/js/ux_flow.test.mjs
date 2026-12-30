@@ -18,12 +18,12 @@ test('문서 안 찾기: 통째로 없으면 검색처럼 낱말로 나눈다', 
 });
 
 const out = (G) => new Function('RA', `const RA_VR=' | ',RA_MODE_L={amend:'개정'},RA_AG_ST={run:['진행 중','run'],ok:['완료','ok'],warn:['확인 필요','warn'],err:['중단','err'],skip:['건너뜀','skip']};
-  const _e=x=>String(x), raIc=()=>'', raLbl=x=>x, raArr=x=>Array.isArray(x)?x:[], raActs=raArr, raStack=()=>'<stack>', raSec=(n,t,s,b)=>b;` + fn(js, 'raAgentOut') + '\nreturn raAgentOut();')({ agent: G });
+  const _e=x=>String(x), raIc=()=>'', raLbl=x=>x, raArr=x=>Array.isArray(x)?x:[], raActs=raArr, raStack=()=>'<stack>', raAgDiff=()=>RA.agent.done?'<diff>':'', raSec=(n,t,s,b)=>b;` + fn(js, 'raAgentOut') + '\nreturn raAgentOut();')({ agent: G });
 const G = { req: '일비', plan: { mode: 'amend', articles: [] }, chg: ['별표 2 25,000 → 30,000'], done: { title: '준비됐습니다', sub: '', acts: [] },
   steps: [{ t: '수치 반영', st: 'ok', d: '' }, { t: '심의 사전검토', st: 'warn', d: '확인 필요 5' }] };
 test('에이전트 결론: 바뀐 내용·확인할 일이 단계 기록보다 앞에 오고 기록은 접힌다', () => {
   const h = out(G);
-  assert.ok(h.indexOf('25,000 → 30,000') < h.indexOf('확인할 일 1가지') && h.indexOf('확인할 일 1가지') < h.indexOf('<details'));
+  assert.ok(h.indexOf('25,000 → 30,000') < h.indexOf('확인할 일 1가지') && h.indexOf('확인할 일 1가지') < h.indexOf('<diff>') && h.indexOf('<diff>') < h.indexOf('<details'));
   assert.doesNotMatch(h, /<details[^>]* open/);
 });
 test('에이전트 결론: 실행 중이거나 멈춘 단계가 있으면 기록을 펼쳐 보인다', () => {
