@@ -769,7 +769,7 @@ check("function openMcpGuide(" in _html and 'id="tbMcp"' in _html and 'id="smMcp
 check("window.raHostOpenReg=function(title)" in _html and "wsOpen(String(title),'internal')" in _html and "noSearch:true, instant:true" in _html,
       "에이전트 화면의 내규 이름(절차 안내의 내규심의 특례) → 내규 조회 작업공간 창으로 열기(raHostOpenReg)")
 check(".gnav-pop .sm-group{display:flex;flex-direction:column;gap:0;height:auto;align-items:stretch;width:100%;}" in _html
-      and ":root body .gnav-pop{z-index:80;}" in _html and ":root body .gnav-pop{top:94px;" in _html
+      and ":root body .gnav-pop{z-index:80;}" in _html and ":root body .gnav-pop{top:62px;" in _html and ":root{--nav-h:56px;}" in _html
       and ":root body .mcp-url code{word-break:break-all;overflow-wrap:anywhere;}" in _html,
       "화면: 도구 메뉴 묶음 정렬·휴대폰에서 단추 줄을 덮지 않음·MCP 주소 칸 줄바꿈")
 check(re.search(r'<button[^>]*id="mcpBtn"[^>]*onclick="openMcpGuide\(\)"', _html) and "MCP 안내" in _html,
@@ -1218,7 +1218,7 @@ check('onclick="window.print()">인쇄</button>' in _html and '<button class="fp
       "인쇄 버튼: 작업공간 바에 '인쇄', 전문 창 '인쇄'는 내규에서도(예전엔 법령만)")
 # critic-6: '최근 개정일순'이 글자 순이라 10~12월이 아래로
 check("_revSortKey(_extractRevInfo(it, it.matched_articles||[]).latest)" in _html and "localeCompare(rv(x))" not in _html
-      and "'최근개정','개정일','매칭조문수'" in _html,
+      and "'최근개정','개정일','찾은조문수'" in _html,
       "최근 개정일순: 날짜 수로 정렬, CSV 에 '개정일'(YYYY.MM.DD) 열(동작: test_autocomplete 11)")
 # critic-4: 정상 규정 대부분에 '오류' — 실제 내규 123개 본문으로 확인(분석기는 화면 JS 그대로 node 로 실행)
 _node = _sh40.which("node")
@@ -1793,8 +1793,8 @@ function extract(name) {
   for (; i < html.length; i++) { if (html[i] === "{") depth++; else if (html[i] === "}" && --depth === 0) return html.slice(start, i + 1); }
 }
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
-  + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}; var _apxSeq=0;", ctx);
+vm.runInContext(["escHtml", "escAttr", "jsStr", "argAttr", "_dedupeLines", "_splitBullets", "_attLabel", "_apxHead", "_apxName", "_apxRefKey", "_apxLinkHtml", "_apxBest", "_annexPick", "formatRuleText"].map(extract).join("\n")
+  + "\nfunction applyXref(h){ return h; } function applyTermTooltip(h){ return h; } var _intAbbrevMap={}, _intLawAbbrevMap={}, _intDocName=''; var _apxSeq=0;", ctx);
 const regs = JSON.parse(readFileSync(data, "utf8"));
 const N = x => String(x || "").replace(/[\s〈〉<>＜＞()（）]/g, "");
 const PAIR = { "[": "]", "〔": "〕", "［": "］", "【": "】", "❲": "❳", "(": ")", "（": "）" };

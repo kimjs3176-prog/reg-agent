@@ -1,4 +1,4 @@
-// 에이전트 결과의 ‘바뀐 내용’ 미리보기, 검색 결과 첫 항 모양, 업데이트 제목·설명, 기관 고르기 까닭
+// 에이전트 결과의 ‘현행·개정안 비교’, 검색 결과 첫 항 모양, 업데이트 제목·설명, 기관 고르기 까닭
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,3 +33,6 @@ test('업데이트 소식은 제목과 설명으로 나뉜다',()=>{ const c={es
   assert.equal(c._updText('제목 — 설명 — 더',false),'<b>제목</b><p>설명 — 더</p>'); assert.equal(c._updText('제목만',false),'<b>제목만</b>'); });
 test('기관 고르기 창은 왜 떴는지 알린다',()=>{ const c={escHtml:esc,URLSearchParams,window:{__ORG__:{mode:'pick'}},location:{pathname:'/C9999',search:'?q=<b>숙박비'}}; vm.createContext(c); vm.runInContext(fn('_orgWhy'),c);
   assert.match(c._orgWhy(),/C9999/); assert.match(c._orgWhy(),/&lt;b&gt;숙박비/); c.location={pathname:'/',search:''}; assert.equal(c._orgWhy(),''); c.window.__ORG__={mode:'org',id:'C1055'}; c.location={pathname:'/C1055',search:'?q=a'}; assert.equal(c._orgWhy(),''); });
+test('‘별지 1’처럼 짧은 서식 이름도 개정문에서 되읽는다',()=>{ const {c}=diff([]);
+  for(const id of ['별지 1','별지','별지 2의2','별지 제1호 서식','별표 1']){ const r=c.raApplyAmend([],`여비규정 일부를 다음과 같이 개정한다.\n\n${id}${c.raEul(id)} 별지와 같이 한다.\n\n부 칙\n\n[${id}]\n숙박료`,[{id,head:`[${id}]`,body:'숙박비'}]);
+    assert.equal(r.errors.length,0,id); assert.equal(r.appx[0].body,'숙박료',id); } });
