@@ -1028,6 +1028,7 @@ def _org_page_render(path: str, revision: tuple, vals: tuple, boot: str):
     html = _org_page_template(path, revision)
     for k, v in vals:
         html = html.replace("{{" + k + "}}", v)
+    html = html.replace(" · </title>", "</title>", 1)      # 기관을 고르기 전에는 이름이 비어 가운뎃점만 남는다
     body = html.replace("</head>", boot + "\n</head>", 1).encode("utf-8")
     return body, sha256(body).hexdigest()[:20]
 

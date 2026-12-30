@@ -1519,3 +1519,14 @@ body.dark .ra-scope{--ln-k0:#338ced;--ln-k1:#e76624;--ln-k2:#00a888;}
 .ra-scope .ra-kpis.ra-pk{background:var(--color-sheet);}}
 /* 손가락으로 누르는 화면: 글자 링크의 누르는 높이를 28px 안팎으로(줄 높이는 그대로) */
 @media (max-width:640px),(pointer:coarse){.ra-scope .ra-link{display:inline-block;padding-block:6px;margin-block:-6px;}}
+
+/* ── 에이전트 결과: 바뀐 내용 미리보기(현행·개정안 나란히) ── */
+.ra-scope .ra-agd{margin:0 0 var(--space-md);border:1px solid var(--color-border);border-radius:var(--radius-inner);background:var(--color-sheet);padding:var(--space-sm) var(--space-md);}
+.ra-scope .ra-agd-t{font-weight:600;font-size:14.5px;margin-bottom:var(--space-2xs);}
+.ra-scope .ra-agd-t span{font-weight:400;font-size:var(--text-sm);color:var(--color-muted);margin-left:4px;}
+.ra-scope .ra-agd-i{padding:var(--space-sm) 0;border-top:1px solid var(--color-border);}
+.ra-scope .ra-agd-h{font-size:var(--text-sm);}
+.ra-scope .ra-agd-c{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--space-xs) var(--space-lg);margin-top:var(--space-2xs);}
+.ra-scope .ra-agd-k{font-size:12px;color:var(--color-muted);}
+.ra-scope .ra-agd-c p{margin:2px 0 0;font-size:14px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere;max-height:15.3em;overflow:auto;}
+@media (max-width:640px){.ra-scope .ra-agd-c{grid-template-columns:minmax(0,1fr);}}
