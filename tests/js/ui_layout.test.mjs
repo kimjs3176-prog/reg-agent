@@ -83,3 +83,10 @@ test('별표 표: 옆으로 합친 머리 칸은 한 칸으로 그린다', () =>
   assert.match(h, /<th colspan="3">운임<\/th><th>일비<\/th>/);
   assert.equal((h.match(/<td[ >]/g) || []).length, 5);
 });
+// 숫자·날짜 표시 — 금액은 통째로 밑줄, 해가 바뀐 날짜는 연도까지
+{ const pick=n=>js.match(new RegExp(`function ${n}\\([^\\n]*\\n`))[0];
+  test('천 단위 쉼표가 든 금액은 한 낱말로 견준다',()=>{ const tok=new Function(pick('raTok')+'return raTok;')();
+    assert.deepEqual(tok('일비 25,000원, 식비'),['일비',' ','25,000원',',',' ','식비']);
+    assert.deepEqual(tok('1,234,500'),['1,234,500']); assert.deepEqual(tok('제1호,제2호'),['제1호',',','제2호']); assert.deepEqual(tok('1,2호'),['1',',','2호']); });
+  test('올해가 아닌 날짜에는 연도를 붙인다',()=>{ const md=new Function('raDt',pick('raMd')+'return raMd;')(x=>new Date(x+'T00:00:00')), y=new Date().getFullYear();
+    assert.match(md(`${y}-02-03`),/^2\.3\(/); assert.match(md(`${y+1}-02-03`),new RegExp(`^${y+1}\\.2\\.3\\(`)); }); }

@@ -339,7 +339,8 @@ function raLcs(A,B,eq){
   while(i<n) ops.push(['-',A[i++],null]); while(j<m) ops.push(['+',null,B[j++]]);
   return ops;
 }
-function raTok(s){ return String(s||'').split(/(\s+|[,.·()「」“”"'<>])/).filter(x=>x!==''); }
+// 천 단위 쉼표는 나누지 않는다 — “25,000 → 30,000”에서 앞 두 자리만 밑줄이 그어지지 않게
+function raTok(s){ return String(s||'').split(/(\s+|(?<!\d),|,(?!\d{3}(?!\d))|[.·()「」“”"'<>])/).filter(x=>x!==''); }
 function raWordDiff(a,b){
   const ops=raLcs(raTok(a),raTok(b),(x,y)=>x===y);
   if(!ops) return [`<u class="ra-d">${_e(a)}</u>`,`<u class="ra-i">${_e(b)}</u>`];
@@ -4998,7 +4999,7 @@ function raBulkResView(){
   const sel=RA.bulk.sel||{};
   const nsel=R.regs.filter(g=>sel[g.slug]).length;
   return `<div class="ra-split"><div><div class="ra-swap"><span class="ra-swap-o">${_e(R.old)}</span>${raIc('arrow')}<span class="ra-swap-n">${_e(R.new)}</span></div>`+
-    raStats([{v:R.reg_count,l:`개 ${RA_ORG.reg_word}`,ic:'doc',tone:'acc'},{v:R.total,l:'곳 수정',ic:'amend',tone:'acc'},{v:nsel,l:'문서에 포함',ic:'check',tone:nsel?'ok':'n'}])+`</div><div>`+
+    raStats([{v:R.reg_count,l:RA_ORG.reg_word,ic:'doc',tone:'acc'},{v:R.total,l:'곳 수정',ic:'amend',tone:'acc'},{v:nsel,l:'문서에 포함',ic:'check',tone:nsel?'ok':'n'}])+`</div><div>`+
     raBars(R.regs.slice(0,8).map(g=>({l:g.reg,n:g.count})),'곳','내규별 수정 위치 수')+(R.regs.length>8?`<div class="ra-meta">외 ${R.regs.length-8}개 ${_e(RA_ORG.reg_word)}</div>`:'')+`</div></div>`+
     `<div class="ra-row" id="raBulkAllNone">${raAllNone('raBulkSelAll(true)','raBulkSelAll(false)',nsel)}</div>`+
     `<div class="ra-detg">`+R.regs.map(g=>`<div class="ra-bulk-i"><input type="checkbox" aria-label="「${_e(g.reg)}」 문서에 포함" ${sel[g.slug]?'checked':''} onchange="raBulkSel('${_a(g.slug)}',this.checked)">`+
@@ -5505,7 +5506,7 @@ function raUpperResView(){
   return `<div class="ra-stale" id="raUpperStale" ${raUpperStale()?'':'hidden'}>${raIc('info')}입력을 바꿨습니다. 아래 결과는 「${_e(q.law)}」 기준입니다 — “영향 조문 찾기”를 다시 누르세요.</div>`+
     `<div class="ra-row ra-uplaw">${raLawLink(q.law)}<button class="ra-chip btn" onclick="raLawRelOpen('${_a(q.law)}')">${raIc('upper')}관련 법령(상·하위법·준용·피준용)</button><span class="ra-hint">시행령·시행규칙이나 준용하는 법령도 함께 바뀌었는지 확인하세요.</span></div><div class="ra-lawrel" data-law="${_e(q.law)}">${_raLawRel[q.law]?raLawRelView(q.law):''}</div>`+
     (R.truncated?`<div class="ra-meta">관련도 높은 ${R.candidates.length}개 조문만 표시합니다(전체 ${R.count}개). 법령명과 개정 조문을 더 좁혀 보세요.</div>`:'')+
-    `<div class="ra-split"><div>`+raStats([{v:R.count,l:'인용 조문',ic:'doc',tone:'acc'},{v:R.reg_count,l:`개 ${RA_ORG.reg_word}`,ic:'bulk',tone:'acc'},{v:R.high,l:'우선 검토',ic:'alert',tone:R.high?'bad':'ok',tip:'개정된 조문을 직접 인용하거나 바뀐 용어를 쓰는 조문'}])+
+    `<div class="ra-split"><div>`+raStats([{v:R.count,l:'인용 조문',ic:'doc',tone:'acc'},{v:R.reg_count,l:RA_ORG.reg_word,ic:'bulk',tone:'acc'},{v:R.high,l:'우선 검토',ic:'alert',tone:R.high?'bad':'ok',tip:'개정된 조문을 직접 인용하거나 바뀐 용어를 쓰는 조문'}])+
     raStack([{n:R.high,l:'우선 검토',tone:'bad'},{n:R.count-R.high,l:'법령명만 인용',tone:'acc'}],'후보 구성')+
     `</div><div>`+(gl.length>1?raBars(gl.slice(0,8),'','내규별 개정 후보'):'')+`</div></div>`+
     (R.removed_terms.length?`<div class="ra-meta">바뀐 용어 ${R.removed_terms.map(t=>`<span class="ra-chip warn">${_e(t)}</span>`).join('')}</div>`:'')+
@@ -5668,7 +5669,7 @@ function raGraphView(){
   const grp={}; d.broken.forEach(b=>{ const g=grp[b.name]=grp[b.name]||{name:b.name,near:b.near,kind:b.kind,regs:0,count:0}; g.regs++; g.count+=b.count; });
   const bl=Object.values(grp).sort((a,b)=>b.regs-a.regs||b.count-a.count);
   return `<div class="ra-wide" id="raGraph">`+raGraphSeg()+
-    raStats([{v:st.regs,l:`개 ${RA_ORG.reg_word}`,ic:'doc',tone:'acc'},{v:st.edges,l:'인용 관계',ic:'graph',tone:'acc'},{v:top?top.in:0,l:top?`최다 인용 「${top.title}」`:'최다 인용',ic:'bulk',tone:'warn',tip:'인용이 많을수록 개정 시 함께 검토할 내규가 많습니다'},{v:st.isolated,l:'다른 내규와 연결 없음',ic:'info',tone:'n'},{v:st.broken,l:'옛 명칭·없는 내규명 인용',ic:'alert',tone:st.broken?'bad':'ok'}])+
+    raStats([{v:st.regs,l:RA_ORG.reg_word,ic:'doc',tone:'acc'},{v:st.edges,l:'인용 관계',ic:'graph',tone:'acc'},{v:top?top.in:0,l:top?`최다 인용 「${top.title}」`:'최다 인용',ic:'bulk',tone:'warn',tip:'인용이 많을수록 개정 시 함께 검토할 내규가 많습니다'},{v:st.isolated,l:'다른 내규와 연결 없음',ic:'info',tone:'n'},{v:st.broken,l:'옛 명칭·없는 내규명 인용',ic:'alert',tone:st.broken?'bad':'ok'}])+
     raSec(1,'개정 영향 범위',raTip('고른 '+RA_ORG.reg_word+'를 가운데에 두고, 왼쪽은 이 '+RA_ORG.reg_word+'를 「명칭」으로 인용하는 '+RA_ORG.reg_word+'(개정·폐지·명칭 변경 때 함께 검토), 오른쪽은 이 '+RA_ORG.reg_word+'가 인용하는 '+RA_ORG.reg_word+'입니다.'),raGraphFocus(d,G.sel))+
     raPair(raSec(2,'많이 인용되는 내규 Top 10',raTip('개정·폐지·명칭 변경 때 파급이 큰 내규입니다. 막대를 누르면 위에서 영향 범위를 봅니다.'),
         raBars(hubs.map(n=>({l:n.title,n:n.in,tone:n.in>=20?'warn':'acc',go:`raGraphSel('${_a(n.slug)}')`})),'','많이 인용되는 내규')),
@@ -5914,7 +5915,8 @@ function raYmd(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(
 function raDt(iso){ const [y,m,d]=String(iso||'').split('-').map(Number); return new Date(y||1970,(m||1)-1,d||1); }
 function raAddD(iso,n){ const d=raDt(iso); d.setDate(d.getDate()+n); return raYmd(d); }
 function raDiffD(a,b){ return Math.round((raDt(b)-raDt(a))/864e5); }
-function raMd(iso){ const d=raDt(iso); return `${d.getMonth()+1}.${d.getDate()}(${'일월화수목금토'[d.getDay()]})`; }
+// 올해가 아니면 연도도 — 연말에 “2.3(수)”만 보이면 어느 해인지 알 수 없다
+function raMd(iso){ const d=raDt(iso), y=d.getFullYear(); return `${y!==new Date().getFullYear()?y+'.':''}${d.getMonth()+1}.${d.getDate()}(${'일월화수목금토'[d.getDay()]})`; }
 // 국면은 차례로, parallel 국면 안의 단계는 같은 날 시작(가장 긴 기간만큼 소요)
 function raSchedule(flow){
   const P=RA.proc.plan||{}; const start=/^\d{4}-\d{2}-\d{2}$/.test(P.start||'')?P.start:raYmd(new Date());

@@ -1074,8 +1074,8 @@ test('건강검진: 진단 요약 탭 줄에 ‘다시 진단하기’(진단 �
 test('고치기 색 표시: 지운 말·넣은 말과 사람이 고친 수정안 판별', () => {
   const c = load();
   const [L, R] = c.raBodyDiff('① 일비는 25,000원으로 한다.\n② 그대로 둔다.', '① 일비는 30,000원으로 한다.\n② 그대로 둔다.\n③ 새 항');
-  assert.ok(/<u class="ra-d">25<\/u>/.test(L) && !L.includes('ra-i'), L);
-  assert.ok(/<u class="ra-i">30<\/u>/.test(R) && R.includes('<u class="ra-i">③ 새 항</u>') && R.includes('② 그대로 둔다.'), R);
+  assert.ok(/<u class="ra-d">25,000원으로<\/u>/.test(L) && !L.includes('ra-i'), L);
+  assert.ok(/<u class="ra-i">30,000원으로<\/u>/.test(R) && R.includes('<u class="ra-i">③ 새 항</u>') && R.includes('② 그대로 둔다.'), R);
   // 입력칸과 같은 글자·같은 줄 수(뒤 칸 정렬)
   const nb = 'a <b>\n\n둘째 줄', hl = c.raBodyHl('a\n둘째 줄', nb);
   assert.equal(hl.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>'), nb + '\n');
