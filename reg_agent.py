@@ -6229,6 +6229,59 @@ def _resolve_targets(plan: dict, req: str):
     plan["articles"] = [{"no": a["no"], "title": a["title"]} for a in reg["articles"] if a["no"] in nos]
 
 
+def ask_candidates(req: str, slug: str = "", nos=(), cap: int = 5) -> list:
+    """무엇을 고칠지 분명하지 않은 지시 → 사람에게 고르게 할 조문 후보.
+    계획이 고른 조문을 먼저, 이어서 자문과 같은 찾기로 다른 내규의 조문까지. 내규 이름을 적은 지시면 그 내규 안에서만 찾는다."""
+    core = _edit_core(req) or req
+    regs = {r["slug"]: r for r in all_regs()}
+    own = regs.get(slug)
+    named = bool(own) and any(_named_match(n, list(regs.values())) is own for n in _named_regs(req))
+    pick = [(slug, str(n)) for n in nos] if own else []
+    if own and not (named and re.search(_REQ_ART, req)):          # 내규와 조를 모두 짚었으면 그 조만
+        src = advise_sources(core, slug if named else "", cap=8)["sources"]
+        pick += [(s["slug"], s["no"]) for s in src if s.get("role") == "main" and s.get("no")]
+    elif not own:
+        pick += [(s["slug"], s["no"]) for s in advise_sources(core, "", cap=8)["sources"] if s.get("role") == "main" and s.get("no")]
+    pick = list(dict.fromkeys(pick))
+    val = re.compile(r"\d\s*(?:만|천|백|억)?\s*(?:원|일|개월|년|시간|명|회|%|배)|별표\s*\d")
+    if re.search(r"올려|올리|인상|상향|내려|인하|하향|깎|늘려|늘리|확대|축소|줄여|줄이|현실화", req):       # 값을 바꾸려는 지시 — 값이나 별표가 있는 조문을 먼저
+        if not re.search(_REQ_ART, req):
+            for sl in list(dict.fromkeys(s for s, _ in pick))[:2]:             # “출장비 올려줘” → 여비규정의 지급 기준 조문도 후보로
+                if sl in regs and re.search(r"여비|보수|급여|수당|연봉|경비", regs[sl]["title"]):
+                    more = [x for x in regs[sl]["articles"] if not x["deleted"] and re.search(r"지급|기준|한도|수당|일비|숙박", x["title"]) and re.search(r"별표\s*\d", x["body"])]
+                    more.sort(key=lambda x: -len(re.findall(r"일비|숙박|식비|수당|기본급", x["title"])))
+                    pick = [(sl, x["no"]) for x in more[:2]] + pick
+            pick = list(dict.fromkeys(pick))
+        bodies = {(sl, x["no"]): x["body"] for sl in {s for s, _ in pick} if sl in regs for x in regs[sl]["articles"]}
+        pick.sort(key=lambda p: not val.search(bodies.get(p, "")))
+    names = {(sl, x["no"]): x["title"] for sl in {s for s, _ in pick} if sl in regs for x in regs[sl]["articles"]}
+    if not re.search(_REQ_ART, req):
+        pick.sort(key=lambda p: bool(_ADV_WEAK_TITLE.match(str(names.get(p, "")).strip())))                 # 목적·정의 조는 뒤로
+    toks, out = _tokens(core), []
+    for sl, no in pick:
+        r = regs.get(sl)
+        a = next((x for x in r["articles"] if x["no"] == no), None) if r else None
+        if not a or a["deleted"] or not a["body"].strip() or len(out) >= cap:
+            continue
+        ids = [f"별표 {n}" for n in dict.fromkeys(re.findall(r"(?<!」 )(?<!」)별표\s*(\d+)", a["body"]))][:3]
+        have = set(re.findall(r"^[\[［〔【<＜(（]?별표제?(\d+)", re.sub(r"[^\S\n]+", "", r.get("appendix") or ""), re.M))
+        out.append({"slug": sl, "reg": r["title"], "no": no, "title": a["title"], "body": a["body"][:6000],
+                    "key": (_key_sents(a["body"], toks, 1) or [a["body"].strip().split("\n")[0][:160]])[0][:160],
+                    "appx": [i for i in ids if i.split()[1] in have]})
+    return out
+
+
+@bp.route("/api/regagent/ask", methods=["POST"])
+def ra_ask():
+    """모호한 지시 되묻기 — 고칠 조문 후보. body: {request, slug, nos}"""
+    b = _body()
+    req = str(b.get("request") or "").strip()[:600]
+    if len(req) < 2:
+        return jsonify({"success": False, "error": "무엇을 하고 싶은지 적어 주세요."}), 400
+    nos = [re.sub(r"[^0-9의]", "", str(x)) for x in (b.get("nos") if isinstance(b.get("nos"), list) else [])][:5]
+    return jsonify({"success": True, "cands": ask_candidates(req, str(b.get("slug") or ""), [n for n in nos if _ART_NO.fullmatch(n)])})
+
+
 @bp.route("/api/regagent/plan", methods=["POST"])
 def ra_plan():
     b = _body()
