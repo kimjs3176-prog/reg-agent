@@ -46,6 +46,20 @@ def _merge(lines: list) -> list:
     return [ln for ln in out if ln[2] - ln[1] >= MIN_LINE]
 
 
+def _even_pitch(gs: list) -> float:
+    """낱말 사이가 모두 똑같이 벌어진 줄(양쪽 맞춤)의 글자 폭. 나아간 거리 = 글자 수 × 폭 + 사이 이므로,
+    글자 수가 다른 낱말을 견주면 폭과 사이가 따로 나온다. 사이가 없거나 고르지 않으면 0."""
+    ns = [n for n, _ in gs]
+    if len(set(ns)) < 2:
+        return 0.0
+    mx, my = sum(ns) / len(gs), sum(a for _, a in gs) / len(gs)
+    p = sum((n - mx) * (a - my) for n, a in gs) / sum((n - mx) ** 2 for n in ns)
+    gap = my - p * mx
+    if p < 4 or not 0.2 * p < gap < 0.9 * p or any(abs(a - n * p - gap) > 0.1 * p for n, a in gs):
+        return 0.0
+    return p
+
+
 class _Page:
     """쪽 하나에서 글 조각(위치)과 실제로 그은 선을 모은다."""
 
@@ -78,6 +92,7 @@ class _Page:
             pitch = min(adv / n for _, _, n, adv in gs)  # 가장 촘촘한 조각 = 사이가 벌어지지 않은 조각
             if len(gs) < 2 or not 4 <= pitch <= 40:
                 continue
+            pitch = _even_pitch([(n, adv) for _, _, n, adv in gs if adv < (n + 1.5) * pitch]) or pitch      # 단 사이처럼 넓은 곳은 빼고 잰다
             for a, b, n, adv in gs:
                 gap = adv - n * pitch
                 if 0.12 * pitch < gap < 3 * pitch and re.match(r"[가-힣「『(（\d]", self.chunks[b][0]):
@@ -268,8 +283,9 @@ def _rows(box: dict, text: dict, R: int, C: int) -> list:
 BR = "\ue00b"                           # 표 칸 안에서 줄이 바뀐 자리(낱말 중간일 수도 있다) — join_cells 가 푼다
 _PAGE_NUM = re.compile(r"[-–—]?\d{1,4}(?:/\d{1,4})?[-–—]?")
 _NAME_NUM = re.compile(r"(?<![\d.])[-–—]\d{1,4}[-–—]$|^[-–—]\d{1,4}[-–—](?![\d.])")     # “인사규정 - 2 -”가 한 줄인 것
+_DASH_NUM = re.compile(r"[-–—]\d{1,4}[-–—]$")
 # 쪽 맨 위에 올 수 있는 본문의 머리 — 여러 쪽에서 같은 자리에 와도 지우지 않는다
-_BODY_HEAD = re.compile(r"[■□▣]?[\[［〔【<＜(（]?(?:별[표지]|붙임|부칙|서식|참고)|제\d+[조장절관편호]|[①-⑳]|\d{1,2}\.|[가-하]\.|※")
+_BODY_HEAD = re.compile(r"[■□▣]?[\[［〔【<＜(（]?(?:별[표지]|붙임|부칙|서식|참고)|제\d+[조장절관편호]|[①-⑳]|\d{1,2}\.|[가-하]\.|※|\d{2,3}(?:mm|㎜)[x×X]\d")      # 끝의 것은 서식의 용지 규격(“210㎜×297㎜”)
 EDGE = 0.13                             # 쪽 위·아래에서 이 안쪽만 쪽머리·꼬리말 자리로 본다
 
 
@@ -292,13 +308,21 @@ def running_lines(pages: list) -> None:
                     seen.setdefault((r > 0.5, shape), []).append((p, y))
     base = 2 if len(pages) < 6 else 3
     for (_, shape), at in seen.items():
-        ys = sorted(y for _, y in at)
-        mid = ys[len(ys) // 2]
-        at = [(p, y) for p, y in at if abs(y - mid) <= 4]
+        if len(shape) > 60 or not ("#" in shape or re.search(r"[가-힣A-Za-z]", shape)):
+            continue
         need = base if "#" in shape else max(base, 0.3 * len(pages))     # 이름만 있는 쪽머리는 문서 내내 나온다
-        if len({id(p) for p, _ in at}) >= need and len(shape) <= 60 and ("#" in shape or re.search(r"[가-힣A-Za-z]", shape)):
-            for p, y in at:
-                if shape == "#" or not any(g[1][-1] - 2 <= y <= g[1][0] + 2 for g in p.grids()):   # 쪽마다 되풀이되는 표 머리
+        groups: list = []                                # 높이가 같은 것끼리 — 뒤쪽 서식부터 여백이 달라지는 문서가 있다
+        for p, y in sorted(at, key=lambda a: a[1]):
+            if groups and y - groups[-1][0][1] <= 8:
+                groups[-1].append((p, y))
+            else:
+                groups.append([(p, y)])
+        counts = [len({id(p) for p, _ in g}) for g in groups]
+        if max(counts) < need:
+            continue
+        for g, n in zip(groups, counts):
+            for p, y in g if n >= 2 else []:
+                if shape == "#" or not any(q[1][-1] - 2 <= y <= q[1][0] + 2 for q in p.grids()):   # 쪽마다 되풀이되는 표 머리
                     p.drop.add(y)
     for p in pages:
         ys = sorted(p.lines())
@@ -306,8 +330,11 @@ def running_lines(pages: list) -> None:
         if not keep:
             p.drop = set()
             continue
-        # 본문에 붙어 있거나(쪽마다 되풀이되는 표 머리) 본문 안쪽에 있는 줄은 본문이다
-        p.drop = {y for y in p.drop if y > keep[-1] + 14 or y < keep[0] - 14}
+        # 본문에 붙어 있거나(쪽마다 되풀이되는 표 머리) 본문 안쪽에 있는 줄은 본문이다.
+        # “- 16 -”처럼 줄표로 싼 쪽 번호는 용지 규격 줄(“210㎜×297㎜”)에 바짝 붙어 있어도 맨 바깥이면 쪽 번호다
+        rows = p.lines()
+        near = {y: 2 if _DASH_NUM.search(rows.get(y, "")) else 14 for y in p.drop}
+        p.drop = {y for y in p.drop if y > keep[-1] + near[y] or y < keep[0] - near[y]}
 
 
 def page_text(page, tables: list) -> str:

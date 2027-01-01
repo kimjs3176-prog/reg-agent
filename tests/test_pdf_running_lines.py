@@ -63,6 +63,20 @@ def test_gap_between_words_is_read_from_positions():
     assert _chunks([("가나", 0.0), ("다라", 24.0), ("마바", 48.0)]) == "가나다라마바"              # 벌어진 곳이 없으면 그대로
 
 
+def test_evenly_spread_line_is_split_into_words():
+    # 글자 폭 13.2, 사이 6.3 이 줄 전체에 고르다 — 가장 촘촘한 곳만 기준으로 삼으면 벌어진 줄 모른다
+    row = [("공로연수", 112.8), ("파견으로", 171.5), ("발생하는", 230.2), ("결원은", 288.8), ("채용의", 334.4), ("방법으로", 380.2), ("보충할", 439.6), ("수", 485.8), ("없음", 505.6)]
+    assert _chunks(row) == "공로연수 파견으로 발생하는 결원은 채용의 방법으로 보충할 수 없음"
+    assert _chunks([("국민", 0.0), ("건강보험", 26.4), ("공단", 79.2), ("은", 105.6)]) == "국민건강보험공단은"      # 벌어지지 않은 줄은 그대로
+
+
+def test_page_number_close_to_paper_size_and_in_changed_margin():
+    pages = [[(70, 790, "Pay Rule"), (280, 44, f"- {i} -"), (80, 700, f"body {i}"), (80, 300, "x")] for i in range(1, 5)]
+    pages += [[(70, 805, "Pay Rule"), (280, 30, f"- {i} -"), (80, 34, "210mm x 297mm"), (80, 700, f"form {i}")] for i in range(5, 8)]
+    t = _text(pages)
+    assert not any(f"- {i} -" in t for i in range(1, 8)) and t.count("210mm x 297mm") == 3 and "Pay Rule" not in t
+
+
 def test_word_broken_inside_a_cell_is_joined_only_with_evidence():
     cell = lambda t: {"t": t, "cs": 1, "rs": 1}
     tables = [[[cell(f"취소 확{P.BR}정되거나"), cell(f"경영평가{P.BR}등급")]]]
