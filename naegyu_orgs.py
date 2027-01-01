@@ -787,6 +787,8 @@ def _store(oid: str, slug: str, item: dict) -> dict:
 # ── 실패 분류 — 일시 오류(연결·시간 초과·5xx)는 다음 준비 때 다시, 파일 자체 문제(첨부 없음·읽을 수 없는 형식)는 바로 실패 ──
 TEMP_TRIES = int(os.environ.get("NAEGYU_TEMP_TRIES", "3"))   # 일시 오류를 이만큼 겪은 파일은 '읽지 못한 파일'로 보인다(다시 시도로 풀림)
 START_MIN = 8.0                         # 남은 시간이 이보다 적으면 새 파일을 시작하지 않는다(받다가 끊기면 헛일)
+QUICK_BUDGET = float(os.environ.get("NAEGYU_QUICK_BUDGET", "16"))   # 화면이 짧게 나눠 부를 때(quick) 한 번의 시간(초) — 40초 넘게 답이 없으면
+                                        # 휴대폰에서 연결이 끊기고, 진행도 0으로 멈춘 것처럼 보인다
 PREPARE_WALL = float(os.environ.get("NAEGYU_PREPARE_WALL", "50"))   # 준비 한 번의 전체 상한(초) — 받기·저장·색인·묶음까지(Vercel 60초 안)
 GRACE = 5.0                             # 마감 뒤 이미 받는 중인 파일을 이만큼 더 기다린다(운영 측정: 마감 뒤 저장·KV 에 수 초 — 36+5+여유 < 60)
 _PERM_KINDS = ("NO_FILE", "PARSE", "GONE", "BIG")   # BIG: 받을 수 있는 크기를 넘는 파일 — 다시 받아도 같다
@@ -844,13 +846,14 @@ def status(oid: str) -> dict:
 
 
 def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0,
-            hard_end: float | None = None) -> dict:
+            hard_end: float | None = None, quick: bool = False) -> dict:
     """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·더 받지 않을 실패는 건너뛴다.
     · 같은 기관을 다른 요청이 준비하는 중이면 기다리지 않고 busy 로 답한다(화면이 잠시 뒤 다시 부른다)
     · 일시 오류 파일은 이번에 시간이 남으면 한 번 더, 아니면 다음 준비 때 다시(TEMP_TRIES 번까지)
     · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)
-    · hard_end: 이 시각(time.time())까지는 반드시 돌려준다 — 저장·색인·묶음은 남은 시간이 넉넉할 때만(60초 초과 방지)"""
-    budget = budget or PREPARE_BUDGET
+    · hard_end: 이 시각(time.time())까지는 반드시 돌려준다 — 저장·색인·묶음은 남은 시간이 넉넉할 때만(60초 초과 방지)
+    · quick: 짧게 받고 곧 진행을 돌려준다(QUICK_BUDGET). 시간이 짧아 잘린 파일은 실패 횟수로 세지 않는다"""
+    budget = budget or (min(QUICK_BUDGET, PREPARE_BUDGET) if quick else PREPARE_BUDGET)
     t_start = time.time()
     hard_end = min(hard_end or t_start + PREPARE_WALL, t_start + PREPARE_WALL)
 
@@ -934,7 +937,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             cut = time.time() >= deadline - 1.0
             if busy:
                 pass                                     # 큰 파일 차례를 기다리다 끝남 — 파일 탓이 아니니 세지 않는다
-            elif not cut or started.get(k, 0) >= budget / 2:
+            elif not cut or started.get(k, 0) >= (PREPARE_BUDGET if quick else budget) / 2:
                 n += 1
             failed[k] = {"title": r["title"], "error": msg[:120], "v": FAIL_V, "kind": "temp", "tries": n, "at": time.time()}
             return n
@@ -2292,7 +2295,7 @@ def register(app, N) -> None:
         if not _prep_sem.acquire(blocking=False):         # 다른 기관을 준비하는 중 — 화면은 잠시 뒤 다시 부른다
             return jsonify({"success": True, "busy": True, "retry_after": 5, **status(oid)})
         try:
-            d = prepare(N, oid, retry_failed=retry)
+            d = prepare(N, oid, retry_failed=retry, quick=(b or {}).get("quick") is True if isinstance(b, dict) else False)
             if d.get("busy"):                            # 같은 기관을 다른 창·요청이 준비하는 중
                 d["retry_after"] = 3
             return jsonify({"success": True, **d})
