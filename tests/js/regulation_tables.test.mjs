@@ -42,3 +42,13 @@ test('한 줄짜리 표도 표로, 막대 하나가 든 문장은 글로',()=>{
   assert.equal(tables(ctx.f('접수번호 | 접수일 | 처리일')),1);
   assert.equal(tables(ctx.f('가 | 나 가운데 하나를 고른다.')),0);
 });
+
+test('두 줄 머리글은 아래위 같은 칸을 한 칸으로',()=>{
+  const h=ctx.f('구분 | 평가기준 |  | 비고\n구분 | 우수 | 양호 | 비고\n성적 | 90 | 80 | 점');
+  assert.equal((h.match(/>구분</g)||[]).length,1);
+  assert.equal((h.match(/>비고</g)||[]).length,1);
+  assert.match(h,/rowspan="2">구분</);
+  assert.match(h,/colspan="2">평가기준<\/th><th[^>]*rowspan="2">비고<\/th><\/tr><tr><th[^>]*>우수<\/th><th[^>]*>양호<\/th><\/tr>/);
+  const form=ctx.f('구분 | 성명 | 한글\n구분 | 성명 | 한자\n구분 | 주소 | 서울');       // 첫 칸이 셋째 줄까지 이어지면 머리글이 아니다
+  assert.ok(!/<th[^>]*rowspan="2">성명/.test(form));
+});
