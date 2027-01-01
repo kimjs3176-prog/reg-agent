@@ -1198,7 +1198,7 @@ body.dark .reg-artidx-chip:hover{background:var(--g);color:var(--color-ink);}
    더 있는 동안 오른쪽 끝을 흐리게, 표 위에 '옆으로 밀어서 보기 →' 한 줄(_tblCue) */
 .rf-tablewrap.tbl-more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);}
 .annex-tbl td,.annex-tbl th{word-break:keep-all;overflow-wrap:break-word;}
-.rf-table td.sc{white-space:nowrap;} .rf-table td.lc{min-width:13em;}
+.rf-table td.sc{white-space:nowrap!important;text-wrap-mode:nowrap!important;} .rf-table td.lc{min-width:13em;}   /* 본문 줄바꿈 규칙(text-wrap:pretty)이 한 줄 지정을 되살리지 않게 */
 .rf-tbl-hint{font-size:12px;font-weight:600;color:var(--mu);margin:8px 0 -4px;}
 .rf-table{border-collapse:collapse;width:100%;font-size:13px;background:var(--cd);}
 .rf-table th,.rf-table td{border:1px solid var(--bd);padding:6px 9px;text-align:left;vertical-align:top;line-height:1.6;word-break:break-word;}
