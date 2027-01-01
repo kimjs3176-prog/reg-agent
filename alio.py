@@ -625,6 +625,10 @@ _APPX_HEAD = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지]")
 _APPX_CITE = re.compile(r"^[\[［〔【<＜]\s*별\s*[표지][^\]］〕】>＞\n]{0,30}[\]］〕】>＞]\s*(?:을|를|에서|에|과|와|의|은|는|이|가|및|으로|로)(?![가-힣])")
 
 
+# 글머리 기호·작은 제목으로 시작하는 줄 — 앞 문장에 잇지 않는다(“…지급률↵◈ (임원) …”, “…기간제근로자 등↵2 지급률 및 차등기준”)
+_BULLET = re.compile(r"^(?:[○◯●◎◇◆◈□■▣▢▪▫▶▷►☞❍❏\uf000-\uf0ff]|\*{1,2}\s*[(（]|【|<\s[가-힣]|\d{1,2}\s+(?!(?:개|명|년|월|일|회|배|급|점|인|호|항|조|차|원|만|천|분|시|건|종|부|매|권|장|절)(?![가-힣]))[가-힣]{2}[^.。]{0,28}$)")
+
+
 def pdf_join_lines(lines: list, mark: str = "") -> list:
     """PDF 줄 폭에서 끊긴 글을 잇는다(pdf_reflow 의 마지막 단계, 다시 돌려도 그대로).
     앞 줄이 문장·개정 표기로 끝나지 않았고 다음 줄이 새 구조 단위(조·항·호·목·부칙·별표·장절)로 시작하지 않으면 잇는다.
@@ -672,6 +676,7 @@ def pdf_join_lines(lines: list, mark: str = "") -> list:
         prev = out[-1] if out else ""
         tail = prev[-40:]       # 끝을 보는 검사는 꼬리만 — 이어 붙인 줄이 길어지면(표가 많은 PDF) 줄마다 전체를 훑어 제곱으로 느려졌다
         if (appx or not prev or not ln or len(out) == 1 and prev == title or _UNIT_START.match(ln)
+                or _BULLET.match(ln) and not re.search(r"(?:제|제\s*\d+|\d\.?|[(（])$", tail) or re.search(r"(?:】|[가-힣)]\s>)$", tail)
                 or _LINE_END.search(tail) and not re.fullmatch(r"(?:\d{1,2}|[가-하])\.", prev)
                 or re.match(r"^(?:[<＜【〔\[［]?\s*부\s*칙|제\s*\d+\s*[장절관편](?:\s|$))", prev)):
             out.append(ln)

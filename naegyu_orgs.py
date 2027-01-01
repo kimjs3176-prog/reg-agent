@@ -58,7 +58,7 @@ KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청
 BUNDLE_V = 1                            # 브라우저 보관 묶음 형식 — 변환 결과 모양이 바뀌면 올린다(예전 묶음은 받지 않음)
 BUNDLE_PART = 1_000_000                 # 묶음 한 조각 크기(글자) — 한글 3바이트라 응답 약 3MB, Vercel 응답 상한(4.5MB) 안에
 SEED_MAX = 40 * 1024 * 1024             # 브라우저가 올리는 묶음 한 번의 최대 크기(압축 푼 뒤)
-PT_V = 2                                # PDF 표 읽기를 고치면 올린다(2: 점선 행·테두리 상자 안의 표·열 맞춤)
+PT_V = 3                                # PDF 읽기를 고치면 올린다(2: 점선 행·테두리 상자 안의 표·열 맞춤, 3: 쪽머리·쪽번호 떼기, 띄어쓰기)
 FAIL_V = 3                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도(3: 큰 묶음 zip 받기)
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
@@ -610,7 +610,7 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
     # 이전 PDF 글은 재결합 과정에서 쪽 번호와 이어진 날짜 숫자가 이미 사라졌을 수 있다.
     # 예전 판을 실제 비교할 때만 새 변환본을 한 번 만들고, 기존 자료·다른 형식의 캐시는 건드리지 않는다.
     fn = str(f.get("fileName") or "").lower()
-    pdf_version = "-pdf3" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
+    pdf_version = "-pdf4" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
     member = str(f.get("member") or "")                  # 묶음(zip) 안의 이전 판 — 파일 번호가 현행본과 같아 이름으로 가른다
     if member:
         pdf_version = "-" + hashlib.md5(member.encode("utf-8")).hexdigest()[:10] + pdf_version
@@ -762,6 +762,9 @@ _UNIT_HEAD = re.compile(r"제\s*\d+|부\s*칙|[①-⑳]|\d+(?:의\d+)?\s*[.)]|[�
 # 표가 풀린 글의 자취 — 별표 머리, '(단위: 원)', '구분 S등급 …'(“구분한다” 같은 문장은 아님), 숫자만 잇따라 나오는 줄
 _TABLE_HINT = re.compile(r"(?m)^\s*[\[<【(〔]?\s*별\s*표|[(（]\s*단위\s*[:：]|(?:^|[\s>】])구\s?분\s+[^\s.,]{1,12}\s+[^\s.,]{1,12}|(?:\s[\d,]+(?:\.\d+)?%?){5}")
 
+# 쪽머리·쪽번호가 글에 섞였거나(“인사규정- 2 -을”, 홀로 선 “- 3 -”) 띄어쓰기가 사라진 글
+_RUN_HINT = re.compile(r"(?<![\d-])-\s?\d{1,3}\s?-(?![\d-])|[가-힣]{14}")
+
 
 def _stale_ptable(item) -> bool:
     """PDF·묶음(zip)을 예전 방식으로 바꾼 것 — 표가 한 줄로 풀려 금액과 다음 칸 번호가 붙었거나,
@@ -771,7 +774,8 @@ def _stale_ptable(item) -> bool:
     ext = str(e.get("orig_ext") or "").lower()
     if int(e.get("pt") or 0) >= PT_V or ext not in (".pdf", ".zip"):
         return False
-    return ext == ".zip" or bool(_TABLE_HINT.search(item.get("text") or ""))
+    text = item.get("text") or ""
+    return ext == ".zip" or bool(_TABLE_HINT.search(text) or _RUN_HINT.search(text))
 
 
 def _stale(oid: str, item) -> bool:
