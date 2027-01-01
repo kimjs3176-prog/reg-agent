@@ -11175,7 +11175,7 @@ function wsPaneHtml(p, cls, pos){
       ${isInt?`<button class="ws-icon ws-lbl" title="조문 목차 — 장·조문으로 바로 이동" onclick="_wsToc(${p.id})">${_icon('toc')}<span class="ws-ic-l">목차</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="내규 오류 점검 — 조문 번호·참조·괄호 짝(AI 미사용)" onclick="wsRuleCheck(${p.id})">${_icon('check')}<span class="ws-ic-l">점검</span></button>`:''}
       ${isInt&&p.prev&&p.prev.length?`<button class="ws-icon ws-lbl" title="이전 판과 비교 — 직전 개정 전 본문과 바뀐 조문만(신구 대비)" onclick="openRegCompare(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`
-        :isInt&&p.noPrev?`<button class="ws-icon ws-lbl ws-noprev" title="이전 판 없음 — ALIO 에 현행본만 올라와 있어 비교할 수 없습니다" onclick="openRegNoPrev(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`:''}
+        :isInt&&p.noPrev?`<button class="ws-icon ws-lbl ws-noprev" title="이전 판 없음 — ALIO 에 올라온 이전 판을 찾지 못해 비교할 수 없습니다" onclick="openRegNoPrev(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="원본 보기 — 원본 서식(HTML·PDF) 그대로" onclick="_wsOrig(${p.id})">${_icon('ext')}<span class="ws-ic-l">원본</span></button>`:''}
       <button class="ws-icon ws-lbl" title="최소화 — 화면 아래 책갈피로 접어 둡니다(내용 유지)" onclick="wsMinimize(${p.id})">${_icon('minim')}<span class="ws-ic-l">최소화</span></button>
       ${isInt?`<button class="ws-icon ws-lbl ws-zoom-btn" id="wszoom_${p.id}" title="${p.zoom?'원래 크기로(Esc)':'크게 보기 — 이 창을 화면 가득 펼칩니다(Esc로 돌아오기)'}" aria-pressed="${!!p.zoom}" onclick="wsZoom(${p.id})">${_wsZoomFace(!!p.zoom)}</button>`
@@ -13368,7 +13368,7 @@ let _rcSeq=0;
 // 이전 판이 없는 기관 내규 — 버튼이 말없이 사라지면 고장처럼 보여, 왜 비교할 수 없는지 알려 준다
 function openRegNoPrev(name){
   _rcSeq++;
-  _wpModal('regCmpModal', `이전 판과 비교 — ${escHtml(name)}`, '<p class="rc-note">이 내규는 ALIO 에 현행본만 올라와 있어 견줄 이전 판이 없습니다. 기관이 이전 판 파일을 함께 공시한 내규만 비교할 수 있습니다.</p>', true);
+  _wpModal('regCmpModal', `이전 판과 비교 — ${escHtml(name)}`, '<p class="rc-note">이 내규는 ALIO 에 올라온 파일에서 이전 판을 찾지 못해 견줄 수 없습니다. 기관이 이전 판 파일을 함께 공시한 내규만 비교할 수 있습니다.</p>', true);
 }
 async function openRegCompare(name, i){
   const id='regCmpModal', T=`이전 판과 비교 — ${escHtml(name)}`;

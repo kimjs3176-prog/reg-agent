@@ -461,16 +461,20 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
         with _conv_sem:
             _STAGE[sk] = {"stage": "본문으로 바꾸는 중", "ext": ext, "size": len(raw)}
             conv = _file_conv(N, title, fname, raw, meta)
+        inzip = A.zip_older(fname, raw)                  # 연혁을 한 묶음(zip)에 모두 넣어 올린 기관 — 그 안의 이전 판
         if len(raw) > MAX_ORIG:
             raw = b""
     _STAGE.pop(sk, None)
     entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
-             "alio_prev": _prev_list(A, files, pick)}
+             "alio_prev": _prev_list(A, files, pick, inzip)}
     if ext in (".hwp", ".zip"):
+        if ext == ".zip":
+            entry["pt"] = 1                              # 묶음 안의 가장 나중 판을 고르고 이전 판 목록을 적음 — _stale_ptable
         entry["tb"] = 1                                  # 표를 표로 읽는 변환(hwp5.hwp_blocks) — _stale
     if ext == ".pdf":
+        entry["pt"] = 1                                  # 표를 표로 읽음(pdf_tables) — _stale_ptable
         entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
@@ -520,11 +524,11 @@ def _late_take(oid: str, k: str):
     return got[1] if got else None
 
 
-def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
+def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict, member: str = "") -> dict:
     """규정 파일 → 내규똑똑 변환 결과 {view_html, text}(현행본·이전 판이 같은 길로 글을 뽑아야 비교가 맞다)."""
     A = _alio()
     conv = None
-    fname, raw = A.unzip_rule(fname, raw)                 # 묶음(zip)은 안의 본문 파일로 — 표·쪽머리 처리도 그 형식대로
+    fname, raw = A.unzip_rule(fname, raw, member)                 # 묶음(zip)은 안의 본문 파일로 — 표·쪽머리 처리도 그 형식대로
     ext = os.path.splitext(fname)[1].lower()
     if ext in (".hwpx", ".docx", ".hwp"):
         try:
@@ -535,6 +539,12 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
                 conv = N._convert_upload(fname, raw, title, meta)
         except Exception:
             conv = None
+    if ext == ".pdf":                                     # 표 선이 있는 PDF 는 표를 표로(pdf_tables) — 칸이 붙어 금액을 잘못 읽지 않게
+        import reg_import
+        blocks = A.pdf_blocks(raw, title)
+        if any(b["type"] == "table" for b in blocks):
+            text = _nosur(reg_import._blocks_to_text(blocks))
+            conv = {"view_html": N._blocks_to_view_html(title, meta, blocks, orig_name=f"{title}.txt"), "text": text}
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
         if ext == ".pdf":
@@ -545,13 +555,14 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
     return conv
 
 
-PREV_MAX = 8                            # 이전 판 목록은 최근 것부터 이만큼
+PREV_MAX = 15                           # 이전 판 목록은 최근 것부터 이만큼
 
 
-def _prev_list(A, files: list, pick) -> list:
+def _prev_list(A, files: list, pick, inzip: list | None = None) -> list:
     """ALIO 상세 페이지의 이전 판 파일 → [{fileNo, fileName, label}] (본문은 비교할 때 받는다)."""
-    return [{"fileNo": str(f["fileNo"]), "fileName": f.get("fileName", ""), "label": A.version_label(f.get("fileName", ""))}
-            for f in A.older_files(files, pick)[:PREV_MAX]]
+    got = [{"fileNo": str(pick["fileNo"]), "fileName": n, "label": A.version_label(n), "member": n} for n in inzip or []]
+    return (got + [{"fileNo": str(f["fileNo"]), "fileName": f.get("fileName", ""), "label": A.version_label(f.get("fileName", ""))}
+                   for f in A.older_files(files, pick)])[:PREV_MAX]
 
 
 # ── 이전 판과 비교 — ALIO 상세 페이지에 함께 올라온 예전 판 파일을 비교할 때 받아 본문을 뽑는다 ──
@@ -599,7 +610,10 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
     # 이전 PDF 글은 재결합 과정에서 쪽 번호와 이어진 날짜 숫자가 이미 사라졌을 수 있다.
     # 예전 판을 실제 비교할 때만 새 변환본을 한 번 만들고, 기존 자료·다른 형식의 캐시는 건드리지 않는다.
     fn = str(f.get("fileName") or "").lower()
-    pdf_version = "-pdf2" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
+    pdf_version = "-pdf3" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
+    member = str(f.get("member") or "")                  # 묶음(zip) 안의 이전 판 — 파일 번호가 현행본과 같아 이름으로 가른다
+    if member:
+        pdf_version = "-" + hashlib.md5(member.encode("utf-8")).hexdigest()[:10] + pdf_version
     path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}{pdf_version}.txt")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -617,7 +631,7 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
                 "note": "ALIO 이전 판", "uploader": "ALIO", "uploaded_at": ""}
         with A.big_scope():
             _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={no}", binary=True, deadline=deadline)
-            text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta).get("text") or "")
+            text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta, **({"member": member} if member else {})).get("text") or "")
             del raw
         if A.pdf_scrambled(text):
             text = A.pdf_unscramble(text)
@@ -745,11 +759,21 @@ def _stale_table(item) -> bool:
 _UNIT_HEAD = re.compile(r"제\s*\d+|부\s*칙|[①-⑳]|\d+(?:의\d+)?\s*[.)]|[가-하]\s*[.)]|[\[<(]?\s*(?:별표|별지)")
 
 
+def _stale_ptable(item) -> bool:
+    """PDF·묶음(zip)을 예전 방식으로 바꾼 것 — 별표의 표가 한 줄로 풀려 금액과 다음 칸 번호가 붙었거나,
+    묶음에서 가장 큰 파일을 골라 옛 판이 현행으로 들어갔을 수 있다."""
+    e = item.get("entry") or {} if isinstance(item, dict) else {}
+    ext = str(e.get("orig_ext") or "").lower()
+    if e.get("pt") or ext not in (".pdf", ".zip"):
+        return False
+    return ext == ".zip" or bool(re.search(r"(?m)^\s*[\[<【(〔]?\s*별\s*표", item.get("text") or ""))
+
+
 def _stale(oid: str, item) -> bool:
     """옛 변환본이라 ALIO 에서 다시 받을 것. 표가 풀린 것은 곁에 남겨 두었다가 다시 받지 못하면 그대로 쓴다."""
     if _stale_pdf(item):
         return True
-    if not _stale_table(item):
+    if not _stale_table(item) and not _stale_ptable(item):
         return False
     e = item["entry"]
     try:

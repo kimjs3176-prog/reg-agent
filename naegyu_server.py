@@ -3622,7 +3622,7 @@ def _blocks_to_view_html(title: str, meta: dict, blocks: list,
    border-bottom:1px solid var(--bd);}}
  h3.art{{font-size:15px;margin:22px 0 6px;color:#0f172a;}}
  h3.apx{{font-size:15px;margin:26px 0 8px;color:var(--g);}}
- p{{margin:0 0 4px;white-space:pre-wrap;word-break:keep-all;}}
+ p{{margin:0 0 4px;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;}}
  p.blank{{height:8px;margin:0;}}
  .tbl-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:10px 0 18px;}}
  table{{border-collapse:collapse;font-size:12.5px;width:100%;table-layout:auto;}}
