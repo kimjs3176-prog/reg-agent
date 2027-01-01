@@ -52,9 +52,51 @@ class _Page:
     def __init__(self, page):
         self.chunks, self.h, self.v, self.path, self.cur, self.start = [], [], [], [], None, None
         self.text = page.extract_text(visitor_text=self._text, visitor_operand_before=self._op) or ""
+        self.ok = "".join(c[0] for c in self.chunks) == self.text      # 조각을 이은 것이 기본 추출과 같을 때만 위치를 믿는다
+        self.low, self.high = float(page.mediabox.bottom), float(page.mediabox.top)
+        self._g = None
+        self.drop: set = set()                           # 쪽머리·쪽번호가 놓인 줄의 높이(running_lines)
+        if self.ok:
+            self._spaces()
 
     def _text(self, t, cm, tm, _font, _size):
         self.chunks.append((t, tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5]))
+
+    def _spaces(self):
+        """낱말 사이를 글자 위치로만 벌린 줄(공백 글자가 없다) — 벌어진 자리에 공백을 넣는다.
+        한글은 글자 폭이 같으므로, 한글만 든 조각들에서 그 줄의 글자 폭을 재고 그보다 더 벌어진 곳을 낱말 사이로 본다."""
+        idx = [i for i, c in enumerate(self.chunks) if c[0].strip()]
+        rows: dict = {}
+        for a, b in zip(idx, idx[1:]):
+            (ta, xa, ya), (tb, xb, yb) = self.chunks[a], self.chunks[b]
+            if abs(ya - yb) > 0.5 or xb <= xa or any("\n" in self.chunks[k][0] for k in range(a, b)):
+                continue
+            core = ta.lstrip()
+            if re.fullmatch(r"[가-힣]+", core) and core == ta:
+                rows.setdefault(round(ya), []).append((a, b, len(core), xb - xa))
+        for gs in rows.values():
+            pitch = min(adv / n for _, _, n, adv in gs)  # 가장 촘촘한 조각 = 사이가 벌어지지 않은 조각
+            if len(gs) < 2 or not 4 <= pitch <= 40:
+                continue
+            for a, b, n, adv in gs:
+                gap = adv - n * pitch
+                if 0.12 * pitch < gap < 3 * pitch and re.match(r"[가-힣「『(（\d]", self.chunks[b][0]):
+                    t, x, y = self.chunks[a]
+                    self.chunks[a] = (t + " ", x, y)
+
+    def grids(self) -> list:
+        if self._g is None:
+            self._g = _grids(self.h, self.v) if self.h and self.v and len(self.h) + len(self.v) <= MAX_SEG else []
+        return self._g
+
+    def lines(self) -> dict:
+        """높이 → 그 줄의 글(공백 뺌)."""
+        out: dict = {}
+        for t, x, y in self.chunks:
+            if t.strip():
+                k = next((k for k in (round(y), round(y) - 1, round(y) + 1) if k in out), round(y))
+                out[k] = out.get(k, "") + re.sub(r"\s+", "", t)
+        return out
 
     def _op(self, op, args, cm, _tm):
         if op not in (b"m", b"l", b"re", b"h", b"S", b"s", b"B", b"B*", b"b", b"b*", b"f", b"F", b"f*", b"n", b"c", b"v", b"y"):
@@ -223,14 +265,95 @@ def _rows(box: dict, text: dict, R: int, C: int) -> list:
     return rows
 
 
+BR = "\ue00b"                           # 표 칸 안에서 줄이 바뀐 자리(낱말 중간일 수도 있다) — join_cells 가 푼다
+_PAGE_NUM = re.compile(r"[-–—]?\d{1,4}(?:/\d{1,4})?[-–—]?")
+_NAME_NUM = re.compile(r"(?<![\d.])[-–—]\d{1,4}[-–—]$|^[-–—]\d{1,4}[-–—](?![\d.])")     # “인사규정 - 2 -”가 한 줄인 것
+# 쪽 맨 위에 올 수 있는 본문의 머리 — 여러 쪽에서 같은 자리에 와도 지우지 않는다
+_BODY_HEAD = re.compile(r"[■□▣]?[\[［〔【<＜(（]?(?:별[표지]|붙임|부칙|서식|참고)|제\d+[조장절관편호]|[①-⑳]|\d{1,2}\.|[가-하]\.|※")
+EDGE = 0.13                             # 쪽 위·아래에서 이 안쪽만 쪽머리·꼬리말 자리로 본다
+
+
+def running_lines(pages: list) -> None:
+    """쪽마다 같은 높이에 되풀이되는 쪽머리(규정 이름)·꼬리말·쪽 번호를 찾아 p.drop 에 적는다.
+    글만 보면 “…복귀하는 것인사규정- 2 -을 말한다”처럼 문장 가운데 끼어들어, 어디까지가 본문인지 알 수 없다.
+    본문의 표 머리처럼 되풀이되는 줄을 지우지 않게, 쪽의 맨 바깥 줄이고 본문과 떨어져 있을 때만."""
+    pages = [p for p in pages if p.ok]
+    if len(pages) < 2:
+        return
+    seen: dict = {}                                      # (위·아래, 높이, 모양) → [(쪽, 줄 높이)]
+    for p in pages:
+        h = p.high - p.low
+        for y, t in p.lines().items():
+            r = (y - p.low) / h
+            if r > 1 - EDGE or r < EDGE:
+                num = bool(_PAGE_NUM.fullmatch(t))
+                shape = "#" if num else _NAME_NUM.sub("#", t)       # 숫자를 뭉뚱그리는 것은 쪽 번호뿐 — “별지 제1호”와 “별지 제2호”는 다른 줄이다
+                if num or not _BODY_HEAD.match(t):
+                    seen.setdefault((r > 0.5, shape), []).append((p, y))
+    base = 2 if len(pages) < 6 else 3
+    for (_, shape), at in seen.items():
+        ys = sorted(y for _, y in at)
+        mid = ys[len(ys) // 2]
+        at = [(p, y) for p, y in at if abs(y - mid) <= 4]
+        need = base if "#" in shape else max(base, 0.3 * len(pages))     # 이름만 있는 쪽머리는 문서 내내 나온다
+        if len({id(p) for p, _ in at}) >= need and len(shape) <= 60 and ("#" in shape or re.search(r"[가-힣A-Za-z]", shape)):
+            for p, y in at:
+                if shape == "#" or not any(g[1][-1] - 2 <= y <= g[1][0] + 2 for g in p.grids()):   # 쪽마다 되풀이되는 표 머리
+                    p.drop.add(y)
+    for p in pages:
+        ys = sorted(p.lines())
+        keep = [y for y in ys if y not in p.drop]
+        if not keep:
+            p.drop = set()
+            continue
+        # 본문에 붙어 있거나(쪽마다 되풀이되는 표 머리) 본문 안쪽에 있는 줄은 본문이다
+        p.drop = {y for y in p.drop if y > keep[-1] + 14 or y < keep[0] - 14}
+
+
 def page_text(page, tables: list) -> str:
-    """쪽의 글. 표는 tables 에 [행…]으로 더하고 그 자리에 표시를 넣는다. 표를 못 읽으면 기본 추출 그대로."""
-    p = _Page(page)
-    if not p.h or not p.v or len(p.h) + len(p.v) > MAX_SEG or "".join(c[0] for c in p.chunks) != p.text:
+    """쪽의 글. 표는 tables 에 [행…]으로 더하고 그 자리에 표시를 넣는다. 표를 못 읽으면 글만."""
+    n = len(tables)
+    t = join_cells(render(_Page(page), tables), tables[n:])
+    return t
+
+
+def join_cells(text: str, tables: list) -> str:
+    """칸 안에서 바뀐 줄(BR)을 잇는다. 그 말을 이 문서가 다른 곳에서 붙여 썼으면 붙이고(“취소 확↵정되거나”), 근거가 없으면 한 칸 띄운다."""
+    cells = [c for tb in tables for row in tb for c in row]
+    if BR not in text and not any(BR in c["t"] for c in cells):
+        return text
+    corpus = text + "\n" + "\n".join(c["t"] for c in cells)
+    seen: dict = {}
+
+    def one(m):
+        left, right = m.group(1), m.group(2)
+        if (left, right) not in seen:
+            a = (r"(?<![가-힣])" if len(left) < 3 else "") + re.escape(left)
+            seen[left, right] = len(re.findall(a + re.escape(right), corpus)) > len(re.findall(a + " " + re.escape(right), corpus))
+        return left + ("" if seen[left, right] else " ")
+
+    def fix(s):
+        return re.sub(r"([가-힣]{1,3})" + BR + r"(?=([가-힣]{1,2}))", one, s).replace(BR, " ")
+    for c in cells:
+        c["t"] = fix(c["t"])
+    return fix(text)
+
+
+def render(p: "_Page", tables: list) -> str:
+    if not p.ok:
         return p.text
-    grids = _grids(p.h, p.v)
+    if p.drop:
+        kept, skip = [], False
+        for t, x, y in p.chunks:
+            if t.strip():
+                skip = any(abs(round(y) - d) <= 1 for d in p.drop)
+            if not skip:
+                kept.append((t, x, y))
+        p.chunks, p.drop = kept, set()
+    plain = "".join(c[0] for c in p.chunks)
+    grids = p.grids()
     if not grids:
-        return p.text
+        return plain
     info = [(g, *_cells(g)) for g in grids]
     got: list = [{} for _ in grids]
     out: list = []                                       # 글 조각 또는 표 번호
@@ -261,7 +384,9 @@ def page_text(page, tables: list) -> str:
         for k, parts in got[o].items():
             s, last = "", None
             for t, y in parts:
-                s += (" " if last is not None and abs(y - last) > 3 and s and not s.endswith(" ") else "") + t
+                if last is not None and abs(y - last) > 3 and s and not s.endswith(" "):
+                    s += BR if re.search(r"[가-힣]$", s) and re.match(r"[가-힣]", t) else " "
+                s += t
                 last = y
             text[k] = re.sub(r"\s+", " ", s).strip()
         g, _, box = info[o]
