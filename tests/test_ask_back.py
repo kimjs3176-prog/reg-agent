@@ -54,3 +54,11 @@ def test_exact_article_only(cands):
 def test_route_rejects_bad_input(client):
     assert client.post("/api/regagent/ask", json={"request": ""}).status_code == 400
     assert client.post("/api/regagent/ask", json={"request": "당직수당 폐지", "nos": "x", "slug": 3}).status_code == 200
+
+
+@pytest.mark.parametrize("req,core", [
+    ("당직수당 폐지", "당직수당"), ("당직수당 없애줘", "당직수당"), ("신청 절차 간소화", "신청 절차"), ("숙박비 현실화해줘", "숙박비"),
+    ("명예퇴직 제도 폐지해줘", "명예퇴직 제도"), ("출장비 올려줘", "출장비"), ("폐지", "폐지")])
+def test_action_words_are_not_searched(ra, req, core):
+    """“폐지”로 찾으면 「원규관리규정」의 ‘개정·폐지’ 조문이 당직 조문보다 앞에 온다."""
+    assert ra._edit_core(req) == core
