@@ -1230,6 +1230,7 @@ body.dark .rf-table tr:nth-child(even) td{background:color-mix(in oklab,var(--co
 .rf-apx-origbtn{font-size:13px;font-weight:600;color:var(--color-on-solid);background:var(--g);border:none;border-radius:var(--radius-ctl);padding:7px 13px;cursor:pointer;font-family:var(--font);}
 .rf-apx-origbtn:hover{background:var(--gd);}
 .rf-apx-orignote{font-size:12px;color:var(--mu);}
+.rf-apx-p{margin:6px 0;line-height:1.7;}   /* 별표 안의 글 — 본문 문단(.rf-p)과 달리 인용 링크를 걸지 않는다 */
 .rf-apx-fallback{border-top:1px solid var(--bd);}
 .rf-apx-fallback>summary{cursor:pointer;font-size:12px;color:var(--ht);padding:7px 12px;list-style:none;user-select:none;}
 .rf-apx-fallback>summary:hover{color:var(--mu);}
@@ -6178,7 +6179,7 @@ function formatRuleText(raw){
       for(let r=0;r<rest.length;){
         let e=r; while(e<rest.length && isTableRow(rest[e])) e++;
         if(e-r>=2 || e>r && isOneRow(rest[r])){ bodyHtml+=renderTable(rest.slice(r,e)); r=e; }
-        else { bodyHtml+=`<div class="rf-p">${seg(splitRow(rest[r]).filter(Boolean).join(' '))}</div>`; r++; }
+        else { bodyHtml+=`<div class="rf-apx-p">${seg(splitRow(rest[r]).filter(Boolean).join(' '))}</div>`; r++; }
       }
     }else if(grid){
       const C=grid.C;
