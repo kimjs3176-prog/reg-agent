@@ -266,11 +266,33 @@ def test_store_error_not_marked_done(ng, o, monkeypatch):
 def test_page_polls_with_backoff_and_retry():
     """화면: 준비 요청 시간 제한(75초)·일시 오류 뒤 점점 길게 쉬기·busy 기다리기·받지 못한 파일 보여 주고 다시 받기."""
     html = (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "async function _orgPrepCall(id, retry)" in html and "ac.abort(),75000" in html
+    assert "async function _orgPrepCall(id, retry, quick)" in html and "ac.abort(),75000" in html
     assert "const _orgBackoff=" in html and "d.transient && ++errs<=6" in html
-    assert "d.same_org?" in html and "받지 못한 내규 다시 받기" in html and "retry?{org:id,retry:true}" in html
+    assert "d.same_org?" in html and "받지 못한 내규 다시 받기" in html and "retry?{retry:true}" in html and "quick?{quick:true}" in html
     assert "이대로 쓰기" in html and "이어서 받기" in html
 
+
+
+def test_quick_round_returns_early_and_does_not_count_cut_files(o, ng, monkeypatch):
+    """quick: 짧게 받고 진행을 돌려준다 — 짧은 시간에 잘린 파일은 실패 횟수로 세지 않고, 긴 요청이 이어서 받는다."""
+    monkeypatch.setattr(o, "QUICK_BUDGET", 1.5)
+    monkeypatch.setattr(o, "START_MIN", 0.2)
+    monkeypatch.setattr(o, "GRACE", 0.2)
+    Fake(monkeypatch, o, n=4, plan={"4": [("slow", 3), ("slow", 3), ("slow", 3), ("slow", 3), "ok"]})
+    for _ in range(o.TEMP_TRIES + 1):
+        t = time.time()
+        st = o.prepare(ng, OID, quick=True)
+        assert time.time() - t < 3 and st["ready"] == 3 and not st["done"] and not st["failed"]
+    st = o.prepare(ng, OID)
+    assert st["done"] and st["ready"] == 4
+
+
+def test_page_shows_progress_early_and_explains_missing_prev():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    assert "const _orgQuick=" in html and "quick=_orgQuick(quick, got, d)" in html
+    assert "연결이 잠깐 끊겼습니다" in html and "서버 연결이 끊겼습니다" not in html
+    assert "isInt&&p.noPrev?" in html and "pane.noPrev=!pane.prev.length" in html   # 본문을 받기 전·실패했을 때 '이전 판 없음'이라 하지 않는다
+    assert "ws-noprev" in html and "function openRegNoPrev(name)" in html
 
 
 def test_alio_404_is_permanent_not_retried(monkeypatch):

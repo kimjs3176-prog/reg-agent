@@ -461,16 +461,20 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
         with _conv_sem:
             _STAGE[sk] = {"stage": "본문으로 바꾸는 중", "ext": ext, "size": len(raw)}
             conv = _file_conv(N, title, fname, raw, meta)
+        inzip = A.zip_older(fname, raw)                  # 연혁을 한 묶음(zip)에 모두 넣어 올린 기관 — 그 안의 이전 판
         if len(raw) > MAX_ORIG:
             raw = b""
     _STAGE.pop(sk, None)
     entry = {"title": title, "category": category, "revision": meta["revision"], "effective_date": r.get("enf", ""),
              "searchable": bool(conv.get("text")), "source": "ALIO", "alio_idx": r["idx"], "alio_mod": r.get("mod", ""),
              "alio_title": title, "uploader": "ALIO", "uploaded_at": meta["uploaded_at"], "orig_ext": ext,
-             "alio_prev": _prev_list(A, files, pick)}
+             "alio_prev": _prev_list(A, files, pick, inzip)}
     if ext in (".hwp", ".zip"):
+        if ext == ".zip":
+            entry["pt"] = 1                              # 묶음 안의 가장 나중 판을 고르고 이전 판 목록을 적음 — _stale_ptable
         entry["tb"] = 1                                  # 표를 표로 읽는 변환(hwp5.hwp_blocks) — _stale
     if ext == ".pdf":
+        entry["pt"] = 1                                  # 표를 표로 읽음(pdf_tables) — _stale_ptable
         entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
@@ -520,11 +524,11 @@ def _late_take(oid: str, k: str):
     return got[1] if got else None
 
 
-def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
+def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict, member: str = "") -> dict:
     """규정 파일 → 내규똑똑 변환 결과 {view_html, text}(현행본·이전 판이 같은 길로 글을 뽑아야 비교가 맞다)."""
     A = _alio()
     conv = None
-    fname, raw = A.unzip_rule(fname, raw)                 # 묶음(zip)은 안의 본문 파일로 — 표·쪽머리 처리도 그 형식대로
+    fname, raw = A.unzip_rule(fname, raw, member)                 # 묶음(zip)은 안의 본문 파일로 — 표·쪽머리 처리도 그 형식대로
     ext = os.path.splitext(fname)[1].lower()
     if ext in (".hwpx", ".docx", ".hwp"):
         try:
@@ -535,6 +539,12 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
                 conv = N._convert_upload(fname, raw, title, meta)
         except Exception:
             conv = None
+    if ext == ".pdf":                                     # 표 선이 있는 PDF 는 표를 표로(pdf_tables) — 칸이 붙어 금액을 잘못 읽지 않게
+        import reg_import
+        blocks = A.pdf_blocks(raw, title)
+        if any(b["type"] == "table" for b in blocks):
+            text = _nosur(reg_import._blocks_to_text(blocks))
+            conv = {"view_html": N._blocks_to_view_html(title, meta, blocks, orig_name=f"{title}.txt"), "text": text}
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
         if ext == ".pdf":
@@ -545,13 +555,14 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict) -> dict:
     return conv
 
 
-PREV_MAX = 8                            # 이전 판 목록은 최근 것부터 이만큼
+PREV_MAX = 15                           # 이전 판 목록은 최근 것부터 이만큼
 
 
-def _prev_list(A, files: list, pick) -> list:
+def _prev_list(A, files: list, pick, inzip: list | None = None) -> list:
     """ALIO 상세 페이지의 이전 판 파일 → [{fileNo, fileName, label}] (본문은 비교할 때 받는다)."""
-    return [{"fileNo": str(f["fileNo"]), "fileName": f.get("fileName", ""), "label": A.version_label(f.get("fileName", ""))}
-            for f in A.older_files(files, pick)[:PREV_MAX]]
+    got = [{"fileNo": str(pick["fileNo"]), "fileName": n, "label": A.version_label(n), "member": n} for n in inzip or []]
+    return (got + [{"fileNo": str(f["fileNo"]), "fileName": f.get("fileName", ""), "label": A.version_label(f.get("fileName", ""))}
+                   for f in A.older_files(files, pick)])[:PREV_MAX]
 
 
 # ── 이전 판과 비교 — ALIO 상세 페이지에 함께 올라온 예전 판 파일을 비교할 때 받아 본문을 뽑는다 ──
@@ -599,7 +610,10 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
     # 이전 PDF 글은 재결합 과정에서 쪽 번호와 이어진 날짜 숫자가 이미 사라졌을 수 있다.
     # 예전 판을 실제 비교할 때만 새 변환본을 한 번 만들고, 기존 자료·다른 형식의 캐시는 건드리지 않는다.
     fn = str(f.get("fileName") or "").lower()
-    pdf_version = "-pdf2" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
+    pdf_version = "-pdf3" if fn.endswith(".pdf") else "-tb" if fn.endswith((".hwp", ".zip")) else ""   # tb: 표를 '칸 | 칸'으로
+    member = str(f.get("member") or "")                  # 묶음(zip) 안의 이전 판 — 파일 번호가 현행본과 같아 이름으로 가른다
+    if member:
+        pdf_version = "-" + hashlib.md5(member.encode("utf-8")).hexdigest()[:10] + pdf_version
     path = os.path.join(org_dir(oid), "regulations", m.get("slug", ""), "prev", f"alio-{no}{pdf_version}.txt")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -617,7 +631,7 @@ def prev_text(N, oid: str, m: dict, f: dict, deadline: float) -> str:
                 "note": "ALIO 이전 판", "uploader": "ALIO", "uploaded_at": ""}
         with A.big_scope():
             _, raw = A._request("GET", f"/download/rulefiledown.json?fileNo={no}", binary=True, deadline=deadline)
-            text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta).get("text") or "")
+            text = _nosur(_file_conv(N, title, f.get("fileName") or f"{title}.bin", raw, meta, **({"member": member} if member else {})).get("text") or "")
             del raw
         if A.pdf_scrambled(text):
             text = A.pdf_unscramble(text)
@@ -745,11 +759,21 @@ def _stale_table(item) -> bool:
 _UNIT_HEAD = re.compile(r"제\s*\d+|부\s*칙|[①-⑳]|\d+(?:의\d+)?\s*[.)]|[가-하]\s*[.)]|[\[<(]?\s*(?:별표|별지)")
 
 
+def _stale_ptable(item) -> bool:
+    """PDF·묶음(zip)을 예전 방식으로 바꾼 것 — 별표의 표가 한 줄로 풀려 금액과 다음 칸 번호가 붙었거나,
+    묶음에서 가장 큰 파일을 골라 옛 판이 현행으로 들어갔을 수 있다."""
+    e = item.get("entry") or {} if isinstance(item, dict) else {}
+    ext = str(e.get("orig_ext") or "").lower()
+    if e.get("pt") or ext not in (".pdf", ".zip"):
+        return False
+    return ext == ".zip" or bool(re.search(r"(?m)^\s*[\[<【(〔]?\s*별\s*표", item.get("text") or ""))
+
+
 def _stale(oid: str, item) -> bool:
     """옛 변환본이라 ALIO 에서 다시 받을 것. 표가 풀린 것은 곁에 남겨 두었다가 다시 받지 못하면 그대로 쓴다."""
     if _stale_pdf(item):
         return True
-    if not _stale_table(item):
+    if not _stale_table(item) and not _stale_ptable(item):
         return False
     e = item["entry"]
     try:
@@ -787,6 +811,8 @@ def _store(oid: str, slug: str, item: dict) -> dict:
 # ── 실패 분류 — 일시 오류(연결·시간 초과·5xx)는 다음 준비 때 다시, 파일 자체 문제(첨부 없음·읽을 수 없는 형식)는 바로 실패 ──
 TEMP_TRIES = int(os.environ.get("NAEGYU_TEMP_TRIES", "3"))   # 일시 오류를 이만큼 겪은 파일은 '읽지 못한 파일'로 보인다(다시 시도로 풀림)
 START_MIN = 8.0                         # 남은 시간이 이보다 적으면 새 파일을 시작하지 않는다(받다가 끊기면 헛일)
+QUICK_BUDGET = float(os.environ.get("NAEGYU_QUICK_BUDGET", "16"))   # 화면이 짧게 나눠 부를 때(quick) 한 번의 시간(초) — 40초 넘게 답이 없으면
+                                        # 휴대폰에서 연결이 끊기고, 진행도 0으로 멈춘 것처럼 보인다
 PREPARE_WALL = float(os.environ.get("NAEGYU_PREPARE_WALL", "50"))   # 준비 한 번의 전체 상한(초) — 받기·저장·색인·묶음까지(Vercel 60초 안)
 GRACE = 5.0                             # 마감 뒤 이미 받는 중인 파일을 이만큼 더 기다린다(운영 측정: 마감 뒤 저장·KV 에 수 초 — 36+5+여유 < 60)
 _PERM_KINDS = ("NO_FILE", "PARSE", "GONE", "BIG")   # BIG: 받을 수 있는 크기를 넘는 파일 — 다시 받아도 같다
@@ -844,13 +870,14 @@ def status(oid: str) -> dict:
 
 
 def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False, lock_wait: float = 3.0,
-            hard_end: float | None = None) -> dict:
+            hard_end: float | None = None, quick: bool = False) -> dict:
     """준비를 이어서 한다(시간 안에 되는 만큼). 이미 된 것·더 받지 않을 실패는 건너뛴다.
     · 같은 기관을 다른 요청이 준비하는 중이면 기다리지 않고 busy 로 답한다(화면이 잠시 뒤 다시 부른다)
     · 일시 오류 파일은 이번에 시간이 남으면 한 번 더, 아니면 다음 준비 때 다시(TEMP_TRIES 번까지)
     · retry_failed: '읽지 못한 파일'을 지우고 다시 받는다(화면의 다시 시도)
-    · hard_end: 이 시각(time.time())까지는 반드시 돌려준다 — 저장·색인·묶음은 남은 시간이 넉넉할 때만(60초 초과 방지)"""
-    budget = budget or PREPARE_BUDGET
+    · hard_end: 이 시각(time.time())까지는 반드시 돌려준다 — 저장·색인·묶음은 남은 시간이 넉넉할 때만(60초 초과 방지)
+    · quick: 짧게 받고 곧 진행을 돌려준다(QUICK_BUDGET). 시간이 짧아 잘린 파일은 실패 횟수로 세지 않는다"""
+    budget = budget or (min(QUICK_BUDGET, PREPARE_BUDGET) if quick else PREPARE_BUDGET)
     t_start = time.time()
     hard_end = min(hard_end or t_start + PREPARE_WALL, t_start + PREPARE_WALL)
 
@@ -934,7 +961,7 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
             cut = time.time() >= deadline - 1.0
             if busy:
                 pass                                     # 큰 파일 차례를 기다리다 끝남 — 파일 탓이 아니니 세지 않는다
-            elif not cut or started.get(k, 0) >= budget / 2:
+            elif not cut or started.get(k, 0) >= (PREPARE_BUDGET if quick else budget) / 2:
                 n += 1
             failed[k] = {"title": r["title"], "error": msg[:120], "v": FAIL_V, "kind": "temp", "tries": n, "at": time.time()}
             return n
@@ -2292,7 +2319,7 @@ def register(app, N) -> None:
         if not _prep_sem.acquire(blocking=False):         # 다른 기관을 준비하는 중 — 화면은 잠시 뒤 다시 부른다
             return jsonify({"success": True, "busy": True, "retry_after": 5, **status(oid)})
         try:
-            d = prepare(N, oid, retry_failed=retry)
+            d = prepare(N, oid, retry_failed=retry, quick=(b or {}).get("quick") is True if isinstance(b, dict) else False)
             if d.get("busy"):                            # 같은 기관을 다른 창·요청이 준비하는 중
                 d["retry_after"] = 3
             return jsonify({"success": True, **d})

@@ -19,6 +19,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import zipfile
 
 import requests
@@ -1225,7 +1226,49 @@ def plain_symbols(s: str) -> str:
     return s.translate(_SYM) if s and _SYM_RE.search(s) else s
 
 
-def unzip_rule(name: str, raw: bytes) -> tuple:
+def _name_ymd(name: str) -> tuple:
+    """파일 이름의 날짜(뒤에 적힌 것) → (년, 월, 일), 없으면 ()."""
+    n = os.path.splitext(unicodedata.normalize("NFC", name or ""))[0]
+    got = re.findall(r"((?:19|20)\d{2})\s*(?:년도?|[.\-_])\s*(\d{1,2})\s*(?:월|[.\-_])\s*(\d{1,2})|(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(?!\d)", n)
+    for g in reversed(got):
+        y, m, d = (int(x) for x in (g[:3] if g[0] else g[3:]))
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            return y, m, d
+    return ()
+
+
+def _zip_versions(infos: list) -> list:
+    """묶음 안의 본문 파일이 한 규정의 여러 판이면 [(날짜, 파일)…] 최근 것부터, 아니면 [].
+    이름에서 괄호·날짜를 뺀 나머지가 가장 큰 파일과 같고 날짜가 적힌 파일만 판으로 본다(묶음에 든 다른 규정은 섞지 않는다)."""
+    if not infos:
+        return []
+
+    def stem(i):
+        n = os.path.splitext(unicodedata.normalize("NFC", _zip_name(i)))[0]
+        n = re.sub(r"[(（\[][^()（）\[\]]*[)）\]]|(?:19|20)\d{2}\s*(?:년도?|[.\-_])?\s*\d{1,2}\s*(?:월|[.\-_])?\s*\d{1,2}\s*일?|(?:일부|전부|전문)?\s*(?:개정|제정|시행|변경)", "", n)
+        return re.sub(r"[\s._\-]+", "", n)
+    big = max(infos, key=lambda i: i.file_size)
+    if not _name_ymd(_zip_name(big)):
+        return []
+    got = [(_name_ymd(_zip_name(i)), i) for i in infos if stem(i) == stem(big)]
+    got = [g for g in got if g[0]]
+    return sorted(got, key=lambda g: (g[0], g[1].file_size), reverse=True) if len(got) > 1 else []
+
+
+def zip_older(name: str, raw: bytes) -> list:
+    """묶음에 함께 든 이전 판 파일 이름(최근 것부터) — 현행본은 뺀다."""
+    if _kind(name, raw) != "zip":
+        return []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            v = _zip_versions([i for i in z.infolist() if os.path.splitext(i.filename)[1].lower() in (".hwpx", ".hwp", ".docx", ".pdf")
+                               and 0 < i.file_size < MAX_FILE and not _AUX_NAME.search(_zip_name(i))])
+    except zipfile.BadZipFile:
+        return []
+    return [_zip_name(i) for _, i in v[1:]]
+
+
+def unzip_rule(name: str, raw: bytes, member: str = "") -> tuple:
     """묶음(zip)이면 그 안의 본문 파일(별표·서식·신구대비표가 아닌 한/글·Word·PDF 가운데 가장 큰 것)의 (이름, 바이트), 아니면 그대로."""
     import reg_import
     if _kind(name, raw) != "zip":
@@ -1238,6 +1281,13 @@ def unzip_rule(name: str, raw: bytes) -> tuple:
                 raise AlioError("PARSE", "묶음 파일 안에 읽을 수 있는 규정 파일이 없습니다.")
             body = [i for i in inner if not _AUX_NAME.search(_zip_name(i))]
             f = max(body or inner, key=lambda i: i.file_size)
+            if member:                               # 묶음에 함께 든 이전 판 하나
+                f = next((i for i in inner if _zip_name(i) == member), None)
+                if f is None:
+                    raise AlioError("PARSE", "묶음 파일에서 그 이전 판을 찾지 못했습니다.")
+            else:
+                vers = _zip_versions(body)
+                f = vers[0][1] if vers else f        # 연혁을 모두 묶어 올린 기관 — 가장 큰 파일이 아니라 가장 나중 판
             return _zip_name(f), reg_import.safe_zip_read(z, f, MAX_FILE)
     except AlioError:
         raise
@@ -1247,6 +1297,41 @@ def unzip_rule(name: str, raw: bytes) -> tuple:
         raise AlioError("PARSE", str(e) or "파일을 읽지 못했습니다.")
     except Exception:                            # 암호가 걸린 묶음·손상 파일
         raise AlioError("PARSE", "규정 파일이 손상되었거나 읽을 수 없는 형식입니다.")
+
+
+def _pdf_join(raw: bytes, tables: list | None) -> str:
+    """PDF → 줄을 이은 본문 글. tables 를 주면 표를 거기에 담고 글에는 자리 표시만 남긴다."""
+    import hwp5
+    t, keys = hwp5.pdf_text_ref(raw, tables=tables)
+    if not t or not tables and len(re.findall(r"[가-힣]", t)) < 150 and not re.search(r"제\s*\d+\s*조", t):
+        # 글자가 거의 없고 조문 머리도 없으면 그림·윤곽선 글꼴 PDF — 빈 규정으로 올리지 않는다
+        raise AlioError("PARSE", "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).")
+    if not keys:
+        return pdf_drop_toc(pdf_unscramble(pdf_reflow(t)))
+    t = pdf_drop_toc(pdf_unscramble(pdf_reflow(t, JOIN_MARK)))
+    return hwp5.pdf_resolve_joins(t, keys, JOIN_MARK).replace(JOIN_MARK, "")
+
+
+def pdf_blocks(raw: bytes, title: str | None = None) -> list:
+    """PDF → 문단·표 블록. title 을 주면 쪽머리·꼬리말도 뗀다(pdf_tidy). 다듬는 동안 표 자리를 잃으면 표 없이 글로만 읽는다."""
+    try:
+        import pdf_tables
+    except ImportError:                          # 이 모듈 없이 엔진만 받아 간 곳(내규똑똑 동기화) — 예전처럼 글로만
+        t = _pdf_join(raw, None)
+        return [{"type": "p", "text": ln} for ln in (pdf_tidy(t, title) if title is not None else t).split("\n")]
+    tables: list = []
+    t = _pdf_join(raw, tables)
+    t = pdf_tidy(t, title) if title is not None else t
+    if not tables or not pdf_tables.complete(t, tables):
+        t = _pdf_join(raw, None) if tables else t
+        t = pdf_tidy(t, title) if tables and title is not None else t
+        tables = []
+    return pdf_tables.blocks(t, tables)
+
+
+def _pdf_plain(raw: bytes) -> str:
+    import reg_import
+    return reg_import._blocks_to_text(pdf_blocks(raw))
 
 
 def file_text(name: str, raw: bytes, depth: int = 0) -> str:
@@ -1263,14 +1348,7 @@ def file_text(name: str, raw: bytes, depth: int = 0) -> str:
         if k == "hwp":
             return hwp5.hwp_text(raw)
         if k == "pdf":
-            t, keys = hwp5.pdf_text_ref(raw)
-            if not t or (len(re.findall(r"[가-힣]", t)) < 150 and not re.search(r"제\s*\d+\s*조", t)):
-                # 글자가 거의 없고 조문 머리도 없으면 그림·윤곽선 글꼴 PDF — 빈 규정으로 올리지 않는다
-                raise AlioError("PARSE", "PDF에서 글자를 뽑지 못했습니다(스캔 이미지 PDF일 수 있습니다).")
-            if not keys:
-                return pdf_drop_toc(pdf_unscramble(pdf_reflow(t)))
-            t = pdf_drop_toc(pdf_unscramble(pdf_reflow(t, JOIN_MARK)))
-            return hwp5.pdf_resolve_joins(t, keys, JOIN_MARK).replace(JOIN_MARK, "")
+            return _pdf_plain(raw)
     except AlioError:
         raise
     except (ValueError, zipfile.BadZipFile) as e:

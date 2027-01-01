@@ -382,9 +382,21 @@ def pdf_text(raw: bytes, max_pages: int = 300) -> str:
     return pdf_text_ref(raw, max_pages)[0]
 
 
-def pdf_text_ref(raw: bytes, max_pages: int = 300) -> tuple:
+def _page_text(page, tables: list | None) -> str:
+    if tables is not None:
+        n = len(tables)
+        try:
+            import pdf_tables
+            return pdf_tables.page_text(page, tables)
+        except Exception:                             # noqa: BLE001 — 표를 못 읽어도 글은 뽑는다
+            del tables[n:]
+    return page.extract_text() or ""
+
+
+def pdf_text_ref(raw: bytes, max_pages: int = 300, tables: list | None = None) -> tuple:
     """→ (글, 띄어쓰기 기준 낱말 사이 집합). 공백이 드문 쪽만 layout 추출로 띄어쓰기를 되살리고, 그 낱말 사이를 모아 돌려준다
-    (줄을 이어 붙일 때 낱말 사이였는지 보는 데 쓴다 — alio.file_text). 공백이 넉넉한 PDF 는 빈 집합."""
+    (줄을 이어 붙일 때 낱말 사이였는지 보는 데 쓴다 — alio.file_text). 공백이 넉넉한 PDF 는 빈 집합.
+    tables 를 주면 선이 있는 표를 거기에 담고 글에는 그 자리 표시를 넣는다(pdf_tables)."""
     keys: set = set()
     try:
         from pypdf import PdfReader
@@ -396,14 +408,17 @@ def pdf_text_ref(raw: bytes, max_pages: int = 300) -> tuple:
             return "", set()
         parts = []
         for p in r.pages[:max_pages]:
-            t = p.extract_text() or ""
-            if _space_starved(t):
+            n0 = len(tables) if tables is not None else 0
+            t = _page_text(p, tables)
+            if _space_starved(t) or tables is not None and _space_starved(t + " ".join(c["t"] for tb in tables[n0:] for r_ in tb for c in r_)):
                 try:
                     pk = pdf_gap_keys(p.extract_text(extraction_mode="layout") or "")
                     t = pdf_respace(t, "", pk)
                     t = re.sub(r"(?m)^(\s*\d{1,2}\.)(?=[가-힣])", r"\1 ", t)   # 호 번호 뒤('1.한국마사회법령' → '1. 한국…')
                     t = re.sub(r"(?<=[가-힣)]),(?=[가-힣])", ", ", t)            # '다만,다음' → '다만, 다음'
                     keys |= pk
+                    for c in (c for tb in (tables or [])[n0:] for r_ in tb for c in r_):
+                        c["t"] = pdf_respace(c["t"], "", pk)
                 except Exception:                 # noqa: BLE001 — 기준을 못 만들면 그대로
                     pass
             parts.append(t)
