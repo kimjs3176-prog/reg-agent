@@ -3622,7 +3622,7 @@ def _blocks_to_view_html(title: str, meta: dict, blocks: list,
    border-bottom:1px solid var(--bd);}}
  h3.art{{font-size:15px;margin:22px 0 6px;color:#0f172a;}}
  h3.apx{{font-size:15px;margin:26px 0 8px;color:var(--g);}}
- p{{margin:0 0 4px;white-space:pre-wrap;word-break:keep-all;}}
+ p{{margin:0 0 4px;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;}}
  p.blank{{height:8px;margin:0;}}
  .tbl-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:10px 0 18px;}}
  table{{border-collapse:collapse;font-size:12.5px;width:100%;table-layout:auto;}}
@@ -6156,7 +6156,8 @@ def internal_doc():
                         "tool": "local-upload", "is_full": True,
                         "text": local_text, "structured": None,
                         "source": "upload", "revision": m_local.get("revision", ""),
-                        "uploaded_at": m_local.get("uploaded_at", ""), "prev": _prev_versions(m_local)})
+                        "uploaded_at": m_local.get("uploaded_at", ""), "prev": _prev_versions(m_local),
+                        "refresh": bool(m_local.get("ref"))})
 
     # 정확한 규정명이 로컬(번들/업로드)에 있으면 그 본문을 MCP보다 우선한다.
     # 외부 MCP의 유사명 검색이 '감사규정' → '감사규정 시행세칙'처럼 접두어가

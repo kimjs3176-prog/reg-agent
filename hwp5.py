@@ -322,7 +322,7 @@ def _is_gap(s: str, i: int, keys: set) -> bool:
 
 
 # 줄 끝이 이런 말로 끝나면 낱말 끝(조사·어미)이다 — 기준에 없는 자리도 띄운다('면허시험을↵합격한', '위하여↵비상대책위원회')
-_WORD_END = re.compile(r"(?:[을를]|하여|하고|하며|하는|하기|하거나|에게|에서|으로|위한|따른|따라|관한|대한|의한|있는|없는|되는|및|등)$")
+_WORD_END = re.compile(r"(?:[을를]|하여|하고|하며|하는|하기|하거나|에게|에서|으로|으로서|으로써|부터|까지|거나|이나|위한|따른|따라|관한|대한|의한|정한|인한|있는|없는|되는|받은|받는|및|등)$")
 
 
 def pdf_resolve_joins(text: str, keys: set, mark: str) -> str:
@@ -382,9 +382,42 @@ def pdf_text(raw: bytes, max_pages: int = 300) -> str:
     return pdf_text_ref(raw, max_pages)[0]
 
 
-def pdf_text_ref(raw: bytes, max_pages: int = 300) -> tuple:
+def _page_texts(pages: list, tables: list):
+    """쪽마다 (글, 그 쪽의 표). 쪽머리·쪽번호를 떼려면 모든 쪽을 먼저 봐야 한다(pdf_tables.running_lines)."""
+    import pdf_tables
+    got = []
+    for p in pages:
+        try:
+            got.append(pdf_tables._Page(p))
+        except Exception:                             # noqa: BLE001 — 그 쪽은 기본 추출로
+            got.append(None)
+    try:
+        pdf_tables.running_lines([g for g in got if g])
+    except Exception:                                 # noqa: BLE001
+        pass
+    for k, p in enumerate(pages):
+        n = len(tables)
+        try:
+            t = pdf_tables.render(got[k], tables) if got[k] else p.extract_text() or ""
+        except Exception:                             # noqa: BLE001 — 표를 못 읽어도 글은 뽑는다
+            del tables[n:]
+            t = p.extract_text() or ""
+        got[k] = None                                 # 쪽마다 선이 수만 개일 수 있다 — 쓴 것은 바로 놓는다
+        yield p, t, tables[n:]
+
+
+def _own_keys(text: str) -> set:
+    """이 문서가 띄어 쓴 자리 — 줄 끝에서 끊긴 말이 붙일 말인지 띄울 말인지 가르는 데 쓴다. 줄 끝에 공백이 남아 있으면 낱말 끝이다."""
+    keys = pdf_gap_keys(re.sub(r"[ \t]{2,}", " ", text))
+    for m in re.finditer(r"([^\n]*[가-힣])[ \t]+\n[ \t]*([가-힣][^\n]*)", text):
+        keys |= pdf_gap_keys(re.sub(r"\s+", "", m.group(1))[-3:] + " " + re.sub(r"\s+", "", m.group(2))[:3])
+    return keys
+
+
+def pdf_text_ref(raw: bytes, max_pages: int = 300, tables: list | None = None) -> tuple:
     """→ (글, 띄어쓰기 기준 낱말 사이 집합). 공백이 드문 쪽만 layout 추출로 띄어쓰기를 되살리고, 그 낱말 사이를 모아 돌려준다
-    (줄을 이어 붙일 때 낱말 사이였는지 보는 데 쓴다 — alio.file_text). 공백이 넉넉한 PDF 는 빈 집합."""
+    (줄을 이어 붙일 때 낱말 사이였는지 보는 데 쓴다 — alio.file_text). 공백이 넉넉한 PDF 는 빈 집합.
+    tables 를 주면 선이 있는 표를 거기에 담고 글에는 그 자리 표시를 넣는다(pdf_tables)."""
     keys: set = set()
     try:
         from pypdf import PdfReader
@@ -395,20 +428,29 @@ def pdf_text_ref(raw: bytes, max_pages: int = 300) -> tuple:
         if r.is_encrypted and not r.decrypt(""):   # 열기 암호 없이 권한만 잠근 PDF 는 읽는다
             return "", set()
         parts = []
-        for p in r.pages[:max_pages]:
-            t = p.extract_text() or ""
-            if _space_starved(t):
+        pages = list(r.pages[:max_pages])
+        try:
+            import pdf_tables                         # noqa: F401
+        except ImportError:                           # 이 모듈 없이 엔진만 받아 간 곳
+            tables = None
+        for p, t, tb_new in (_page_texts(pages, tables) if tables is not None else ((p, p.extract_text() or "", []) for p in pages)):
+            if _space_starved(t) or tb_new and _space_starved(t + " ".join(c["t"] for tb in tb_new for r_ in tb for c in r_)):
                 try:
                     pk = pdf_gap_keys(p.extract_text(extraction_mode="layout") or "")
                     t = pdf_respace(t, "", pk)
                     t = re.sub(r"(?m)^(\s*\d{1,2}\.)(?=[가-힣])", r"\1 ", t)   # 호 번호 뒤('1.한국마사회법령' → '1. 한국…')
                     t = re.sub(r"(?<=[가-힣)]),(?=[가-힣])", ", ", t)            # '다만,다음' → '다만, 다음'
                     keys |= pk
+                    for c in (c for tb in tb_new for r_ in tb for c in r_):
+                        c["t"] = pdf_respace(c["t"], "", pk)
                 except Exception:                 # noqa: BLE001 — 기준을 못 만들면 그대로
                     pass
             parts.append(t)
     except Exception:
         return "", set()
     t = "\n".join(parts)
+    if tables is not None:
+        t = pdf_tables.join_cells(t, tables)
+        keys |= _own_keys(t)
     t = "\n".join(re.sub(r"[ \t ]+", " ", ln).strip() for ln in t.split("\n"))
     return re.sub(r"\n{3,}", "\n\n", t).strip(), keys

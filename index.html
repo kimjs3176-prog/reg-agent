@@ -794,6 +794,7 @@ body.dark .ws-dock-card.int .ws-dock-badge{background:color-mix(in oklab,var(--c
 .ws-icon{width:28px;height:28px;flex-shrink:0;border:none;background:transparent;border-radius:var(--radius-ctl);
   cursor:pointer;color:var(--mu);font-size:13px;transition:var(--t-state);}
 .ws-icon:hover{background:var(--bg);color:var(--tx);}
+.ws-icon.ws-noprev{opacity:.55;}
 /* 뜻이 헷갈리는 도구(알림·목차·점검·원본)는 아이콘 옆에 짧은 글자 — 아이콘만으로는 휴대폰에서 툴팁도 볼 수 없었다 */
 .ws-icon.ws-lbl{width:auto;min-width:28px;padding:0 7px;display:inline-flex;align-items:center;justify-content:center;gap:3px;}
 .ws-ic-l{font-size:12px;font-weight:600;white-space:nowrap;}
@@ -1197,7 +1198,7 @@ body.dark .reg-artidx-chip:hover{background:var(--g);color:var(--color-ink);}
    더 있는 동안 오른쪽 끝을 흐리게, 표 위에 '옆으로 밀어서 보기 →' 한 줄(_tblCue) */
 .rf-tablewrap.tbl-more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);}
 .annex-tbl td,.annex-tbl th{word-break:keep-all;overflow-wrap:break-word;}
-.annex-tbl td.sc{white-space:nowrap;} .annex-tbl td.lc{min-width:13em;}
+.rf-table td.sc{white-space:nowrap!important;text-wrap-mode:nowrap!important;} .rf-table td.lc{min-width:13em;}   /* 본문 줄바꿈 규칙(text-wrap:pretty)이 한 줄 지정을 되살리지 않게 */
 .rf-tbl-hint{font-size:12px;font-weight:600;color:var(--mu);margin:8px 0 -4px;}
 .rf-table{border-collapse:collapse;width:100%;font-size:13px;background:var(--cd);}
 .rf-table th,.rf-table td{border:1px solid var(--bd);padding:6px 9px;text-align:left;vertical-align:top;line-height:1.6;word-break:break-word;}
@@ -1229,6 +1230,7 @@ body.dark .rf-table tr:nth-child(even) td{background:color-mix(in oklab,var(--co
 .rf-apx-origbtn{font-size:13px;font-weight:600;color:var(--color-on-solid);background:var(--g);border:none;border-radius:var(--radius-ctl);padding:7px 13px;cursor:pointer;font-family:var(--font);}
 .rf-apx-origbtn:hover{background:var(--gd);}
 .rf-apx-orignote{font-size:12px;color:var(--mu);}
+.rf-apx-p{margin:6px 0;line-height:1.7;}   /* 별표 안의 글 — 본문 문단(.rf-p)과 달리 인용 링크를 걸지 않는다 */
 .rf-apx-fallback{border-top:1px solid var(--bd);}
 .rf-apx-fallback>summary{cursor:pointer;font-size:12px;color:var(--ht);padding:7px 12px;list-style:none;user-select:none;}
 .rf-apx-fallback>summary:hover{color:var(--mu);}
@@ -6035,6 +6037,7 @@ function formatRuleText(raw){
   const seg=s=>applyTermTooltip(applyXref(escHtml(s),'',_intLawAbbrevMap,_intAbbrevMap,xctx))
     .replace(/(&lt;|\[)((?:[^&<>\[\]]|&(?!lt;|gt;)#?\w+;){0,80}?(?:개정|신설|삭제|시행|전문개정|제정)(?:[^&<>\[\]]|&(?!lt;|gt;)#?\w+;){0,80}?)(&gt;|\])/g,'<span class="rf-revnote">$1$2$3</span>');
   // 마크다운 표 판별 도우미
+  const isOneRow=s=>(s.match(/ \| /g)||[]).length>=2;     // 칸이 셋 이상인 한 줄짜리 표('접수번호 | 접수일 | 처리일')
   const isTableRow=s=>/\|/.test(s) && s.replace(/[^|]/g,'').length>=1;
   const isSepRow=s=>{
     const cells=splitRow(s);
@@ -6054,18 +6057,45 @@ function formatRuleText(raw){
     const cols=Math.max(...parsed.map(r=>r.length));
     let head=[], bodyRows=parsed;
     if(sepIdx>=0){ head=parsed.slice(0,sepIdx); bodyRows=parsed.slice(sepIdx+1); }
-    const cell=(c,tag)=>`<${tag}>${seg(c||'')}</${tag}>`;
+    const cell=(c,tag,at)=>`<${tag}${at||''}>${seg(c||'')}</${tag}>`;
     const fill=r=>{const a=r.slice();while(a.length<cols)a.push('');return a;};
     let h='<div class="rf-tablewrap"><table class="rf-table">';
     if(head.length){ h+='<thead>'+head.map(r=>'<tr>'+fill(r).map(c=>cell(c,'th')).join('')+'</tr>').join('')+'</thead>'; }
-    h+='<tbody>'+bodyRows.filter(r=>r.some(c=>c!=='')).map(r=>'<tr>'+fill(r).map(c=>cell(c,'td')).join('')+'</tr>').join('')+'</tbody>';
+    const B=bodyRows.filter(r=>r.some(c=>c!=='')).map(fill), isNum=c=>/^[△▲\-+]?[\d,.]+%?$/.test(c);
+    // 첫 줄이 짧은 이름뿐이고 아래에 숫자가 나오면 머리글로(구분 · S등급 · A등급 …)
+    const hd=!head.length && B.length>1 && B[0][0] && B[0].every(c=>c.length<=14&&!isNum(c))
+      && (/^(?:구분|번호|순번|연번|일련번호|항목|평가항목|평가군)$/.test(B[0][0].replace(/\s/g,'')) || B.slice(1).some(r=>r.some(isNum)));
+    // 합친 칸 되살리기: 첫 열에서 아래로 되풀이된 이름은 한 칸으로, 이름 뒤 빈 머리 칸은 옆으로 한 칸으로
+    const same=i=>i>0&&B[i][0]&&!isNum(B[i][0])&&B[i][0]===B[i-1][0]&&!(hd&&i===1);
+    // 머리글이 두 줄인 표(구분 | 평가기준 | | 비고 ↵ 구분 | 우수 | 양호 | 비고): 아래위로 같은 칸은 한 칸으로
+    const hd2=hd && B.length>2 && B[1][0]===B[0][0] && B[2][0]!==B[0][0] && B[1].every(c=>c.length<=24&&!isNum(c));
+    const head2=()=>{ const A=B[0], Z=B[1], n=A.length, used=new Array(n).fill(false); let a='', z='';
+      for(let c=0;c<n;){ const tall=A[c]&&A[c]===Z[c]; let k=1;
+        while(c+k<n&&!A[c+k]&&(!tall||!Z[c+k])) k++;
+        if(tall) for(let j=0;j<k;j++) used[c+j]=true;
+        a+=cell(A[c],'th',(A[c].length<=12?' class="sc"':'')+(tall?' rowspan="2"':'')+(k>1?` colspan="${k}"`:'')); c+=k; }
+      for(let c=0;c<n;){ if(used[c]){ c++; continue; } let k=1; while(c+k<n&&Z[c]&&!Z[c+k]&&!used[c+k]&&!A[c+k]) k++;
+        z+=cell(Z[c],'th',(Z[c].length<=12?' class="sc"':'')+(k>1?` colspan="${k}"`:'')); c+=k; }
+      return `<tr>${a}</tr><tr>${z}</tr>`; };
+    const row=(r,i)=>{ if(hd2&&i<2) return i?'':head2();
+      const tag=hd&&i===0?'th':'td'; let o='';
+      for(let c=0;c<r.length;c++){
+        if(c===0&&same(i)) continue;
+        let rs=1, cs=1; if(c===0) while(i+rs<B.length&&same(i+rs)) rs++;
+        if(tag==='th'&&r[c]) while(c+cs<r.length&&!r[c+cs]) cs++;
+        const t=r[c]||'';
+        // 짧은 칸('지급률(%)'·'△13.6')은 글자마다 쪼개지지 않게 한 줄로, 긴 글 칸은 읽을 만한 폭을
+        const w=t&&t.length<=12?' class="sc"':t.length>28?' class="lc"':'';
+        o+=cell(t,tag,w+(rs>1?` rowspan="${rs}"`:'')+(cs>1?` colspan="${cs}"`:'')); c+=cs-1; }
+      return `<tr>${o}</tr>`; };
+    h+='<tbody>'+B.map(row).join('')+'</tbody>';
     return h+'</table></div>';
   }
   // ── 별표·별지 판별/렌더 ──
   // 별표·별지 머리는 검색 카드·서버(reg_attach._parse_head)와 같은 읽기(_apxHead): '〔 별표 2 〕'·'［별지 제5호 서식］'·'❲별지 제12호 서식❳'·
   // 근거가 붙은 '별표 1〈제3조 관련〉'·괄호 없는 짧은 '별표 1 …'. 표 안 '별표1의 제1호 가목'·본문 속 '[별표 1]과 같이'·부칙 개정문은 머리가 아니다
   // (개정문·삭제 머리는 앞 블록의 끝으로만 — 서버와 같음). 붙임 N 머리는 예전처럼 블록으로 묶는다. "기안문 서식"처럼 '서식'으로 끝나는 캡션은 제외.
-  const isAttHead=s=>/^[\[<（(〔【[]?\s*붙임\s*\d/.test(s);
+  const isAttHead=s=>/^[\[<（(〔【[]?\s*붙임\s*\d{1,2}(?!\d)/.test(s);   // '붙임 2025년도 …'는 번호가 아니라 연도다
   const isApxBreak=s=>!isTableRow(s) && (!!_apxHead(s,true) || isAttHead(s));
   // 서식 뒤에 실린 참고 자료 절('⌜참고자료Ⅱ⌟ 공무국외출장 국외여비 정액표' — 여비업무 처리지침)도 블록의 끝: 서식 칸으로 접지 않고 본문으로.
   // 번호(Ⅰ·Ⅱ·1)가 붙은 것만 — 번호 없는 '참고자료'는 신고서 안의 적는 칸이다(이해충돌방지제도 운영지침 별지)
@@ -6146,14 +6176,23 @@ function formatRuleText(raw){
     let out=(opt.loose && !h) ? `<div class="rf-apx-head"><span class="rf-apx-tag">${escHtml(title)}</span></div>` : renderApxTitle(title, h);
     // 캡션: 첫 셀이 서술형(공백 포함·주소 아님)이면 표 제목
     let ci=0, cap='';
-    if(cells.length && /\s/.test(cells[0]) && cells[0].length>=6 && !looksAddr(cells[0])){
+    if(cells.length && /\s/.test(cells[0]) && cells[0].length>=6 && !looksAddr(cells[0]) && !isTableRow(cells[0])){
       cap=cells[0]; ci=1;
     }
     if(cap) out+=`<div class="rf-apx-cap">${seg(cap)}</div>`;
     const rest=cells.slice(ci);
-    const grid=detectCols(rest);
+    // 칸이 나뉘어 온 줄('구분 | S등급 | A등급')이 이어지면 원본의 표다 — 표는 표로, 사이의 글은 글로
+    const piped=rest.filter(isTableRow).length, real=piped>=2 || rest.some(c=>isTableRow(c)&&isOneRow(c));
+    const grid=real?null:detectCols(rest);
     let bodyHtml;
-    if(grid){
+    if(real){
+      bodyHtml='';
+      for(let r=0;r<rest.length;){
+        let e=r; while(e<rest.length && isTableRow(rest[e])) e++;
+        if(e-r>=2 || e>r && isOneRow(rest[r])){ bodyHtml+=renderTable(rest.slice(r,e)); r=e; }
+        else { bodyHtml+=`<div class="rf-apx-p">${seg(splitRow(rest[r]).filter(Boolean).join(' '))}</div>`; r++; }
+      }
+    }else if(grid){
       const C=grid.C;
       let h='<div class="rf-tablewrap"><table class="rf-table"><thead><tr>'+
             rest.slice(0,C).map(c=>`<th>${seg(c)}</th>`).join('')+'</tr></thead><tbody>';
@@ -6183,7 +6222,7 @@ function formatRuleText(raw){
       : `<div class="rf-apx-orig">`+
       `<button class="rf-apx-origbtn" onclick="openAnnexOriginal('${argAttr(go)}','${anchor}')">원본 서식 보기</button>`+
       `<span class="rf-apx-orignote">서식은 원본 그대로 확인하세요</span></div>`;
-    const fallback=rest.length ? `<details class="rf-apx-fallback"><summary>텍스트로 복원한 표 보기 (정확도 낮음)</summary>`+
+    const fallback=rest.length ? `<details class="rf-apx-fallback"${real && h && h.kind==='별표' && piped<=60 ? ' open' : ''}><summary>${real?'표 보기':'텍스트로 복원한 표 보기 (정확도 낮음)'}</summary>`+
       `<div class="rf-apx-body">${bodyHtml}</div></details>` : '';
     if(opt.loose) return `<div class="rf-appendix rf-apx-loose" id="${anchor}">${out}${origBtn}${fallback}</div>`;
     if(opt.amend) return `<div class="rf-appendix rf-apx-amend" id="${anchor}">${out}${origBtn}${fallback}</div>`;
@@ -6328,7 +6367,7 @@ function formatRuleText(raw){
       }
       i--;
       // 실제 표(2행 이상 또는 구분선 포함)일 때만 표로 렌더, 아니면 일반 문단
-      if(block.length>=2 || block.some(isSepRow)){
+      if(block.length>=2 || block.some(isSepRow) || isOneRow(block[0])){
         // 조직도 등 대부분 빈 셀인 희소 그리드는 표로 복원해도 의미가 없다 → 원본 안내
         let total=0, filled=0, maxc=0;
         block.forEach(r=>{ const cs=splitRow(r); maxc=Math.max(maxc,cs.length);
@@ -8928,15 +8967,18 @@ async function _pcSeed(id, onStat){
   return acc;
 }
 // 준비 요청 한 번 — 서버는 한 번에 약 45초까지 받으니 75초가 지나도 답이 없으면 끊고 다시(연결 끊김과 같게 다룬다)
-async function _orgPrepCall(id, retry){
+async function _orgPrepCall(id, retry, quick){
   const ac=window.AbortController?new AbortController():null, to=ac?setTimeout(()=>ac.abort(),75000):0;
-  try{ const r=await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(retry?{org:id,retry:true}:{org:id}),signal:ac?ac.signal:undefined});
+  try{ const r=await fetch('/api/org/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id,...(retry?{retry:true}:{}),...(quick?{quick:true}:{})}),signal:ac?ac.signal:undefined});
     let d; try{ d=await r.json(); }catch(e){ d={success:false,transient:r.status>=500||r.status===429,error:`서버 응답을 읽지 못했습니다(HTTP ${r.status}).`}; }
     if(!d.success && (r.status>=500 || r.status===429)) d.transient=true;   // 5xx·시간 초과(504)·요청 많음은 잠시 뒤 이어서
     return d; }
-  catch(e){ return {success:false, transient:true, error:'서버 연결이 끊겼습니다.'}; }
+  catch(e){ return {success:false, transient:true, dropped:true, error:'연결이 잠깐 끊겼습니다.'}; }
   finally{ if(to) clearTimeout(to); }
 }
+// 짧게 나눠 받기(quick) — 답이 40초 넘게 없으면 휴대폰에서 연결이 끊기고 진행도 안 보인다.
+// 짧게 받아 거의 늘지 않으면(큰 파일만 남음) 다음부터는 길게 받는다
+const _orgQuick=(was, before, d)=>was && (before<0 || (d.ready||0)-before>=3);
 // 일시 오류·대기(busy) 다음에 쉴 시간(초) — 서버가 알려 준 값, 없으면 3·6·12·24초…(30초까지)
 // 이 브라우저에서 내규를 끝까지 받은 적이 있는 기관 — 새로 고침 때 닿은 서버가 비어 있어도 창을 띄우지 않고 뒤에서 채운다
 const _orgDoneKey=id=>'ng_org_done_'+id;
@@ -8944,6 +8986,24 @@ function _orgWasDone(id){ try{ return !!localStorage.getItem(_orgDoneKey(id)); }
 function _orgMarkDone(id){ try{ localStorage.setItem(_orgDoneKey(id), String(Date.now())); }catch(e){} }
 const _orgBackoff=(d,n)=>Math.min(30, Math.max(1, +(d&&d.retry_after)||0, 3*2**Math.max(0,n-1)));
 const _sleep=sec=>new Promise(r=>setTimeout(r,sec*1000));
+// 예전 방식으로 바꿔 둔 내규(표가 풀린 PDF 등)를 뒤에서 조금씩 새로 바꾼다 — 있던 내규는 그대로 보이므로 화면에는 알리지 않는다
+async function _orgRefreshQuiet(id){
+  const gen=_orgGen;
+  for(let i=0, idle=0;i<15 && idle<3;i++){
+    let d=null; try{ d=await (await fetch('/api/org/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){}
+    if(gen!==_orgGen || d&&d.success&&!d.refs) return;
+    idle=d&&d.success&&d.updated?0:idle+1; await _sleep(d&&d.updated?2:8);
+  }
+}
+// 연 내규 하나를 먼저 새로 바꾼다 — 되면 그 창만 다시 읽는다(보던 자리는 그대로)
+async function _wsRefreshDoc(pane){
+  if(pane._refd) return; pane._refd=true;
+  let d=null; try{ d=await (await fetch('/api/org/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:pane.name})})).json(); }catch(e){}
+  if(!d || !d.updated || !_wsPanes.some(p=>p.id===pane.id)) return;
+  const el=document.getElementById('wsbody_'+pane.id), y=el?el.scrollTop:0;
+  await _wsLoadPane(pane);
+  const e2=document.getElementById('wsbody_'+pane.id); if(e2) e2.scrollTop=y;
+}
 // 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
 async function _orgPrepareQuiet(id){
   if(_orgPrepping) return; _orgPrepping=true;
@@ -8953,12 +9013,13 @@ async function _orgPrepareQuiet(id){
     let shownBg=false;
     if(rec && !_orgQuietEmpty){ shownBg=true; _orgBgShow(id, {ready:rec.ready, total:rec.total, done:false}); }
     await _pcSeed(id);
-    for(let i=0, errs=0;i<30;i++){
+    for(let i=0, errs=0, quick=true, got=-1;i<40;i++){
       if(gen!==_orgGen) return;                       // 다른 기관을 골랐음
-      const d=await _orgPrepCall(id);
+      const d=await _orgPrepCall(id, false, quick);
       if(gen!==_orgGen) return;
       if(!d.success){ if(d.transient && ++errs<5){ await _sleep(_orgBackoff(d,errs)); continue; } return; }
       errs=0;
+      if(!d.busy){ quick=_orgQuick(quick, got, d); got=d.ready||0; }
       const shown=!_orgQuietEmpty && d.total && !d.busy && (shownBg || !d.done);   // 받는 중인 것을 본 사람에게만(이미 다 된 기관은 조용히)
       if(shown){ shownBg=true; _orgBgShow(id, d); }
       if(d.done){ _orgMarkDone(id); _pcSave(id, d.ready); if(_orgQuietEmpty){ _orgQuietEmpty=false; _orgReloadOnce(id); } return; }
@@ -8980,7 +9041,7 @@ async function _orgPrepare(id, name, retryFailed, review){
   const gen=_orgGen;
   const body=_wpModal('orgPick',`${escHtml(name||'기관')} 내규 불러오기`,`<p class="op-note" id="opNote">ALIO 에 공시된 현행 내규를 받아 찾기·전문 보기용으로 바꾸는 중입니다. 창을 닫아도 뒤에서 계속 받고, 화면 구석에 진행을 보여 드립니다.</p>${_pcOn()?`<p class="op-note op-pc-note">${_PC_NOTE}</p>`:''}
     <div class="op-bar" role="progressbar" aria-label="내규 받기 진행" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="opBar" style="width:0%"></i></div><div class="op-stat" id="opStat">목록을 받는 중…(보통 1~2분)</div><div class="op-early" id="opEarly" hidden></div><div id="opErr"></div><div id="opLive" class="sr-only" aria-live="polite"></div>`);
-  let errs=0, busyN=0, last=-1, still=0, t0=0, n0=0, best=0, retry=!!retryFailed;
+  let errs=0, busyN=0, last=-1, still=0, t0=0, n0=0, best=0, retry=!!retryFailed, quick=!retryFailed, got=-1, dropped=false, waiting=true; const began=Date.now();
   const PER=0.6;                                   // 운영 측정: 내규 1건에 약 0.6초(122건 약 70초)
   const fmtT=sec=>{ sec=Math.max(5,Math.round(sec/5)*5); return sec<60?`${sec}초`:`${Math.floor(sec/60)}분${sec%60?` ${sec%60}초`:''}`; };
   let end=0, label='', leftN=0, said={};
@@ -8993,8 +9054,9 @@ async function _orgPrepare(id, name, retryFailed, review){
     end=now+left/rate; return `남은 시간 약 ${fmtT(left/rate)}`; };
   // 준비 요청(약 20초) 사이에도 남은 시간이 1초마다 줄어들게
   const tick=setInterval(()=>{ const st=document.getElementById('opStat'); if(gen!==_orgGen||!st||!document.getElementById('opBar')){ clearInterval(tick); return; }
+    if(!label&&waiting){ st.textContent=`내규를 받는 중… ${Math.round((Date.now()-began)/1000)}초(보통 1~2분)`; return; }
     if(end&&label){ const r=end-Date.now()/1000; st.textContent=label+(r>3?` · 남은 시간 약 ${fmtT(r)}`:` · ${leftN}개 남음`); } },1000);
-  const setStat=t=>{ const st=document.getElementById('opStat'); if(st){ end=0; st.textContent=t; } };
+  const setStat=t=>{ const st=document.getElementById('opStat'); if(st){ end=0; waiting=false; st.textContent=t; } };
   const again=`<button type="button" class="op-back" onclick="_orgPrepping=false;_orgPrepare('${argAttr(id)}','${argAttr(name||'')}')">이어서 받기</button>`;
   const fail=(msg)=>{ end=0; const el=document.getElementById('opErr');
     if(el) el.innerHTML=`<p class="op-err" role="alert">${escHtml(msg)}</p>${again} <button type="button" class="op-back" onclick="_orgPick('','')">기관 선택 지우기</button>`; };
@@ -9018,21 +9080,21 @@ async function _orgPrepare(id, name, retryFailed, review){
     } else setStat('받지 못한 내규를 다시 받는 중…');
     for(;;){
       if(gen!==_orgGen) return;                        // 그 사이 다른 기관을 골랐음 — 그 기관 창이 이어 받는다
-      const d=await _orgPrepCall(id, retry);
+      const d=await _orgPrepCall(id, retry, quick);
       if(gen!==_orgGen) return;
       if(!d.success){
         if(d.transient && ++errs<=6){                   // 일시 오류 — 받은 것은 서버에 남아 있으니 쉬었다가 이어서(약 1분 반까지)
-          const w=_orgBackoff(d,errs); setStat(`${d.error||'서버 응답이 늦습니다.'} ${w}초 뒤 이어서 받습니다…`);
+          const w=_orgBackoff(d,errs); dropped=!!d.dropped; setStat(`${d.error||'서버 응답이 늦습니다.'} ${dropped?'받던 내규는 그대로 있습니다. ':''}${w}초 뒤 이어서 받습니다…`);
           await _sleep(w); continue; }
         fail(d.transient?'ALIO 또는 서버 응답이 계속 늦어 멈췄습니다. 받은 내규는 그대로 있으니 잠시 뒤 이어서 받으세요.':(d.error||'불러오지 못했습니다.')); return;
       }
       errs=0; retry=false;
       if(d.busy){                                       // 이 서버가 다른 기관(또는 다른 창이 이 기관)을 준비하는 중 — 잠시 뒤 다시
         if(++busyN>60){ fail('서버가 계속 바빠 기다리다 멈췄습니다. 잠시 뒤 이어서 받으세요.'); return; }
-        setStat(d.same_org?'다른 창에서 이 기관 내규를 불러오는 중이라 함께 기다립니다…':'다른 기관 내규를 불러오는 중이라 잠시 기다립니다…');
+        setStat(d.same_org&&dropped?'서버가 받던 내규를 마저 받고 있습니다. 곧 이어집니다…':d.same_org?'다른 창에서 이 기관 내규를 불러오는 중이라 함께 기다립니다…':'다른 기관 내규를 불러오는 중이라 잠시 기다립니다…');
         await _sleep(_orgBackoff(d,1)); continue;
       }
-      busyN=0;
+      busyN=0; dropped=false; quick=_orgQuick(quick, got, d); got=d.ready||0;
       const tot=d.total||0, fl=(d.failed||[]).length, tb=(d.too_big||[]).length, n=(d.ready||0)+fl+tb, pct=tot?Math.round(n/tot*100):0;
       leftN=Math.max(0,tot-n);
       if(d.ready<best){ t0=0; }                          // 다른 서버 인스턴스로 바뀜(받은 것이 줄어듦) — 이어서 받되 속도는 새로 잰다
@@ -9153,7 +9215,7 @@ function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ if(_orgBgRec(o.id)) _orgBgShow(o.id, d); _orgBigToast(o.id, d); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
+      if(d.done){ if(_orgBgRec(o.id)) _orgBgShow(o.id, d); _orgBigToast(o.id, d); if(d.refs) setTimeout(()=>_orgRefreshQuiet(o.id), 4000); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
       else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창
@@ -11087,7 +11149,8 @@ async function _wsLoadPane(pane){
       const d=await r.json();
       pane.loading=false;
       if(d.error){ pane.error=d.error; }
-      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[]; pane.warn=d.warn||'';
+      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[]; pane.noPrev=!pane.prev.length&&!d.refresh&&(window.__ORG__||{}).mode==='org'; pane.warn=d.warn||'';
+             if(d.refresh) setTimeout(()=>_wsRefreshDoc(pane),0);
              if(!pane.text && !(pane.structured&&pane.structured.length)) pane.error='전문을 찾지 못했습니다.'; }
     } else {
       const r=await fetch(`/api/law/articles?name=${encodeURIComponent(name)}`);
@@ -11108,7 +11171,7 @@ async function _wsLoadPane(pane){
   if(docType==='internal' && !pane.error){ try{ await loadRegNames(); }catch(e){} }
   // 창이 그 사이 닫혔으면 무시
   if(!_wsPanes.some(p=>p.id===id)) return;
-  if(pane.prev && pane.prev.length){ try{ wsRenderShell(); }catch(e){} }   // 머리에 '신구' 단추를 넣는다
+  if(pane.noPrev || (pane.prev && pane.prev.length)){ try{ wsRenderShell(); }catch(e){} }   // 머리에 '신구' 단추를 넣는다(본문을 받아 이전 판 유무를 안 뒤에)
   wsRenderPaneBody(pane);
   wsUpdateCnt();
   if(docType==='internal' && !pane.error){
@@ -11168,7 +11231,8 @@ function wsPaneHtml(p, cls, pos){
       <button class="ws-icon ws-lbl wswatch${_revIsWatched(isInt?'internal':'law',p.name)?' on':''}" id="wswatch_${p.id}" title="개정 알림 — 이 문서가 개정되면 알려 줍니다(누르면 켜기/끄기)" aria-pressed="${_revIsWatched(isInt?'internal':'law',p.name)}" onclick="_wsWatchToggle(${p.id})">${_icon('bell')}<span class="ws-ic-l">알림</span></button>
       ${isInt?`<button class="ws-icon ws-lbl" title="조문 목차 — 장·조문으로 바로 이동" onclick="_wsToc(${p.id})">${_icon('toc')}<span class="ws-ic-l">목차</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="내규 오류 점검 — 조문 번호·참조·괄호 짝(AI 미사용)" onclick="wsRuleCheck(${p.id})">${_icon('check')}<span class="ws-ic-l">점검</span></button>`:''}
-      ${isInt&&p.prev&&p.prev.length?`<button class="ws-icon ws-lbl" title="이전 판과 비교 — 직전 개정 전 본문과 바뀐 조문만(신구 대비)" onclick="openRegCompare(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`:''}
+      ${isInt&&p.prev&&p.prev.length?`<button class="ws-icon ws-lbl" title="이전 판과 비교 — 직전 개정 전 본문과 바뀐 조문만(신구 대비)" onclick="openRegCompare(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`
+        :isInt&&p.noPrev?`<button class="ws-icon ws-lbl ws-noprev" title="이전 판 없음 — ALIO 에 올라온 이전 판을 찾지 못해 비교할 수 없습니다" onclick="openRegNoPrev(${escAttr(JSON.stringify(p.name))})">${_icon('swap')}<span class="ws-ic-l">신구</span></button>`:''}
       ${isInt?`<button class="ws-icon ws-lbl" title="원본 보기 — 원본 서식(HTML·PDF) 그대로" onclick="_wsOrig(${p.id})">${_icon('ext')}<span class="ws-ic-l">원본</span></button>`:''}
       <button class="ws-icon ws-lbl" title="최소화 — 화면 아래 책갈피로 접어 둡니다(내용 유지)" onclick="wsMinimize(${p.id})">${_icon('minim')}<span class="ws-ic-l">최소화</span></button>
       ${isInt?`<button class="ws-icon ws-lbl ws-zoom-btn" id="wszoom_${p.id}" title="${p.zoom?'원래 크기로(Esc)':'크게 보기 — 이 창을 화면 가득 펼칩니다(Esc로 돌아오기)'}" aria-pressed="${!!p.zoom}" onclick="wsZoom(${p.id})">${_wsZoomFace(!!p.zoom)}</button>`
@@ -13358,6 +13422,11 @@ function _alioCompareWarning(d){
   return '';
 }
 let _rcSeq=0;
+// 이전 판이 없는 기관 내규 — 버튼이 말없이 사라지면 고장처럼 보여, 왜 비교할 수 없는지 알려 준다
+function openRegNoPrev(name){
+  _rcSeq++;
+  _wpModal('regCmpModal', `이전 판과 비교 — ${escHtml(name)}`, '<p class="rc-note">이 내규는 ALIO 에 올라온 파일에서 이전 판을 찾지 못해 견줄 수 없습니다. 기관이 이전 판 파일을 함께 공시한 내규만 비교할 수 있습니다.</p>', true);
+}
 async function openRegCompare(name, i){
   const id='regCmpModal', T=`이전 판과 비교 — ${escHtml(name)}`;
   const my=++_rcSeq, stale=()=>my!==_rcSeq || !document.getElementById(id)?.classList.contains('show');   // 닫았거나 다른 비교를 열었다
