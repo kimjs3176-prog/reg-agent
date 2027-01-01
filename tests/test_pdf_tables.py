@@ -105,3 +105,10 @@ def test_old_conversions_are_refreshed_once():
     assert O._stale_ptable(it(".pdf", "제1조\n[별표 1] 급여표\n1 2")) and O._stale_ptable(it(".zip", "제1조"))
     assert O._stale_ptable(it(".pdf", "지급률 > 구분 S등급 A등급 B등급")) and not O._stale_ptable(it(".pdf", "제3조(구분) 직원은 다음과 같이 구분한다."))
     assert not O._stale_ptable(it(".pdf", "제1조 별표 1에 따른다")) and not O._stale_ptable(it(".zip", "x", pt=O.PT_V)) and not O._stale_ptable(it(".hwp", "[별표 1]"))
+
+
+def test_short_cells_beat_body_wrap_rule():
+    """본문 규칙(.rulefmt * {text-wrap:pretty})이 짧은 칸의 한 줄 지정을 덮으면 '지급률(%)'이 글자마다 쪼개진다."""
+    import pathlib
+    html = (pathlib.Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    assert ".rf-table td.sc{white-space:nowrap!important;text-wrap-mode:nowrap!important;}" in html
