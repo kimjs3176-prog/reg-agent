@@ -58,6 +58,7 @@ KV_MAX = 900 * 1024                     # KV 값 하나의 상한(Upstash 요청
 BUNDLE_V = 1                            # 브라우저 보관 묶음 형식 — 변환 결과 모양이 바뀌면 올린다(예전 묶음은 받지 않음)
 BUNDLE_PART = 1_000_000                 # 묶음 한 조각 크기(글자) — 한글 3바이트라 응답 약 3MB, Vercel 응답 상한(4.5MB) 안에
 SEED_MAX = 40 * 1024 * 1024             # 브라우저가 올리는 묶음 한 번의 최대 크기(압축 푼 뒤)
+PT_V = 2                                # PDF 표 읽기를 고치면 올린다(2: 점선 행·테두리 상자 안의 표·열 맞춤)
 FAIL_V = 3                              # 변환기를 고치면 올린다 — 예전 판에서 실패한 규정을 다시 시도(3: 큰 묶음 zip 받기)
 
 # 요청 동안 기관 것으로 바꿔 끼우는 전역(모듈, 이름)
@@ -471,10 +472,10 @@ def _convert(N, oid: str, r: dict, deadline: float) -> dict:
              "alio_prev": _prev_list(A, files, pick, inzip)}
     if ext in (".hwp", ".zip"):
         if ext == ".zip":
-            entry["pt"] = 1                              # 묶음 안의 가장 나중 판을 고르고 이전 판 목록을 적음 — _stale_ptable
+            entry["pt"] = PT_V                              # 묶음 안의 가장 나중 판을 고르고 이전 판 목록을 적음 — _stale_ptable
         entry["tb"] = 1                                  # 표를 표로 읽는 변환(hwp5.hwp_blocks) — _stale
     if ext == ".pdf":
-        entry["pt"] = 1                                  # 표를 표로 읽음(pdf_tables) — _stale_ptable
+        entry["pt"] = PT_V                                  # 표를 표로 읽음(pdf_tables) — _stale_ptable
         entry["sp"] = 1                                  # 띄어쓰기를 되살리는 추출기(hwp5.pdf_respace)로 뽑음 — _stale_pdf
     return {"entry": entry, "html": _nosur(conv.get("view_html", "")), "text": _nosur(conv.get("text", "")),
             "orig": raw}
@@ -540,10 +541,9 @@ def _file_conv(N, title: str, fname: str, raw: bytes, meta: dict, member: str = 
         except Exception:
             conv = None
     if ext == ".pdf":                                     # 표 선이 있는 PDF 는 표를 표로(pdf_tables) — 칸이 붙어 금액을 잘못 읽지 않게
-        import reg_import
         blocks = A.pdf_blocks(raw, title)
         if any(b["type"] == "table" for b in blocks):
-            text = _nosur(reg_import._blocks_to_text(blocks))
+            text = _nosur(A.pdf_blocks_text(blocks))
             conv = {"view_html": N._blocks_to_view_html(title, meta, blocks, orig_name=f"{title}.txt"), "text": text}
     if not conv or not conv.get("text"):
         text = _nosur(A.file_text(fname, raw))            # 구형 HWP·PDF·압축 파일도 본문을 뽑는다
@@ -759,21 +759,26 @@ def _stale_table(item) -> bool:
 _UNIT_HEAD = re.compile(r"제\s*\d+|부\s*칙|[①-⑳]|\d+(?:의\d+)?\s*[.)]|[가-하]\s*[.)]|[\[<(]?\s*(?:별표|별지)")
 
 
+# 표가 풀린 글의 자취 — 별표 머리, '(단위: 원)', '구분 S등급 …'(“구분한다” 같은 문장은 아님), 숫자만 잇따라 나오는 줄
+_TABLE_HINT = re.compile(r"(?m)^\s*[\[<【(〔]?\s*별\s*표|[(（]\s*단위\s*[:：]|(?:^|[\s>】])구\s?분\s+[^\s.,]{1,12}\s+[^\s.,]{1,12}|(?:\s[\d,]+(?:\.\d+)?%?){5}")
+
+
 def _stale_ptable(item) -> bool:
-    """PDF·묶음(zip)을 예전 방식으로 바꾼 것 — 별표의 표가 한 줄로 풀려 금액과 다음 칸 번호가 붙었거나,
-    묶음에서 가장 큰 파일을 골라 옛 판이 현행으로 들어갔을 수 있다."""
+    """PDF·묶음(zip)을 예전 방식으로 바꾼 것 — 표가 한 줄로 풀려 금액과 다음 칸 번호가 붙었거나,
+    묶음에서 가장 큰 파일을 골라 옛 판이 현행으로 들어갔을 수 있다.
+    _stale 과 달리 쓰던 것을 그대로 보이고(목록에서 빠지면 안 된다) 새로 바꾼 것이 생기면 갈아 끼운다(refresh)."""
     e = item.get("entry") or {} if isinstance(item, dict) else {}
     ext = str(e.get("orig_ext") or "").lower()
-    if e.get("pt") or ext not in (".pdf", ".zip"):
+    if int(e.get("pt") or 0) >= PT_V or ext not in (".pdf", ".zip"):
         return False
-    return ext == ".zip" or bool(re.search(r"(?m)^\s*[\[<【(〔]?\s*별\s*표", item.get("text") or ""))
+    return ext == ".zip" or bool(_TABLE_HINT.search(item.get("text") or ""))
 
 
 def _stale(oid: str, item) -> bool:
     """옛 변환본이라 ALIO 에서 다시 받을 것. 표가 풀린 것은 곁에 남겨 두었다가 다시 받지 못하면 그대로 쓴다."""
     if _stale_pdf(item):
         return True
-    if not _stale_table(item) and not _stale_ptable(item):
+    if not _stale_table(item):
         return False
     e = item["entry"]
     try:
@@ -800,6 +805,9 @@ def _store(oid: str, slug: str, item: dict) -> dict:
             f.write(item["text"])
     e = dict(item["entry"])
     base = f"/org-regs/{oid}/{slug}"
+    e.pop("ref", None)
+    if _stale_ptable(item):
+        e["ref"] = 1                                     # 보이기는 하되 뒤에서 새로 바꿀 것 — refresh()
     e.update({"slug": slug, "html": f"{base}/index.html", "pdf": ""})
     if item.get("orig"):
         with open(os.path.join(d, "original" + e.get("orig_ext", ".bin")), "wb") as f:
@@ -866,6 +874,7 @@ def status(oid: str) -> dict:
             "too_big": [{"title": v.get("title", ""), "error": v.get("error", ""), "url": v.get("url", "")} for v in big.values()],
             "retrying": retrying, "pending": max(0, total - ready_n - len(final) - len(big)),
             "done": done, "complete": done and not final,
+            "refs": sum(1 for m in man if m.get("ref")),   # 보이지만 뒤에서 새로 바꿀 것(refresh)
             "stale": bool(lst) and time.time() - float((lst or {}).get("at") or 0) >= LIST_TTL}
 
 
@@ -1037,6 +1046,68 @@ def prepare(N, oid: str, budget: float | None = None, retry_failed: bool = False
     finally:
         lk.release()
         tm.done()
+
+
+def refresh(N, oid: str, name: str = "", budget: float = 20.0) -> dict:
+    """예전 방식으로 바꿔 둔 내규(ref)를 ALIO 에서 다시 받아 갈아 끼운다 — 그동안 있던 것은 그대로 보인다.
+    name 을 주면 그 내규만, 아니면 시간 안에 되는 만큼. 못 받은 것은 있던 것을 계속 쓴다. → {updated, refs}"""
+    end = time.time() + budget
+    mp = os.path.join(org_dir(oid), "manifest.json")
+    rows = {_key(r): r for r in (_read_json(os.path.join(org_dir(oid), "list.json")) or {}).get("regs") or []}
+    mk = lambda m: f"{m.get('alio_idx')}:{m.get('alio_mod', '')}"
+    man = _read_json(mp, []) or []
+    one = _find_entry(man, name) if name else None
+    todo = [mk(m) for m in ([one] if one else [] if name else man) if m.get("ref") and mk(m) in rows]
+    todo.sort(key=lambda k: _REF_FAIL.get((oid, k), 0))  # 못 받았던 것은 뒤로
+    done = 0
+
+    def put(k, item, kv):
+        """새 변환본으로 바꾼다 — 폴더 이름은 그대로 두어 열어 둔 주소가 끊기지 않게."""
+        nonlocal done
+        with _olock(oid):
+            cur = _read_json(mp, []) or []
+            i = next((i for i, m in enumerate(cur) if mk(m) == k), None)
+            if i is None or not cur[i].get("ref"):
+                return
+            cur[i] = _store(oid, cur[i]["slug"], item)
+            _write_json(mp, cur)
+            _drop_ctx(oid)
+        done += 1
+        if kv:
+            _kv_put(N, oid, k, {x: item[x] for x in ("entry", "html", "text")})
+
+    for k, item in _kv_get(N, oid, todo).items():        # 다른 서버가 먼저 바꿔 둔 것
+        if isinstance(item, dict) and item.get("entry") and not _stale_ptable(item):
+            put(k, {**item, "orig": b""}, False)
+            todo.remove(k)
+    ex = cf.ThreadPoolExecutor(max_workers=CONCURRENCY)
+    futs: dict = {}
+    try:
+        while todo or futs:
+            while todo and len(futs) < CONCURRENCY and (one or end - time.time() > START_MIN):
+                k = todo.pop(0)
+                futs[_submit(ex, N, oid, rows[k], end)] = k
+            if not futs or time.time() >= end + GRACE:
+                break
+            for f in cf.wait(futs, timeout=1.0, return_when=cf.FIRST_COMPLETED)[0]:
+                k = futs.pop(f)
+                _late_claim(oid, k, f)
+                try:
+                    put(k, f.result(), True)
+                except Exception as e:                   # noqa: BLE001 — 있던 것을 그대로 쓴다
+                    _REF_FAIL[(oid, k)] = _REF_FAIL.get((oid, k), 0) + 1
+                    print(f"[org] 새로 바꾸지 못함({oid} {k}): {type(e).__name__}")
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    left = sum(1 for m in _read_json(mp, []) or [] if m.get("ref") and _REF_FAIL.get((oid, mk(m)), 0) < TEMP_TRIES)
+    if done and not left and not name:                   # 다 바꿨으면 다음 서버를 위해 색인·묶음도 새로
+        health_precompute(oid)
+        derived_precompute(oid)
+        pack_save(N, oid, force=True)
+    return {"updated": done, "refs": left}
+
+
+_REF_FAIL: dict = {}                    # (기관, 규정 키) → 새로 바꾸기에 실패한 횟수(이 서버) — TEMP_TRIES 번이면 그만 시도한다
 
 
 # ── 브라우저 보관(사용자 PC) — 불러온 기관 내규를 서명한 묶음으로 브라우저에 두고, 서버가 비면 그것으로 채운다 ──
@@ -1597,6 +1668,11 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
         der_raw = f_der.result()
     tm.mark("kv_pack")
     from_pack = set(got)
+    old = [k for k, v in got.items() if _stale_ptable(v)]
+    for k, item in _kv_get(N, oid, old).items():         # 묶음을 만든 뒤 새로 바꿔 둔 것(refresh)이 있으면 그것으로
+        if isinstance(item, dict) and isinstance(item.get("entry"), dict) and item["entry"].get("title") and not _stale_ptable(item):
+            got[k] = item
+            from_pack.discard(k)
     miss = [k for k in cur if k not in got and k not in final]
     if miss:                                             # 묶음에 없는 것만 규정별 키에서
         for k, item in _kv_get(N, oid, miss).items():
@@ -1632,6 +1708,9 @@ def _warm_restore(N, oid: str, head: dict, tm) -> str:
                     with open(os.path.join(rd, "text.txt"), "w", encoding="utf-8") as f:
                         f.write(item["text"])
                 e = dict(item["entry"])
+                e.pop("ref", None)
+                if _stale_ptable(item):
+                    e["ref"] = 1
                 e.update({"slug": s, "html": f"/org-regs/{oid}/{s}/index.html", "pdf": ""})
             else:
                 e = _store(oid, s, {"entry": item["entry"], "html": _nosur(item.get("html") or ""),
@@ -2329,6 +2408,27 @@ def register(app, N) -> None:
             print(f"[org] 준비 실패({oid}): {type(e).__name__}: {str(e)[:120]}")
             return jsonify({"success": False, "transient": True, "retry_after": 10, **status(oid),
                             "error": "ALIO 응답이 늦거나 끊겼습니다. 받은 내규는 그대로 두고 잠시 뒤 이어서 받습니다."}), 503
+        finally:
+            _prep_sem.release()
+
+    @app.route("/api/org/refresh", methods=["POST"])
+    def org_refresh():
+        """예전 방식으로 바꿔 둔 내규를 뒤에서 새로 바꾼다 — {org?, name?}. 그동안 있던 내규는 그대로 보인다."""
+        b = N._json_body() if request.is_json else None
+        b = b if isinstance(b, dict) else {}
+        oid = valid_id(b.get("org")) or selected()
+        if not oid or oid == bundled_id() or not ready(oid):
+            return jsonify({"success": False, "error": "기관 내규가 준비되지 않았습니다."}), 409
+        if N._stats_limited("org-refresh", 20):
+            return jsonify({"success": False, "error": "요청이 너무 많습니다. 잠시 후 다시 시도하세요."}), 429
+        name = str(b.get("name") or "").strip()[:120]
+        if not _prep_sem.acquire(blocking=False):
+            return jsonify({"success": True, "busy": True, "updated": 0, "refs": status(oid)["refs"]})
+        try:
+            return jsonify({"success": True, **refresh(N, oid, name, budget=30.0 if name else 20.0)})
+        except Exception as e:                           # noqa: BLE001
+            print(f"[org] 새로 바꾸기 실패({oid}): {type(e).__name__}: {str(e)[:120]}")
+            return jsonify({"success": False, "error": "새로 받지 못했습니다. 있던 내규를 그대로 씁니다."}), 502
         finally:
             _prep_sem.release()
 

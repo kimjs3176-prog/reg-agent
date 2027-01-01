@@ -6156,7 +6156,8 @@ def internal_doc():
                         "tool": "local-upload", "is_full": True,
                         "text": local_text, "structured": None,
                         "source": "upload", "revision": m_local.get("revision", ""),
-                        "uploaded_at": m_local.get("uploaded_at", ""), "prev": _prev_versions(m_local)})
+                        "uploaded_at": m_local.get("uploaded_at", ""), "prev": _prev_versions(m_local),
+                        "refresh": bool(m_local.get("ref"))})
 
     # 정확한 규정명이 로컬(번들/업로드)에 있으면 그 본문을 MCP보다 우선한다.
     # 외부 MCP의 유사명 검색이 '감사규정' → '감사규정 시행세칙'처럼 접두어가

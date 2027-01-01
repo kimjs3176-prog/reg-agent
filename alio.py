@@ -1330,8 +1330,14 @@ def pdf_blocks(raw: bytes, title: str | None = None) -> list:
 
 
 def _pdf_plain(raw: bytes) -> str:
-    import reg_import
-    return reg_import._blocks_to_text(pdf_blocks(raw))
+    return pdf_blocks_text(pdf_blocks(raw))
+
+
+def pdf_blocks_text(bs: list) -> str:
+    if not any(b["type"] == "table" for b in bs):
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(b["text"] for b in bs)).strip()
+    import pdf_tables
+    return pdf_tables.to_text(bs)
 
 
 def file_text(name: str, raw: bytes, depth: int = 0) -> str:

@@ -45,6 +45,22 @@ def test_merged_cell_and_clip_paths():
     assert [[(c["t"], c["rs"]) for c in r] for r in t[0]] == [[("A", 2), ("b", 1)], [("c", 1)], [("D", 1), ("e", 1)]]
 
 
+def test_row_texts_keep_columns_aligned():
+    import pdf_tables
+    c = lambda t, cs=1, rs=1: {"t": t, "cs": cs, "rs": rs}
+    rows = [[c("구 분", 2), c("S"), c("E")], [c("경영평가", rs=2), c("지급률"), c("53.6"), c("0", rs=2)], [c("차등폭"), c("13.6")]]
+    assert pdf_tables.row_texts(rows) == ["구 분 |  | S | E", "경영평가 | 지급률 | 53.6 | 0", "경영평가 | 차등폭 | 13.6 | 0"]
+
+
+def test_dotted_row_line_and_table_inside_frame():
+    frame = [(20, 280, 280, 280), (20, 260, 280, 260), (20, 20, 280, 20), (20, 20, 20, 280), (280, 20, 280, 280)]     # 제목 칸 + 본문 칸
+    dots = [(50 + i * 2, 160, 50.6 + i * 2, 160) for i in range(100)]
+    lines = [ln for ln in GRID if ln[1] != 160] + dots + frame
+    text, t = _page(_pdf([(30, 265, "title"), (50, 230, "before")] + CELLS, lines))
+    assert [[c["t"] for c in r] for r in t[0]] == [["step", "won"], ["1", "58,477,000"], ["2", "59,876,000"]]
+    assert "title" in text and "before" in text
+
+
 def test_box_or_plain_text_is_not_a_table():
     for lines in ([], [(50, 200, 250, 200), (50, 100, 250, 100), (50, 100, 50, 200), (250, 100, 250, 200)]):
         text, t = _page(_pdf(CELLS, lines))
@@ -87,4 +103,5 @@ def test_prev_list_names_zip_members():
 def test_old_conversions_are_refreshed_once():
     it = lambda ext, text, **e: {"entry": {"orig_ext": ext, **e}, "text": text}
     assert O._stale_ptable(it(".pdf", "제1조\n[별표 1] 급여표\n1 2")) and O._stale_ptable(it(".zip", "제1조"))
-    assert not O._stale_ptable(it(".pdf", "제1조 별표 1에 따른다")) and not O._stale_ptable(it(".zip", "x", pt=1)) and not O._stale_ptable(it(".hwp", "[별표 1]"))
+    assert O._stale_ptable(it(".pdf", "지급률 > 구분 S등급 A등급 B등급")) and not O._stale_ptable(it(".pdf", "제3조(구분) 직원은 다음과 같이 구분한다."))
+    assert not O._stale_ptable(it(".pdf", "제1조 별표 1에 따른다")) and not O._stale_ptable(it(".zip", "x", pt=O.PT_V)) and not O._stale_ptable(it(".hwp", "[별표 1]"))
