@@ -1198,7 +1198,7 @@ body.dark .reg-artidx-chip:hover{background:var(--g);color:var(--color-ink);}
    더 있는 동안 오른쪽 끝을 흐리게, 표 위에 '옆으로 밀어서 보기 →' 한 줄(_tblCue) */
 .rf-tablewrap.tbl-more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);}
 .annex-tbl td,.annex-tbl th{word-break:keep-all;overflow-wrap:break-word;}
-.annex-tbl td.sc{white-space:nowrap;} .annex-tbl td.lc{min-width:13em;}
+.rf-table td.sc{white-space:nowrap;} .rf-table td.lc{min-width:13em;}
 .rf-tbl-hint{font-size:12px;font-weight:600;color:var(--mu);margin:8px 0 -4px;}
 .rf-table{border-collapse:collapse;width:100%;font-size:13px;background:var(--cd);}
 .rf-table th,.rf-table td{border:1px solid var(--bd);padding:6px 9px;text-align:left;vertical-align:top;line-height:1.6;word-break:break-word;}
@@ -6055,11 +6055,26 @@ function formatRuleText(raw){
     const cols=Math.max(...parsed.map(r=>r.length));
     let head=[], bodyRows=parsed;
     if(sepIdx>=0){ head=parsed.slice(0,sepIdx); bodyRows=parsed.slice(sepIdx+1); }
-    const cell=(c,tag)=>`<${tag}>${seg(c||'')}</${tag}>`;
+    const cell=(c,tag,at)=>`<${tag}${at||''}>${seg(c||'')}</${tag}>`;
     const fill=r=>{const a=r.slice();while(a.length<cols)a.push('');return a;};
     let h='<div class="rf-tablewrap"><table class="rf-table">';
     if(head.length){ h+='<thead>'+head.map(r=>'<tr>'+fill(r).map(c=>cell(c,'th')).join('')+'</tr>').join('')+'</thead>'; }
-    h+='<tbody>'+bodyRows.filter(r=>r.some(c=>c!=='')).map(r=>'<tr>'+fill(r).map(c=>cell(c,'td')).join('')+'</tr>').join('')+'</tbody>';
+    const B=bodyRows.filter(r=>r.some(c=>c!=='')).map(fill), isNum=c=>/^[△▲\-+]?[\d,.]+%?$/.test(c);
+    // 첫 줄이 짧은 이름뿐이고 아래에 숫자가 나오면 머리글로(구분 · S등급 · A등급 …)
+    const hd=!head.length && B.length>1 && B[0][0] && B[0].every(c=>c.length<=14&&!isNum(c)) && B.slice(1).some(r=>r.some(isNum));
+    // 합친 칸 되살리기: 첫 열에서 아래로 되풀이된 이름은 한 칸으로, 이름 뒤 빈 머리 칸은 옆으로 한 칸으로
+    const same=i=>i>0&&B[i][0]&&!isNum(B[i][0])&&B[i][0]===B[i-1][0]&&!(hd&&i===1);
+    const row=(r,i)=>{ const tag=hd&&i===0?'th':'td'; let o='';
+      for(let c=0;c<r.length;c++){
+        if(c===0&&same(i)) continue;
+        let rs=1, cs=1; if(c===0) while(i+rs<B.length&&same(i+rs)) rs++;
+        if(tag==='th'&&r[c]) while(c+cs<r.length&&!r[c+cs]) cs++;
+        const t=r[c]||'';
+        // 짧은 칸('지급률(%)'·'△13.6')은 글자마다 쪼개지지 않게 한 줄로, 긴 글 칸은 읽을 만한 폭을
+        const w=t&&t.length<=12?' class="sc"':t.length>28?' class="lc"':'';
+        o+=cell(t,tag,w+(rs>1?` rowspan="${rs}"`:'')+(cs>1?` colspan="${cs}"`:'')); c+=cs-1; }
+      return `<tr>${o}</tr>`; };
+    h+='<tbody>'+B.map(row).join('')+'</tbody>';
     return h+'</table></div>';
   }
   // ── 별표·별지 판별/렌더 ──
@@ -8948,6 +8963,24 @@ function _orgWasDone(id){ try{ return !!localStorage.getItem(_orgDoneKey(id)); }
 function _orgMarkDone(id){ try{ localStorage.setItem(_orgDoneKey(id), String(Date.now())); }catch(e){} }
 const _orgBackoff=(d,n)=>Math.min(30, Math.max(1, +(d&&d.retry_after)||0, 3*2**Math.max(0,n-1)));
 const _sleep=sec=>new Promise(r=>setTimeout(r,sec*1000));
+// 예전 방식으로 바꿔 둔 내규(표가 풀린 PDF 등)를 뒤에서 조금씩 새로 바꾼다 — 있던 내규는 그대로 보이므로 화면에는 알리지 않는다
+async function _orgRefreshQuiet(id){
+  const gen=_orgGen;
+  for(let i=0, idle=0;i<15 && idle<3;i++){
+    let d=null; try{ d=await (await fetch('/api/org/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({org:id})})).json(); }catch(e){}
+    if(gen!==_orgGen || d&&d.success&&!d.refs) return;
+    idle=d&&d.success&&d.updated?0:idle+1; await _sleep(d&&d.updated?2:8);
+  }
+}
+// 연 내규 하나를 먼저 새로 바꾼다 — 되면 그 창만 다시 읽는다(보던 자리는 그대로)
+async function _wsRefreshDoc(pane){
+  if(pane._refd) return; pane._refd=true;
+  let d=null; try{ d=await (await fetch('/api/org/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:pane.name})})).json(); }catch(e){}
+  if(!d || !d.updated || !_wsPanes.some(p=>p.id===pane.id)) return;
+  const el=document.getElementById('wsbody_'+pane.id), y=el?el.scrollTop:0;
+  await _wsLoadPane(pane);
+  const e2=document.getElementById('wsbody_'+pane.id); if(e2) e2.scrollTop=y;
+}
 // 다시 연 화면이 닿은 서버에 그 기관 내규가 일부 있으면(서버가 여러 대) 창을 띄우지 않고 뒤에서 이어 받는다
 async function _orgPrepareQuiet(id){
   if(_orgPrepping) return; _orgPrepping=true;
@@ -9159,7 +9192,7 @@ function _orgBigToast(id,d){ const b=(d&&d.too_big)||[]; if(!b.length) return;
     if(o.require_pick && o.mode!=='org') openOrgPicker();
     else if(o.mode==='org' && o.id) fetch('/api/org/status').then(r=>r.json()).then(d=>{
       if(!d || d.mode!=='org') return;
-      if(d.done){ if(_orgBgRec(o.id)) _orgBgShow(o.id, d); _orgBigToast(o.id, d); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
+      if(d.done){ if(_orgBgRec(o.id)) _orgBgShow(o.id, d); _orgBigToast(o.id, d); if(d.refs) setTimeout(()=>_orgRefreshQuiet(o.id), 4000); if(d.ready){ _orgMarkDone(o.id); if(_pcOn()) setTimeout(()=>_pcSave(o.id, d.ready), 3000); } return; }
       if(d.ready>0) _orgPrepareQuiet(o.id);           // 이미 볼 수 있음 — 나머지는 뒤에서
       else if(_orgWasDone(o.id)){ _orgQuietEmpty=true; _orgPrepareQuiet(o.id); }   // 전에 다 받은 기관인데 이 서버만 비었음 — 창 없이 채움
       else _orgPrepare(o.id,o.name);                   // 처음 고른 기관 — 진행률 창
@@ -11093,7 +11126,8 @@ async function _wsLoadPane(pane){
       const d=await r.json();
       pane.loading=false;
       if(d.error){ pane.error=d.error; }
-      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[]; pane.noPrev=!pane.prev.length&&(window.__ORG__||{}).mode==='org'; pane.warn=d.warn||'';
+      else { pane.text=(d.text||'').trim(); pane.structured=d.structured||null; pane.prev=d.prev||[]; pane.noPrev=!pane.prev.length&&!d.refresh&&(window.__ORG__||{}).mode==='org'; pane.warn=d.warn||'';
+             if(d.refresh) setTimeout(()=>_wsRefreshDoc(pane),0);
              if(!pane.text && !(pane.structured&&pane.structured.length)) pane.error='전문을 찾지 못했습니다.'; }
     } else {
       const r=await fetch(`/api/law/articles?name=${encodeURIComponent(name)}`);

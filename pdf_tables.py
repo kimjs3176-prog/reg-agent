@@ -11,7 +11,8 @@ from __future__ import annotations
 import re
 
 TOL = 3.0                               # 이만큼(pt) 안에 있는 선은 같은 선(겹줄·선 굵기)
-MAX_SEG = 6000                          # 도면처럼 선이 너무 많은 쪽은 표를 찾지 않는다
+MIN_LINE = 8.0                          # 이은 뒤에도 이보다 짧은 선은 무늬·글머리 기호
+MAX_SEG = 40000                         # 도면처럼 선이 너무 많은 쪽은 표를 찾지 않는다
 _TOKEN = re.compile(r"\s*\[\[표#(\d+)\]\]\s*")
 
 
@@ -42,7 +43,7 @@ def _merge(lines: list) -> list:
                 out.append((p, ca, cb))
                 ca, cb = a, b
         out.append((p, ca, cb))
-    return out
+    return [ln for ln in out if ln[2] - ln[1] >= MIN_LINE]
 
 
 class _Page:
@@ -85,9 +86,9 @@ class _Page:
 
     def _line(self, a, b):
         (x0, y0), (x1, y1) = a, b
-        if abs(y0 - y1) <= 1 and abs(x0 - x1) > 4:
+        if abs(y0 - y1) <= 1 and abs(x0 - x1) > max(0.05, 2 * abs(y0 - y1)):   # 점선은 1pt 도 안 되는 조각 수천 개로 그린다 — _merge 가 잇는다
             self.h.append(((y0 + y1) / 2, min(x0, x1), max(x0, x1)))
-        elif abs(x0 - x1) <= 1 and abs(y0 - y1) > 4:
+        elif abs(x0 - x1) <= 1 and abs(y0 - y1) > max(0.05, 2 * abs(x0 - x1)):
             self.v.append(((x0 + x1) / 2, min(y0, y1), max(y0, y1)))
 
     def _draw(self, fill: bool):
@@ -115,6 +116,8 @@ class _Page:
 def _grids(h: list, v: list) -> list:
     """서로 만나는 선 묶음마다 (세로줄 x 목록, 가로줄 y 목록(위→아래), 가로선, 세로선)."""
     h, v = _merge(h), _merge(v)
+    if not h or not v:
+        return []
     par = list(range(len(h) + len(v)))
 
     def find(i):
@@ -140,10 +143,27 @@ def _grids(h: list, v: list) -> list:
         if len(xs) >= 3 and len(ys) >= 3 or len(xs) >= 4 and len(ys) >= 2:
             out.append((xs, ys, hs, vs))
     out.sort(key=lambda t: (t[0][-1] - t[0][0]) * (t[1][0] - t[1][-1]), reverse=True)
-    keep: list = []
-    for t in out:                                        # 표 안의 작은 표는 바깥 표의 칸 글로 둔다
+
+    def inside(t, k):
         cx, cy = (t[0][0] + t[0][-1]) / 2, (t[1][0] + t[1][-1]) / 2
-        if not any(k[0][0] <= cx <= k[0][-1] and k[1][-1] <= cy <= k[1][0] for k in keep):
+        return t is not k and k[0][0] <= cx <= k[0][-1] and k[1][-1] <= cy <= k[1][0]
+
+    def frame(k):
+        """안에 표를 품은 테두리 상자(제목 칸 + 본문 칸) — 표가 아니라 꾸밈이니 안의 표를 살린다."""
+        kids = [t for t in out if inside(t, k)]
+        if not kids:
+            return False
+        box = list(_cells(k)[1].values())
+        if len(box) <= 4:
+            return True
+        X, Y = k[0], k[1]
+        size = lambda b: (X[b[1] + b[3]] - X[b[1]]) * (Y[b[0]] - Y[b[0] + b[2]])
+        has = lambda b: any(X[b[1]] <= (t[0][0] + t[0][-1]) / 2 <= X[b[1] + b[3]]
+                            and Y[b[0] + b[2]] <= (t[1][0] + t[1][-1]) / 2 <= Y[b[0]] for t in kids)
+        return sum(size(b) for b in box if has(b)) > 0.5 * sum(size(b) for b in box)
+    keep: list = []
+    for t in [t for t in out if not frame(t)]:           # 진짜 표 안의 작은 표는 바깥 표의 칸 글로 둔다
+        if not any(inside(t, k) for k in keep):
             keep.append(t)
     return keep
 
@@ -268,3 +288,34 @@ def blocks(text: str, tables: list) -> list:
 def complete(text: str, tables: list) -> bool:
     """글을 다듬는 동안 표 자리가 하나도 사라지거나 겹치지 않았는지."""
     return sorted(int(n) for n in _TOKEN.findall(text)) == list(range(len(tables)))
+
+
+def row_texts(rows: list) -> list:
+    """표 → 줄마다 칸 수가 같은 글("칸 | 칸"). 아래로 합친 칸은 줄마다 되풀이하고(그 줄만 봐도 뜻이 통하게 — 열도 밀리지 않는다),
+    옆으로 합친 칸의 나머지 자리는 비워 둔다."""
+    held: dict = {}                                      # 열 → (남은 줄 수, 글)
+    out = []
+    for row in rows:
+        line: dict = {}
+        for c in [c for c, (n, _) in held.items() if n > 0]:
+            line[c] = held[c][1]
+            held[c] = (held[c][0] - 1, held[c][1])
+        col = 0
+        for cell in row:
+            while col in line:
+                col += 1
+            t = cell["t"].replace("|", "/")
+            for k in range(cell["cs"]):
+                line[col + k] = t if k == 0 else ""
+                if cell["rs"] > 1:
+                    held[col + k] = (cell["rs"] - 1, line[col + k])
+            col += cell["cs"]
+        out.append(" | ".join(line.get(c, "") for c in range(max(line, default=-1) + 1)))
+    return out
+
+
+def to_text(bs: list) -> str:
+    lines: list = []
+    for b in bs:
+        lines += row_texts(b["rows"]) if b["type"] == "table" else [b["text"]]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
